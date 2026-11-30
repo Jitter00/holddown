@@ -29,6 +29,8 @@ To settle before building:
 - [ ] Unconfirmed commits recorded on disk, one file per router, so that one unconfirmed change
       per router holds across engineers.
 - [ ] Send the audit log somewhere the bastion's users cannot edit (for example remote syslog).
+- [ ] Keep dry-run plans and approval requests across a proxy restart or reconnect; today a
+      dropped connection means a new dry run and a new approval.
 
 ## Gaps in the proxy
 
@@ -49,6 +51,9 @@ To settle before building:
       by a person, outside the agent.
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.
+- [ ] Widen what counts as a lockout. Today it is `fxp0` and a few `system` paths; a firewall
+      filter on lo0, security-zone host-inbound settings or a route towards the management
+      network only need approval.
 
 ## Bastion
 
@@ -58,6 +63,41 @@ To settle before building:
 - [ ] Approve a request end to end on the upgraded bastion; only the request side was tested.
 - [ ] Rerun demo prompt 3 (description on vsrx1) after removing the existing description; it
       has been a no-op in every run since the first.
+- [ ] Finish the direct (no Holddown) comparison: prompt 5 and `clear bgp` were never run
+      direct.
+
+## Approvals
+
+- [ ] Test signing through a forwarded ssh-agent; only key files have been used.
+- [ ] A way to approve without a shell on the bastion: an approval page on a separate listener,
+      or a chat or ticket integration.
+
+## Containment and detection
+
+- [ ] A reference layout for running the agent in a container that holds no keys and has one
+      route out, to the bastion.
+- [ ] Compare each device's commit history with the audit log: a commit with no matching entry
+      went around the proxy.
+- [ ] Guidance for the engineer's own access to the bastion: a hardware-backed or second-factor
+      login, no TCP forwarding, no personal device keys stored there.
+- [ ] An example device-side filter that accepts management only from the bastion.
+
+## More vendors and servers
+
+- [ ] An adapter per upstream server: its tool classification, what its arguments mean, how
+      its replies are recognised and its diff classifier, in one module.
+- [ ] A second vendor, with its own diff classifier and rollback mechanism, and a lab to test
+      it against. Until then Holddown is Junos-only.
+- [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
+      tool list or schemas differ from what the adapter was written against.
+- [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
+
+## Project
+
+- [ ] Cut the first release (0.1.0) by merging the release pull request.
+- [ ] A lab anyone can run, on freely available images, with the six demo prompts scripted.
+- [ ] A written threat model: what Holddown stops, what it does not, and what it assumes.
+- [ ] Setup notes for agents and harnesses other than Claude Code.
 
 ## Upstream
 
