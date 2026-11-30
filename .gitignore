@@ -13,3 +13,5 @@ lab/srlinux/clab-holddown/
 lab/srlinux/allowed_signers
 # an approver added while trying the Cisco lab
 lab/cml/allowed_signers
+# an approver added while trying the IOS XE lab
+lab/cml-iosxe/allowed_signers

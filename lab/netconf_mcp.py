@@ -1,0 +1,288 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mcp>=1.12,<2", "ncclient>=0.6.15", "netmiko>=4.3,<5"]
+# ///
+"""A small MCP server for routers that are configured over NETCONF.
+
+    uv run netconf_mcp.py -f devices.json
+
+It exists so that Holddown has a NETCONF server to sit in front of: one whose dry run is
+checked by the router and whose commit the router undoes by itself. It applies no rules of
+its own. Connected to an agent directly, it commits whatever it is given.
+
+devices.json:  {"xe1": {"host": "192.168.15.21", "platform": "iosxe",
+                        "username": "holddown", "password": "..."}}
+Optional per router: "port" (830) and "ssh_port" (22, for show commands).
+
+A change is XML for the router's own YANG model. The server loads it into the candidate
+configuration, has the router validate it, and reports what differs from the running
+configuration. A timed commit is a NETCONF confirmed commit with a persist id, so that it
+outlives the session that made it. Show commands go over the SSH command line.
+"""
+import argparse
+import json
+import logging
+from contextlib import contextmanager
+
+from lxml import etree
+from mcp.server.fastmcp import FastMCP
+from ncclient import manager, xml_
+from ncclient.operations import RPCError
+from netmiko import ConnectHandler
+from netmiko.exceptions import NetmikoBaseException
+
+mcp = FastMCP("netconf")
+# ncclient logs every message it sends and receives, configuration included.
+logging.getLogger("ncclient").setLevel(logging.WARNING)
+DEVICES = {}
+BASE = "urn:ietf:params:xml:ns:netconf:base:1.0"
+# The confirming commit comes from a later session and has to name the pending one.
+PERSIST = "holddown"
+
+# Per platform: the model a change must be written in, which is also the one the dry run
+# compares; and how the running configuration is saved, where a commit does not do that.
+PLATFORMS = {
+    "iosxe": {
+        "ncclient": "iosxe", "netmiko": "cisco_xe",
+        "roots": ("{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native",),
+        "save": '<save-config xmlns="http://cisco.com/yang/cisco-ia"/>',
+    },
+}
+# A list entry is named by its key, which NETCONF puts first. Entries of a list with one
+# entry are recognised by the name of that first leaf.
+KEY_LEAVES = {"name", "id", "number", "first"}
+PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False,
+                         remove_comments=True, remove_pis=True, remove_blank_text=True)
+
+
+def device(router):
+    if router not in DEVICES:
+        raise ValueError(f"Router {router} is not in the device list.")
+    entry = DEVICES[router]
+    if entry.get("platform") not in PLATFORMS:
+        raise ValueError(f"Router {router} needs a platform: {', '.join(PLATFORMS)}.")
+    return entry, PLATFORMS[entry["platform"]]
+
+
+@contextmanager
+def netconf(router):
+    entry, platform = device(router)
+    try:
+        session = manager.connect(
+            host=entry["host"], port=entry.get("port", 830), username=entry["username"],
+            password=entry["password"], hostkey_verify=False, timeout=60,
+            device_params={"name": platform["ncclient"]})
+    except Exception as error:  # noqa: BLE001  ncclient raises several unrelated types
+        raise RuntimeError(f"Connection error to {router}: {error}") from error
+    try:
+        yield session
+    finally:
+        session.close_session()
+
+
+def parse(text, what):
+    try:
+        root = etree.fromstring(text.strip().encode(), PARSER)
+    except etree.XMLSyntaxError as error:
+        raise ValueError(f"{what} is not well-formed XML: {error}") from error
+    if root.getroottree().docinfo.doctype:
+        raise ValueError(f"{what} may not carry a DOCTYPE.")
+    return root
+
+
+def config_element(config_text, platform):
+    """config_text as a NETCONF <config>: its top-level elements must be the platform's."""
+    root = parse(config_text, "config_text")
+    tops = list(root) if etree.QName(root).localname == "config" else [root]
+    if not tops:
+        raise ValueError("config_text is empty.")
+    for top in tops:
+        if top.tag not in platform["roots"]:
+            raise ValueError("Every top-level element of config_text must be one of "
+                             f"{', '.join(platform['roots'])}; this one is {top.tag}.")
+    config = etree.Element(f"{{{BASE}}}config", nsmap={"nc": BASE})
+    config.extend(tops)
+    return config
+
+
+def _name(element):
+    return etree.QName(element).localname
+
+
+def _key(element):
+    """The text of an entry's first leaf: its list key, when it is a list entry."""
+    if len(element) and not len(element[0]) and (element[0].text or "").strip():
+        return element[0].text.strip()
+    return None
+
+
+def _compare(old, new, path, out):
+    tags = []
+    for parent in (old, new):
+        for child in (parent if parent is not None else ()):
+            if child.tag not in tags:
+                tags.append(child.tag)
+    for tag in tags:
+        olds = [c for c in old if c.tag == tag] if old is not None else []
+        news = [c for c in new if c.tag == tag] if new is not None else []
+        name = _name((olds or news)[0])
+        if all(not len(c) for c in olds + news):                 # a leaf or a leaf-list
+            before = [(c.text or "").strip() for c in olds]
+            after = [(c.text or "").strip() for c in news]
+            for sign, values, others in (("-", before, after), ("+", after, before)):
+                for value in values:
+                    if value not in others:
+                        out.append(" ".join([sign, *path, name]) + (f" = {value}" if value else ""))
+            continue
+        keyed = (len(olds) > 1 or len(news) > 1
+                 or any(len(c) and _name(c[0]) in KEY_LEAVES for c in olds + news))
+        was = {(_key(c) if keyed else None): c for c in olds}
+        now = {(_key(c) if keyed else None): c for c in news}
+        for key in [*was, *(k for k in now if k not in was)]:
+            label = name + (f"[{key}]" if key is not None else "")
+            before, after = was.get(key), now.get(key)
+            for sign, element in (("-", before), ("+", after)):
+                if element is not None and not len(element) and (before is None or after is None):
+                    out.append(" ".join([sign, *path, label]))
+            _compare(before, after, [*path, label], out)
+
+
+def changes(running_xml, candidate_xml, platform):
+    """What differs between two <get-config> replies, one line per leaf, removals first
+    within each place: `+ interface GigabitEthernet[2] description = to xe2`."""
+    out = []
+    old, new = (parse(text, "the router's reply") for text in (running_xml, candidate_xml))
+    several = len(platform["roots"]) > 1
+    for root in platform["roots"]:
+        path = [etree.QName(root).localname] if several else []
+        _compare(old.find(root), new.find(root), path, out)
+    return out
+
+
+def _filter(platform):
+    return ("subtree", "".join(f"<{etree.QName(r).localname} xmlns='{etree.QName(r).namespace}'/>"
+                               for r in platform["roots"]))
+
+
+def _save(session, platform):
+    if platform.get("save"):
+        session.dispatch(xml_.to_ele(platform["save"]))
+
+
+def _complaint(error):
+    if isinstance(error, RPCError):
+        parts = [error.tag, error.message, error.path]
+        return " / ".join(str(part).strip() for part in parts if part)
+    return str(error)
+
+
+@mcp.tool()
+def get_router_list() -> str:
+    """List the names of the routers this server can reach."""
+    return ", ".join(sorted(DEVICES))
+
+
+@mcp.tool()
+def get_config(router_name: str, filter_xml: str = "") -> str:
+    """Show the running configuration as XML. `filter_xml` is a NETCONF subtree filter that
+    limits it, for example on IOS XE:
+    <native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"><interface/></native>
+    Without one, the whole configuration in the platform's own model is returned. Read the
+    part you mean to change first: the change has to use the same element names."""
+    _, platform = device(router_name)
+    subtree = ("subtree", etree.tostring(parse(filter_xml, "filter_xml")).decode()) \
+        if filter_xml.strip() else _filter(platform)
+    with netconf(router_name) as session:
+        reply = session.get_config(source="running", filter=subtree).data_ele
+    return etree.tostring(reply, pretty_print=True).decode()
+
+
+@mcp.tool()
+def execute_command(router_name: str, command: str) -> str:
+    """Run one exec command on a router's command line and return its output, for example
+    'show ip bgp summary' or 'show interfaces description'."""
+    entry, platform = device(router_name)
+    try:
+        ssh = ConnectHandler(device_type=platform["netmiko"], host=entry["host"],
+                             port=entry.get("ssh_port", 22), username=entry["username"],
+                             password=entry["password"], conn_timeout=20)
+    except (NetmikoBaseException, OSError) as error:
+        raise RuntimeError(f"Connection error to {router_name}: {error}") from error
+    try:
+        out = ssh.send_command(command, expect_string=r"[>#]\s*$", read_timeout=60)
+        return out or "(no output)"
+    finally:
+        ssh.disconnect()
+
+
+@mcp.tool()
+def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = False,
+                           confirm_timeout_secs: int = 0) -> str:
+    """Change a router's configuration.
+
+    config_text is XML in the router's own YANG model, as get_config returns it, with or
+    without a <config> element around it. On IOS XE:
+        <native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">
+          <interface><GigabitEthernet><name>2</name>
+            <description>to xe2</description>
+          </GigabitEthernet></interface>
+        </native>
+    To remove something, put nc:operation="remove" on its element
+    (xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0").
+
+    dry_run=true loads the change into the candidate configuration, has the router validate
+    it, returns what would differ from the running configuration, and discards it.
+    confirm_timeout_secs > 0 makes it a confirmed commit: the router restores the previous
+    configuration by itself after that many seconds unless confirm_commit is called first."""
+    _, platform = device(router_name)
+    config = config_element(config_text, platform)
+    with netconf(router_name) as session:
+        try:
+            with session.locked("candidate"):
+                session.discard_changes()
+                try:
+                    session.edit_config(target="candidate", config=config,
+                                        error_option="rollback-on-error")
+                    session.validate(source="candidate")
+                    if dry_run:
+                        diff = "\n".join(changes(
+                            session.get_config("running", _filter(platform)).data_xml,
+                            session.get_config("candidate", _filter(platform)).data_xml,
+                            platform))
+                        note = ("" if diff else
+                                " The configuration already holds this: nothing would change.")
+                        return (f"Dry run: validated by {router_name}.{note}\nChanges:\n{diff}")
+                    if confirm_timeout_secs > 0:
+                        session.commit(confirmed=True, timeout=str(confirm_timeout_secs),
+                                       persist=PERSIST)
+                        return (f"Configuration committed on {router_name}. The router "
+                                f"restores the previous configuration by itself in "
+                                f"{confirm_timeout_secs} seconds unless confirm_commit is called.")
+                    session.commit()
+                finally:
+                    session.discard_changes()
+            _save(session, platform)
+            return f"Configuration committed on {router_name}."
+        except RPCError as error:
+            return f"Error on {router_name}: {_complaint(error)}"
+
+
+@mcp.tool()
+def confirm_commit(router_name: str) -> str:
+    """Make a pending confirmed commit permanent, stopping its rollback timer, and save it."""
+    _, platform = device(router_name)
+    with netconf(router_name) as session:
+        try:
+            session.commit(persist_id=PERSIST)
+            _save(session, platform)
+        except RPCError as error:
+            return f"Error on {router_name}: {_complaint(error)}"
+    return f"Commit confirmed on {router_name}."
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")
+    with open(parser.parse_args().devices, encoding="utf-8") as stream:
+        DEVICES.update(json.load(stream))
+    mcp.run()

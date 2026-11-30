@@ -8,7 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 
-NAMES = ("junos", "srlinux", "ios")
+NAMES = ("junos", "srlinux", "ios", "iosxe")
 
 
 @dataclass(frozen=True)

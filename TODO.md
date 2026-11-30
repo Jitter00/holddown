@@ -90,8 +90,14 @@ To settle before building:
       it against: Nokia SR Linux, in `lab/srlinux/`.
 - [x] A third vendor without a candidate configuration: Cisco IOS and IOS XE, in `lab/cml/`,
       with the rollback done by `configure terminal revert timer`.
-- [ ] Approve a request end to end in the Cisco lab; the request side was run there, the
+- [x] Cisco IOS XE over NETCONF (`iosxe`, `lab/cml-iosxe/`), with the router's own validation
+      of the candidate and a confirmed commit.
+- [ ] Cisco IOS XR over NETCONF, on the same lab server.
+- [ ] Approve a request end to end in the Cisco labs; the request side was run there, the
       signature was not.
+- [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
+- [ ] Take the management interface from the device list or the policy on IOS XE as well;
+      today the lockout rule assumes `GigabitEthernet1`.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
       dry run's change list, and take the change back when they differ.
 - [ ] On IOS, tell the management interface from the device list or the policy; today the

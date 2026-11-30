@@ -1,0 +1,104 @@
+"""Cisco IOS XE over NETCONF, through the small MCP server in lab/netconf_mcp.py."""
+import re
+import xml.etree.ElementTree as ET
+
+from . import Adapter
+
+NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
+
+# The upstream's dry run compares the candidate with the running configuration and prints
+# one line per leaf that differs, as its path in the native model with list keys in brackets:
+#   + interface GigabitEthernet[2] description = to xe2
+#   + router bgp[65001] neighbor[10.0.2.2] shutdown
+# The router has parsed the change by then, so there are no abbreviations to allow for.
+# First match wins.
+FINDING_PATTERNS = [
+    ("lockout", re.compile(
+        r"^(?:interface GigabitEthernet\[1\]"
+        r"|line|username|aaa|enable|login|privilege|tacacs|radius|crypto|control-plane"
+        r"|event|kron|access-list"
+        r"|ip (?:ssh|scp|access-list|http))(?:[ \[]|$)")),
+    ("description", re.compile(r"^interface [\w-]+\[[^\]]+\] description(?: = .*)?$")),
+    ("bgp", re.compile(r"^router bgp(?:[ \[]|$)")),
+    ("routing", re.compile(
+        r"^(?:ip (?:route|prefix-list|prefix-lists|as-path|community-list)|route-map"
+        r"|router (?:ospf|ospfv3|eigrp|isis|rip))(?:[ \[]|$)")),
+]
+
+
+def diff_of(dry_run_text):
+    """The change list inside a successful dry-run reply."""
+    return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
+
+
+def findings(diff):
+    """Classify every line of the upstream's change list."""
+    found = set()
+    for line in diff.splitlines():
+        sign, _, path = line.strip().partition(" ")
+        if not line.strip():
+            continue
+        if sign not in ("+", "-") or not path:
+            found.add("other")          # a line this parser does not know is never ignored
+            continue
+        for name, pattern in FINDING_PATTERNS:
+            if pattern.search(path):
+                found.add(name)
+                break
+        else:
+            found.add("other")
+    return tuple(sorted(found))
+
+
+def config_problem(text):
+    """The dry run compares the native model only, so a change has to be written in it:
+    one made through another model (ietf-interfaces, openconfig, NACM) would not be seen."""
+    if re.search(r"<!\s*(DOCTYPE|ENTITY)", text, re.I):
+        return "The config may not carry a DOCTYPE or entity declarations."
+    try:
+        root = ET.fromstring(text.strip())
+    except ET.ParseError as error:
+        return f"The config must be well-formed XML: {error}"
+    tops = list(root) if root.tag.rpartition("}")[2] == "config" else [root]
+    for top in tops:
+        if top.tag != NATIVE:
+            return ("Every top-level element of the config must be <native "
+                    'xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">; this one is '
+                    f"{top.tag!r}.")
+    return "" if tops else "The config is empty."
+
+
+ADAPTER = Adapter(
+    name="iosxe",
+    router="router_name",
+    routers=None,
+    command="command",
+    config="config_text",
+    format=None,
+    dry_run="dry_run",
+    timer="confirm_timeout_secs",
+    timer_seconds=1,
+    timer_example=120,
+    dry_run_ok="Dry run: validated by",
+    commit_ok="Configuration committed on",
+    confirm_ok="Commit confirmed on",
+    failure_prefixes=("Error",),
+    diff_of=diff_of,
+    findings=findings,
+    command_banned=("|",),
+    command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
+                     "'| tee' and '| append' write files). Commands that change state "
+                     "(clear, configure, reload, copy, ...) are not allowed."),
+    example_check="show ip bgp summary",
+    config_problem=config_problem,
+    tools={
+        "hidden": [],
+        "read": ["get_router_list", "get_config"],
+        "command": ["execute_command"],
+        "commit": "load_and_commit_config",
+        "confirm": "confirm_commit",
+    },
+    allow_prefixes=("show",),
+    upstream=("uv", "run", "lab/netconf_mcp.py", "-f", "lab/cml-iosxe/devices.json"),
+    upstream_hint="  # cwd: /path/to/holddown\n",
+)

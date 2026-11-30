@@ -7,6 +7,9 @@ Not affiliated with Cisco.
     ios1 (AS 65001, production)  Et0/1 ---- Et0/1  ios2 (AS 65002, lab)
     10.0.1.1/30, Lo0 10.255.0.1                   10.0.1.2/30, Lo0 10.255.0.2
 
+This is the `ios` adapter, which drives the command line. For IOS XE with NETCONF, where the
+router validates a change before it is committed, see [`../cml-iosxe`](../cml-iosxe/README.md).
+
 One eBGP session; each router advertises its loopback. The policy labels `ios1` production and
 `ios2` lab. `Ethernet0/0` of each router is its management interface, bridged to the network
 the CML server itself is on.

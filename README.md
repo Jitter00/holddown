@@ -4,9 +4,9 @@ A change firewall between AI agents and network devices.
 
 > **Status: proof of concept.** Tested with two MCP servers: Juniper's
 > [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) against two vSRX routers
-> running Junos 20.4, and two small servers from this repository: one for Nokia SR Linux
-> against two SR Linux 26.7 containers, one for Cisco IOS against two IOS XE 17.12 routers in
-> Cisco Modeling Labs. Do not rely on it for a production network yet. See
+> running Junos 20.4, and three small servers from this repository: one for Nokia SR Linux
+> against two SR Linux 26.7 containers, and two for Cisco in Cisco Modeling Labs (the IOS
+> command line on two IOL routers, and NETCONF on two Catalyst 8000V running IOS XE 17.13). Do not rely on it for a production network yet. See
 > [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia or
 > Cisco.
 
@@ -107,8 +107,8 @@ Register the proxy with your MCP client instead of junos-mcp-server itself:
 This repository's `.mcp.json` does the same for sessions started in this folder.
 
 For another vendor, name its adapter: `holddown init --adapter srlinux --lab srl2` writes a
-policy for the SR Linux server in `lab/srlinux/`, and `--adapter ios` one for the Cisco
-server in `lab/cml/`. See [Vendors](#vendors).
+policy for the SR Linux server in `lab/srlinux/`; `--adapter ios` and `--adapter iosxe` do the
+same for the Cisco servers (`lab/cml/`, `lab/cml-iosxe/`). See [Vendors](#vendors).
 
 ## Use
 
@@ -214,12 +214,20 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds | SR Linux 26.7 in containerlab |
 | `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes | IOL, IOS XE 17.12, in Cisco Modeling Labs |
 
-Findings have the same names in all three (`lockout`, `description`, `bgp`, `routing`,
+| `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | Catalyst 8000V, IOS XE 17.13, in Cisco Modeling Labs |
+
+Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
 
-IOS has no candidate configuration, so its dry run is weaker than the other two: the server
-works out the changed lines against the running configuration, and the router first sees the
-change at the commit. See the [Cisco lab's README](lab/cml/README.md).
+The two Cisco adapters differ in how a change is written and checked:
+
+- `ios` takes command lines over SSH. IOS has no candidate configuration there, so the dry run
+  is weaker: the server works out the changed lines against the running configuration, and
+  the router first sees the change at the commit. Use it for classic IOS and for routers
+  without NETCONF. See the [IOS lab's README](lab/cml/README.md).
+- `iosxe` takes XML in the router's own model over NETCONF. The router validates the change
+  in its candidate configuration before anything is committed. See the
+  [IOS XE lab's README](lab/cml-iosxe/README.md).
 
 ## Reference deployment: agent separate from the Holddown bastion
 
@@ -309,11 +317,12 @@ Still needed for more than one engineer:
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
-- **Three vendors, one server each.** Junos through junos-mcp-server; SR Linux and Cisco IOS
-  through this repository's own lab servers. Any other server needs an adapter.
-- **On IOS the dry run is not the router's.** The change list is worked out by the lab server,
-  the router does not check the syntax until the commit, and what the router then changed is
-  not compared with the dry run.
+- **Four adapters, one server each.** Junos through junos-mcp-server; SR Linux, Cisco IOS and
+  Cisco IOS XE through this repository's own lab servers. Any other server needs an adapter.
+- **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
+  the lab server, the router does not check the syntax until the commit, and what the router
+  then changed is not compared with the dry run. The `iosxe` adapter does not have this
+  limit.
 - **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout covers the management interface and a few `system` paths, not
@@ -345,7 +354,7 @@ adapter's replies.
 
 To compare an agent with and without Holddown on Junos, copy `.mcp.direct.example.json` to
 `.mcp.direct.json`, fill in the paths, and start the client with that file instead of
-`.mcp.json`. The SR Linux and Cisco labs ship both configurations.
+`.mcp.json`. The labs under `lab/` ship both configurations.
 
 ### Releases
 

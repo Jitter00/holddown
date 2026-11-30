@@ -16,7 +16,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.17", "netmiko>=4.3,<5"]   # netmiko: lab/cml/ios_mcp.py, for its tests
+dev = ["pytest>=8", "ruff>=0.17", "netmiko>=4.3,<5", "ncclient>=0.6.15"]   # the last two: the lab servers, for their tests
 
 [tool.ruff]
 line-length = 100
@@ -30,3 +30,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 "tests/test_policy.py" = ["E501"]
 "tests/test_srlinux.py" = ["E501"]
 "tests/test_ios.py" = ["E501"]
+"tests/test_iosxe.py" = ["E501"]

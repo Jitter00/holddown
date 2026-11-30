@@ -1,0 +1,4 @@
+{
+  "xe1": {"host": "192.168.15.21", "platform": "iosxe", "username": "holddown", "password": "holddown-lab"},
+  "xe2": {"host": "192.168.15.22", "platform": "iosxe", "username": "holddown", "password": "holddown-lab"}
+}

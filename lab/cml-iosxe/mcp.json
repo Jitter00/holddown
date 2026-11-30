@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "iosxe": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/cml-iosxe/policy.yaml"}
+    }
+  }
+}

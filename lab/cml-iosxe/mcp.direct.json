@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "iosxe": {
+      "command": "uv",
+      "args": ["run", "lab/netconf_mcp.py", "-f", "lab/cml-iosxe/devices.json"]
+    }
+  }
+}
