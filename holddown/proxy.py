@@ -1,0 +1,207 @@
+"""Holddown MCP proxy: sits between an agent and one upstream MCP server.
+
+    agent --stdio--> holddown.proxy --stdio--> upstream (junos-mcp-server)
+
+Every tools/call is decided by holddown.policy.decide() before it is forwarded.
+"""
+import asyncio
+import os
+import secrets
+import time
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
+
+from . import policy as pol
+from . import signing
+from . import state as st
+
+FAILURE_PREFIXES = ("Error", "Failed", "Connection error", "An error occurred", "Router ")
+
+
+class Refused(Exception):
+    """Raised to hand the agent a refusal; the SDK turns it into an isError result."""
+
+
+def _text(result):
+    return "\n".join(c.text for c in result.content if getattr(c, "text", None))
+
+
+def _approval_gate(verdict, plan, session, policy):
+    """Turn an `ask` verdict into allow (signed approval, used once) or a refusal.
+
+    The request's nonce, router and diff come from this proxy's memory, never from the
+    approval file, so a signature only counts for the request this session issued. Every
+    request has its own id and its own file: asking again for the same change, from this
+    session or another, gets a new id, so an old approval is never mistaken for a new one.
+    """
+    digest, change = verdict.change_hash, verdict.change_hash[:8]
+    now = time.time()
+    note = ""
+
+    def result(decision, rule, reason):
+        return pol.Verdict(decision, rule, reason, verdict.label, digest, verdict.findings)
+
+    request = session.requests.get(digest)
+    if request and now - request.requested_at > policy.approval_ttl:
+        note = f"Request {request.id} lapsed without being used. "
+        request = None
+    if request:
+        try:
+            record = st.read_approval(request.id) or {}
+        except OSError as error:
+            st.audit("approval-unreadable", request=request.id, hash=change,
+                     router=plan.router, note=str(error))
+            return result("deny", "approval-unreadable",
+                          f"Holddown cannot read the record of request {request.id} "
+                          f"({error.strerror}). This is a fault in the Holddown installation, "
+                          f"not in the change: do not retry, tell the human.")
+        status = record.get("status")
+        if record.get("nonce") != request.nonce:
+            note = f"The record of request {request.id} is missing or was altered. "
+            request = None
+        elif status in ("approved", "denied"):
+            msg = signing.message(digest, request.nonce, status, plan.router, plan.diff)
+            signer = signing.verify(policy.allowed_signers, msg, record.get("signature"))
+            if signer is None:
+                st.audit("approval-rejected", request=request.id, hash=change,
+                         router=plan.router, note="no valid signature from an allowed signer")
+                note = (f"The answer on file for request {request.id} was not signed by an "
+                        f"allowed signer, so it does not count. ")
+                request = None
+            elif status == "approved":
+                del session.requests[digest]
+                record.update(status="used", used_at=now, approver=signer)
+                st.write_approval(request.id, record)
+                return result("allow", "approved-by-human",
+                              f"request {request.id} approved by {signer}")
+            else:
+                return result("deny", "denied-by-human",
+                              f"{signer} denied this change (request {request.id}). "
+                              f"Do not retry it.")
+
+    if request is None:
+        request = st.Request(secrets.token_hex(16), now)
+        session.requests[digest] = request
+        st.write_approval(request.id, {
+            "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
+            "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
+            "label": verdict.label, "findings": list(verdict.findings),
+            "diff": plan.diff, "config_text": plan.config_text})
+        st.audit("approval-requested", request=request.id, hash=change, router=plan.router)
+    return result("deny", "approval-required",
+                  f"{verdict.reason} {note}Ask the human to review and run "
+                  f"`holddown approve {request.id}` in their own terminal, then retry the "
+                  f"identical call within {policy.approval_ttl // 60} minutes of the first "
+                  f"refusal. You cannot approve it yourself.")
+
+
+def build(upstream, policy, session):
+    server = Server("holddown")
+
+    schemas = {}        # tool name -> the input schema the upstream declares
+
+    async def upstream_tools():
+        listed = await upstream.list_tools()
+        schemas.clear()
+        schemas.update({t.name: t.inputSchema or {} for t in listed.tools})
+        return listed.tools
+
+    @server.list_tools()
+    async def list_tools():
+        known = policy.read | policy.command | {policy.commit, policy.confirm}
+        return [t for t in await upstream_tools()
+                if t.name in known and t.name not in policy.hidden]
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(name, arguments):
+        args = arguments or {}
+        for router in session.expire():
+            st.audit("timer-expired", router=router,
+                     note="unconfirmed change; the router rolled back by itself")
+
+        verdict = pol.decide(policy, session, name, args)
+        if not schemas:
+            await upstream_tools()
+        extra = pol.undeclared(schemas.get(name), args)
+        if extra and verdict.decision != "deny":
+            declared = ", ".join(sorted(schemas[name].get("properties") or {})) or "none"
+            verdict = pol.Verdict(
+                "deny", "unknown-argument",
+                f"{name} does not declare the argument(s) {', '.join(extra)}, so Holddown "
+                f"will not forward them. Declared arguments: {declared}.",
+                verdict.label, verdict.change_hash)
+        if verdict.decision == "ask":
+            verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
+                                     policy)
+        routers = pol.routers_of(args)
+        st.audit("decision", tool=name, routers=routers, label=verdict.label,
+                 verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
+                 hash=verdict.change_hash[:8], findings=list(verdict.findings),
+                 command=args.get("command"), dry_run=bool(args.get("dry_run")))
+        if verdict.decision != "allow":
+            raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
+
+        result = await upstream.call_tool(name, args)
+        text = _text(result)
+        failed = bool(result.isError) or text.lstrip().startswith(FAILURE_PREFIXES)
+
+        if name == policy.commit:
+            router, digest = args.get("router_name", ""), verdict.change_hash
+            if args.get("dry_run") and text.startswith(pol.DRY_RUN_OK):
+                diff = pol.diff_of(text)
+                plan = st.Plan(router, diff, pol.findings(diff), args.get("config_text", ""))
+                session.plans[digest] = plan
+                st.audit("plan-recorded", router=router, hash=digest[:8],
+                         findings=list(plan.findings))
+            elif not args.get("dry_run") and text.startswith(pol.COMMIT_OK):
+                session.plans.pop(digest, None)
+                minutes = args.get("confirm_timeout_mins")
+                if minutes:
+                    session.pending[router] = st.Pending(digest, time.time() + 60 * int(minutes))
+                st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
+                         confirm_timeout_mins=minutes)
+        elif name in policy.command and not failed:
+            for router in routers:
+                if router in session.pending and not session.pending[router].checked:
+                    session.pending[router].checked = True
+                    st.audit("post-check", router=router, command=args.get("command"))
+        elif name == policy.confirm and text.startswith(pol.CONFIRM_OK):
+            done = session.pending.pop(args.get("router_name", ""), None)
+            st.audit("confirmed", router=args.get("router_name"),
+                     hash=done.change_hash[:8] if done else "")
+
+        if result.isError:
+            raise Refused(text or "upstream error")
+        return result.content
+
+    return server
+
+
+async def run():
+    policy = pol.load()
+    up = policy.upstream
+    expand = lambda value: str(Path(value).expanduser()) if value.startswith("~") else value  # noqa: E731
+    params = StdioServerParameters(
+        command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
+        cwd=expand(up["cwd"]) if up.get("cwd") else None,
+        env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
+    with open(st.state_dir() / "upstream.log", "a") as errlog:
+        async with stdio_client(params, errlog=errlog) as (read, write):
+            async with ClientSession(read, write) as upstream:
+                await upstream.initialize()
+                server = build(upstream, policy, st.Session())
+                st.audit("proxy-started", upstream=params.command)
+                async with stdio_server() as (sread, swrite):
+                    await server.run(sread, swrite, server.create_initialization_options())
+
+
+def main():
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

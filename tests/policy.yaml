@@ -1,0 +1,31 @@
+# Policy used by the tests, and an example of a complete one. Rules are fixed in
+# holddown/policy.py; this file holds the facts and lists they use.
+
+upstream:
+  command: junos-mcp-server/.venv/bin/python
+  args: [-u, junos-mcp-server/jmcp.py, -f, devices.json, -t, stdio]
+  cwd: junos-mcp-server
+  env:
+    # Junos 20.4 only: see patches/README.md
+    JUNOS_LEGACY_PENDING_DETECTION: "1"
+
+# Environment label per router. A router not listed here is production.
+devices:
+  vsrx1: production
+  vsrx2: lab
+
+tools:
+  hidden: [execute_junos_pfe_command, render_and_apply_j2_template]
+  read: [get_router_list, get_junos_config, junos_config_diff, gather_device_facts]
+  command: [execute_junos_command, execute_junos_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs a human approval

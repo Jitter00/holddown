@@ -1,0 +1,242 @@
+"""holddown: a change firewall between AI agents and network devices.
+
+For the MCP client:  holddown proxy
+For the human:       holddown init | allow-signer | pending | show | approve | deny | log
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from . import policy as pol
+from . import signing
+from . import state as st
+
+TEMPLATE = """\
+# Holddown policy. Rules are fixed in the code; this file holds the facts they use.
+
+# The MCP server Holddown runs and guards. Example: Juniper's junos-mcp-server.
+upstream:
+  command: {command}
+  args: [{args}]
+  # cwd: /path/to/junos-mcp-server
+  # env:
+  #   JUNOS_LEGACY_PENDING_DETECTION: "1"   # Junos 20.4 with a patched junos-mcp-server
+
+# Environment label per router: production or lab. A router not listed is production.
+devices:
+{devices}
+
+tools:
+  hidden: [execute_junos_pfe_command, render_and_apply_j2_template]
+  read: [get_router_list, get_junos_config, junos_config_diff, gather_device_facts]
+  command: [execute_junos_command, execute_junos_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+# Approvals are signed with the approver's SSH key and checked against allowed_signers.
+# Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
+approvals:
+  # allowed_signers: ~/.config/holddown/allowed_signers   # default: next to this file
+  ttl_minutes: 15
+"""
+
+# A dedicated approval key comes first: the private key if it is on this machine, else the
+# public key, which signs through ssh-agent (for example a forwarded one).
+KEY_NAMES = ("holddown_approver", "holddown_approver.pub",
+             "id_ed25519", "id_ed25519_sk", "id_ecdsa", "id_ecdsa_sk", "id_rsa")
+
+
+def _signing_key(args):
+    """--key, else $HOLDDOWN_SIGNING_KEY, else ~/.ssh/holddown_approver[.pub], else a usual key."""
+    chosen = args.key or os.environ.get("HOLDDOWN_SIGNING_KEY")
+    if chosen:
+        return Path(chosen).expanduser()
+    for name in KEY_NAMES:
+        path = Path.home() / ".ssh" / name
+        if path.exists():
+            return path
+    sys.exit("no SSH key found: pass --key or set HOLDDOWN_SIGNING_KEY")
+
+
+def _rid(record):
+    """A request's own id. Records written before requests had ids fall back to the change."""
+    return record.get("id") or record["hash"][:8]
+
+
+def _find(prefix):
+    matches = [a for a in st.list_approvals() if _rid(a).startswith(prefix)]
+    if len(matches) != 1:
+        sys.exit(f"{len(matches)} approval requests match '{prefix}'")
+    return matches[0]
+
+
+def _unusable(record, ttl):
+    """Why a pending request can no longer be approved to any effect, or None."""
+    if time.time() - record.get("requested_at", 0) > ttl:
+        return "it lapsed"
+    pid = record.get("proxy_pid")
+    if pid:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return "the agent connection that asked for it has closed"
+        except PermissionError:
+            pass                    # running, as another user
+    return None
+
+
+def _describe(record):
+    age = int(time.time() - record.get("requested_at", time.time()))
+    print(f"request   {_rid(record)}   status: {record['status']}   requested {age}s ago")
+    print(f"change    {record['hash'][:8]}")
+    print(f"router    {record['router']} ({record['label']})")
+    print(f"findings  {', '.join(record['findings'])}")
+    print("change the router reported in the dry run:\n")
+    print("    " + record["diff"].replace("\n", "\n    ") + "\n")
+
+
+def cmd_proxy(_):
+    from . import proxy
+    proxy.main()
+
+
+def cmd_init(args):
+    path = pol.default_path()
+    if path.exists() and not args.force:
+        sys.exit(f"{path} already exists (use --force to overwrite)")
+    upstream = args.upstream or ["junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"]
+    devices = "\n".join(f"  {name}: lab" for name in args.lab) or "  # router-name: lab"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(TEMPLATE.format(command=upstream[0], args=", ".join(upstream[1:]),
+                                    devices=devices))
+    print(f"wrote {path}")
+    print("edit it, then register the proxy with your MCP client, for example:")
+    print("  claude mcp add junos -- holddown proxy")
+
+
+def cmd_pending(_):
+    ttl = pol.load().approval_ttl
+    pending = [a for a in st.list_approvals() if a["status"] == "pending"]
+    waiting = [a for a in pending if not _unusable(a, ttl)]
+    if not waiting:
+        print("nothing waiting for approval")
+    for record in waiting:
+        _describe(record)
+    if len(pending) > len(waiting):
+        print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed, or their "
+              f"agent connection has closed)")
+
+
+def cmd_show(args):
+    _describe(_find(args.hash))
+
+
+def _resolve(args, status):
+    record = _find(args.hash)
+    if record["status"] != "pending":
+        sys.exit(f"request {_rid(record)} is {record['status']}, not pending")
+    if not sys.stdin.isatty():
+        sys.exit("approvals must be given by a person at a terminal")
+    policy = pol.load()
+    signers = policy.allowed_signers
+    why = _unusable(record, policy.approval_ttl)
+    if why:
+        sys.exit(f"request {_rid(record)} can no longer be used: {why}.\n"
+                 f"Ask the agent to retry the change; it will be given a new request id.")
+    _describe(record)
+    if input(f"type 'yes' to mark this change {status}: ").strip().lower() != "yes":
+        sys.exit("left pending")
+    key = _signing_key(args)
+    msg = signing.message(record["hash"], record.get("nonce", ""), status, record["router"],
+                          record["diff"])
+    signature = signing.sign(key, msg)
+    signer = signing.verify(signers, msg, signature)
+    if signer is None:
+        sys.exit(f"left pending: {key} is not an allowed signer in {signers}.\n"
+                 f"Add it with: holddown allow-signer NAME <public key file>")
+    record.update(status=status, approver=signer, signature=signature, resolved_at=time.time())
+    st.write_approval(_rid(record), record)
+    st.audit("approval", request=_rid(record), hash=record["hash"][:8],
+             router=record["router"], status=status, approver=signer)
+    print(f"{status}, signed by {signer}. The agent can retry the identical call once."
+          if status == "approved" else f"denied, signed by {signer}.")
+
+
+def cmd_allow_signer(args):
+    signers = pol.load().allowed_signers
+    line = signing.signer_line(args.name, Path(args.public_key).expanduser().read_text())
+    signers.parent.mkdir(parents=True, exist_ok=True)
+    with open(signers, "a", encoding="utf-8") as stream:
+        stream.write(line)
+    print(f"{args.name} can now sign approvals ({signers})")
+
+
+def cmd_approve(args):
+    _resolve(args, "approved")
+
+
+def cmd_deny(args):
+    _resolve(args, "denied")
+
+
+def cmd_log(args):
+    try:
+        lines = (st.state_dir() / "audit.jsonl").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines[-args.n:]:
+        r = json.loads(line)
+        when = r["ts"][11:19]
+        if r["event"] == "decision":
+            what = r.get("command") or ("dry run" if r.get("dry_run") else "")
+            print(f"{when}  {r['verdict'].upper():5}  {r['tool']:28} {','.join(r['routers']):12} "
+                  f"{r['rule']:26} {r.get('hash', ''):8}  {what}")
+        else:
+            rest = {k: v for k, v in r.items() if k not in ("ts", "event")}
+            print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="holddown", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("proxy", help="run the MCP proxy (stdio)").set_defaults(fn=cmd_proxy)
+    p = sub.add_parser("init", help="write a starter policy file")
+    p.add_argument("--upstream", nargs=argparse.REMAINDER,
+                   help="command that starts the MCP server to guard (must come last)")
+    p.add_argument("--lab", action="append", default=[], metavar="ROUTER",
+                   help="router to label lab (repeatable); all others are production")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_init)
+    sub.add_parser("pending", help="changes waiting for approval").set_defaults(fn=cmd_pending)
+    for name, fn in (("show", cmd_show), ("approve", cmd_approve), ("deny", cmd_deny)):
+        p = sub.add_parser(name)
+        p.add_argument("hash", help="request id (prefix of the change hash)")
+        if name != "show":
+            p.add_argument("--key", help="SSH key to sign with (a .pub file uses ssh-agent)")
+        p.set_defaults(fn=fn)
+    p = sub.add_parser("allow-signer", help="let an SSH public key sign approvals")
+    p.add_argument("name", help="approver name recorded in the audit log")
+    p.add_argument("public_key", help="path to the approver's .pub file")
+    p.set_defaults(fn=cmd_allow_signer)
+    p = sub.add_parser("log", help="decision trail")
+    p.add_argument("-n", type=int, default=40)
+    p.set_defaults(fn=cmd_log)
+    args = parser.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

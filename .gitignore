@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.claude/settings.local.json
+# Local MCP client config for the direct (no Holddown) comparison run; copy the example.
+.mcp.direct.json
+uv.lock
+.ruff_cache/

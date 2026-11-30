@@ -1,0 +1,258 @@
+# Holddown
+
+A change firewall between AI agents and network devices.
+
+> **Status: proof of concept.** Tested with one MCP server (Juniper's
+> [junos-mcp-server](https://github.com/Juniper/junos-mcp-server)) against two vSRX routers
+> running Junos 20.4. Do not rely on it for a production network yet. See
+> [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks.
+
+An AI agent with an MCP server for your routers can commit whatever it decides to, straight
+away: in our test, an agent asked to shut a BGP neighbour on a production router did so with
+no preview, no rollback timer and no question. Whether it pauses before a dangerous change
+depends on the model.
+
+Holddown is an MCP proxy that sits between the agent and that server and applies fixed rules
+to every call. The rules are code, not a prompt, so they hold whichever agent or model is
+connected.
+
+On a router labelled production, a change goes through like this:
+
+1. **Dry run.** The agent must first dry-run the exact change. Holddown classifies the diff
+   the router reports, not what the agent says it is doing.
+2. **Approval.** Anything beyond an allowlisted kind of change (an interface description, by
+   default) needs a person to approve that diff, signed with their SSH key.
+3. **Rollback timer.** The commit must be a `commit confirmed`, so the router undoes it by
+   itself unless it is confirmed.
+4. **Check, then confirm.** The agent must look at the router before it may confirm.
+
+Changes that could cut management access are refused outright, and the agent may only run
+`show` commands. Routers labelled lab are not restricted. Every decision is written to an
+audit log.
+
+Holddown can run on the same machine as the agent, which is enough to try it, or on a bastion
+host that is the agent's only route to the network, which is what makes the rules enforceable
+(see [Reference deployment](#reference-deployment-agent-separate-from-the-holddown-bastion)).
+
+## Install
+
+    uv tool install .            # or: pipx install .   (add --editable while developing)
+    holddown init --lab <lab-router> --upstream <command that starts junos-mcp-server>
+
+`holddown init` writes `~/.config/holddown/policy.yaml`. Edit it: the upstream command, and
+which routers are `lab`. Every router not listed is treated as production.
+
+Register the proxy with your MCP client instead of junos-mcp-server itself:
+
+    claude mcp add junos -- holddown proxy
+
+This repository's `.mcp.json` does the same for sessions started in this folder.
+
+## Use
+
+The agent sees the junos tools as usual. As the human approver, in your own terminal:
+
+    holddown pending          # changes waiting for you
+    holddown approve <id>     # shows the router's diff, asks you to type yes, signs it
+    holddown deny <id>
+    holddown log              # decision trail
+
+Approving needs a signing key, set up once (next section).
+
+## Approval setup
+
+Approvals are signed with the approver's SSH key, so writing an approval file by hand is not
+enough to approve a change. Use a key that exists only for this. Once per approver:
+
+1. Create the key, with a passphrase:
+
+       ssh-keygen -t ed25519 -f ~/.ssh/holddown_approver -C "holddown approvals"
+
+2. Do not add its public key to any `authorized_keys`. A key that cannot log in anywhere
+   exposes nothing else if it leaks or is forwarded.
+3. Register it as an allowed signer:
+
+       holddown allow-signer <name> ~/.ssh/holddown_approver.pub
+
+`<name>` is what the audit log records as the approver. To remove an approver, delete their
+line from `allowed_signers`. The proxy reads that file at each approval, so no restart is needed.
+
+After that, `holddown approve <id>` shows the diff the router reported, asks you to type
+`yes`, and asks for the key's passphrase. The proxy accepts the approval only if the signature:
+
+- is from a key in `allowed_signers`;
+- covers the change, the router and the diff the proxy recorded from the dry run;
+- answers the request this proxy session issued (each request carries a fresh nonce).
+
+An approval is used once and lapses after `approvals.ttl_minutes` (15 by default). Denials are
+signed the same way. Needs OpenSSH 8.2 or later.
+
+Every request has its own id. Asking again for the same change (after a lapse, a used
+approval, or a new agent connection) gets a new id, and the audit log records both the request
+id and the change's hash. The order is always: the agent's commit is refused with a request
+id, the human approves that id, the agent retries. `holddown pending` hides requests that have
+lapsed or whose agent connection has closed, and `approve` refuses them.
+
+Which key is used: `--key`, else `$HOLDDOWN_SIGNING_KEY`, else `~/.ssh/holddown_approver`, else
+`~/.ssh/holddown_approver.pub`, else the usual key in `~/.ssh`. A `.pub` path signs through
+ssh-agent, which is how to approve on a host that does not hold the private key:
+
+    ssh-agent -a ~/.ssh/holddown-agent.sock
+    SSH_AUTH_SOCK=~/.ssh/holddown-agent.sock ssh-add -c ~/.ssh/holddown_approver
+    ssh -o ForwardAgent=~/.ssh/holddown-agent.sock you@bastion
+    holddown approve <id>        # on the bastion, with only holddown_approver.pub in ~/.ssh
+
+This forwards an agent holding only the approval key, and `-c` asks for confirmation on every
+signature. Signing through an agent has not been tested yet.
+
+The signature only separates duties if the AI agent cannot use the key or edit
+`allowed_signers`. Keep the key behind a passphrase or on a hardware key (`-t ed25519-sk`), do
+not load it into an ssh-agent the AI agent's shell can reach, and keep `allowed_signers`
+writable only by whoever administers Holddown.
+
+## What the proxy enforces
+
+- Hides `execute_junos_pfe_command` and `render_and_apply_j2_template`.
+- CLI commands: `show` only.
+- Arguments: a call carrying an argument the upstream tool does not declare is refused, so
+  the upstream never acts on something the rules did not see.
+- Lab routers: commits allowed.
+- Production routers:
+  1. the exact change must be dry-run first;
+  2. the commit must use `confirm_timeout_mins`;
+  3. anything touching management access is denied;
+  4. anything except an interface description needs `holddown approve`;
+  5. `confirm_commit` is accepted only for a change the proxy saw committed, before its timer
+     runs out, and after a `show` command has run on the router.
+
+Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
+`allowed_signers` next to it unless `approvals.allowed_signers` says otherwise; state in
+`~/.local/state/holddown/` (`audit.jsonl`, `approvals/`, `upstream.log`), or `$HOLDDOWN_STATE`.
+A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see below).
+
+## Reference deployment: agent separate from the Holddown bastion
+
+Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same
+user, so it can read the device credentials and reach the routers directly. The model to
+deploy puts the AI agent and Holddown on different machines:
+
+    engineer's laptop                 bastion (jump host)                        network
+    AI agent (any MCP client) --SSH--> holddown proxy --> junos-mcp-server --NETCONF--> routers
+    no device credentials              OS user `holddown` owns the device
+    no route to the routers            credentials, policy, allowed_signers, state
+
+- **Only the bastion reaches the routers.** Laptops can SSH to the bastion and nothing else.
+- **Only the `holddown` user holds device credentials.** They never leave the bastion.
+- **The agent starts the proxy over SSH.** Each engineer has an agent key that the bastion
+  restricts to that one command, so it gives no shell and no forwarding.
+- **Approvals stay with a person.** The engineer logs in to the bastion with their own account
+  and runs `holddown approve`, signing with their approval key (previous section).
+- **The policy does not change.** `policy.yaml` is the same on a laptop and on a bastion; only
+  its location and the MCP client entry differ.
+
+What remains the engineer's responsibility is their own access: an agent on the laptop runs as
+the engineer and could use their bastion login or a loaded ssh-agent. A hardware-backed login
+key, or running the agent in a container with no keys and no route except the bastion, closes
+that.
+
+### Bastion install
+
+On the bastion, from a checkout of this repository:
+
+    sudo deploy/install-bastion.sh
+
+It creates the `holddown` user and the `holddown-approvers` group and lays the files out as:
+
+| Path | What | Who can change it |
+|---|---|---|
+| `/opt/holddown/venv` | the program | root |
+| `/usr/local/bin/holddown` | wrapper that selects the shared policy and state | root |
+| `/etc/holddown/policy.yaml` | policy | root |
+| `/etc/holddown/allowed_signers` | approvers' signing keys | root |
+| `/var/lib/holddown` | approvals, audit log, upstream log | `holddown`, and approvers for approvals and the audit log |
+
+Running it again upgrades the program and leaves the policy, signers and state alone. Then:
+
+1. **Upstream server.** Install junos-mcp-server under the `holddown` user (apply
+   `patches/` if the routers run Junos 20.4), with its device list and a router login key
+   readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it and list
+   the lab routers under `devices`.
+2. **Router login.** Give the routers a login for that key. Holddown denies `system login`
+   changes on production routers, so this is done by hand.
+3. **Agents.** For each engineer's agent key, add a line to `~holddown/.ssh/authorized_keys`:
+
+       restrict,command="/usr/local/bin/holddown proxy" ssh-ed25519 AAAA... alice-agent
+
+   The MCP client entry on the engineer's machine is then:
+
+       {"mcpServers": {"junos": {"command": "ssh",
+         "args": ["-T", "-i", "/path/to/agent_key", "-o", "IdentitiesOnly=yes", "holddown@bastion"]}}}
+
+4. **Approvers.** Add each approver's own bastion account to `holddown-approvers`
+   (`usermod -aG holddown-approvers alice`) and register their signing key
+   (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run
+   `holddown pending`, `approve`, `deny` and `log` from their own account.
+
+### Status
+
+Trialled on 2026-11-30 with two VMs, one as the engineer's machine and one as the bastion, in
+front of two vSRX routers. From the engineer's VM, with only the restricted agent key: no shell
+on the bastion, no port forwarding to a router, and the MCP tools worked over SSH, including
+a denial and an approval request that the approver could see from their own bastion account.
+`deploy/install-bastion.sh` was written from that hand-built layout and has not yet been run
+on a fresh host.
+
+Still needed for more than one engineer:
+
+- unconfirmed commits recorded on disk, so that one unconfirmed change per router holds across
+  engineers (today each proxy process keeps its own state);
+- the proxy to record which engineer's key started it.
+
+## Limits
+
+- **Advisory on a single machine.** The agent's shell can still reach the routers, the device
+  credentials and the policy file. See the reference deployment above.
+- **One vendor, one server.** Only junos-mcp-server is supported, and the change classifier
+  reads Junos diffs.
+- **The rules are simple.** Changes are classified by a short list of patterns; the list of
+  changes treated as a lockout covers `fxp0` and a few `system` paths, not every way to lose
+  management access. Any `show` command satisfies the check before a confirm.
+- **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
+  is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
+- **Another user's commit confirms a pending change.** On Junos any commit confirms a pending
+  `commit confirmed`; Holddown does not detect that yet.
+- **State is in memory.** Plans, approval requests and pending commits are lost when the proxy
+  restarts, and are not shared between engineers.
+- **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
+  there, so `confirm_commit` fails without `patches/`.
+
+Reports of ways around the rules are welcome: see [SECURITY.md](SECURITY.md).
+
+## Development
+
+    uv venv && uv pip install -e . --group dev
+    .venv/bin/ruff check .
+    .venv/bin/python -m pytest -q
+
+The signing tests create throwaway SSH keys, so they need `ssh-keygen` (OpenSSH 8.2 or later).
+CI runs the linter and the tests on every push and pull request.
+
+To compare an agent with and without Holddown, copy `.mcp.direct.example.json` to
+`.mcp.direct.json`, fill in the paths, and start the client with that file instead of
+`.mcp.json`.
+
+### Releases
+
+Versions follow [Semantic Versioning](https://semver.org) and are cut by
+[release-please](https://github.com/googleapis/release-please) from
+[Conventional Commit](https://www.conventionalcommits.org) messages on `main`:
+
+| Commit message starts with | Effect on the next version |
+|---|---|
+| `fix:` | patch (0.1.0 to 0.1.1) |
+| `feat:` | minor (0.1.0 to 0.2.0) |
+| `feat!:` or a `BREAKING CHANGE:` footer | minor while the version is below 1.0, major after |
+| `docs:`, `chore:`, `ci:`, `test:`, `refactor:` | none |
+
+release-please keeps a release pull request open with the next version and the changelog.
+Merging it updates the version in `pyproject.toml`, tags it and creates the GitHub release.
