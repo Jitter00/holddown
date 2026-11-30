@@ -282,11 +282,15 @@ Running it again upgrades the program and leaves the policy, signers and state a
 3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
    proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
 
-       sudo deploy/add-agent.sh alice-laptop-junos holddown 'ssh-ed25519 AAAA...'
+       sudo deploy/add-agent.sh alice-laptop-junos holddown-junos 'ssh-ed25519 AAAA...'
 
    which adds this line to `~holddown/.ssh/authorized_keys`:
 
-       restrict,command="/usr/local/bin/holddown proxy" ssh-ed25519 AAAA... alice-laptop-junos
+       restrict,command="/usr/local/bin/holddown-junos proxy" ssh-ed25519 AAAA... alice-laptop-junos
+
+   Every proxy has a command of its own for this, `holddown-<name>`: the first policy's is
+   named after its adapter (`holddown-junos`) and is the same program as plain `holddown`,
+   which people use for `pending`, `approve` and `log`.
 
    `add-agent.sh -l` lists the keys and what each may start; `-r LABEL` removes one.
 
@@ -307,11 +311,11 @@ a route to the bastion's SSH port, and nothing else: no Holddown, no router cred
 route to the routers. As the user the agent runs as, from a checkout of this repository (or
 with only the script copied over):
 
-    deploy/setup-agent.sh bastion.example.net junos=holddown ios iosxe
+    deploy/setup-agent.sh bastion.example.net junos ios iosxe
 
-Each name is one proxy on the bastion and becomes one entry in the MCP client configuration:
-`ios` means the bastion command `holddown-ios`, and `junos=holddown` gives the bastion's
-first proxy the name `junos`. The script
+Each name is one proxy on the bastion (the command `holddown-<name>` there; the installer
+prints the names it has) and becomes one entry of that name in the MCP client configuration.
+The script
 
 1. shows the bastion's host key for you to compare, and records it (the MCP client starts
    `ssh` with nobody to answer a question, so an unknown host key would make it fail);

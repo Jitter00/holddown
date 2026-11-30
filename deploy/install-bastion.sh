@@ -8,8 +8,10 @@
 # Layout:
 #   /opt/holddown/venv            the program (root-owned, so the service user cannot change it)
 #   /usr/local/bin/holddown       wrapper that points every user at the shared policy and state
-#   /usr/local/bin/holddown-NAME  the same for a further upstream server: one per extra policy
-#                                 /etc/holddown/NAME.yaml (a proxy guards one server)
+#   /usr/local/bin/holddown-NAME  one per proxy, for agent keys to be tied to: the first policy
+#                                 under its adapter's name (holddown-junos), and one for each
+#                                 further policy /etc/holddown/NAME.yaml (a proxy guards one
+#                                 upstream server)
 #   /etc/holddown/policy.yaml     policy            (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
 #   /var/lib/holddown             approvals, audit log, upstream log
@@ -69,6 +71,14 @@ EOF
     chmod 755 "/usr/local/bin/holddown-$name"
     EXTRA="$EXTRA holddown-$name"
 done
+# The first policy's proxy also answers to a name, that of its adapter (holddown-junos, say),
+# so that every proxy is asked for the same way from an agent machine.
+first=$(sed -n 's/^ *adapter: *\([a-z0-9-]*\).*/\1/p' /etc/holddown/policy.yaml | head -n 1)
+first=${first:-junos}
+if [ ! -e "/etc/holddown/$first.yaml" ]; then
+    ln -sf holddown "/usr/local/bin/holddown-$first"
+    EXTRA=" holddown-$first$EXTRA"
+fi
 
 # State: the proxy owns it; approvers may write approvals and append to the audit log
 install -d -o holddown -g holddown-approvers -m 2770 /var/lib/holddown /var/lib/holddown/approvals
@@ -79,5 +89,5 @@ echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: 
 if [ "${NEW_POLICY:-0}" = 1 ]; then
     echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
 fi
-[ -z "$EXTRA" ] || echo "Commands for further policies:$EXTRA"
+echo "Proxy commands for agent keys:$EXTRA"
 echo "Next steps are in the README, under 'Bastion install'."

@@ -2,13 +2,13 @@
 # Prepare the machine an AI agent runs on (a laptop, a VM, a container) to reach Holddown on a
 # bastion. Run it as the user the agent runs as:
 #
-#     deploy/setup-agent.sh [-u USER] [-k KEYDIR] [-o FILE] [-y] BASTION NAME[=COMMAND]...
+#     deploy/setup-agent.sh [-u USER] [-k KEYDIR] [-o FILE] [-y] BASTION NAME...
 #
-#     deploy/setup-agent.sh bastion.example.net junos=holddown ios iosxe
+#     deploy/setup-agent.sh bastion.example.net junos ios iosxe
 #
-# Each NAME is one proxy on the bastion and becomes one entry in the MCP client configuration.
-# NAME alone means the bastion command holddown-NAME; NAME=holddown is the bastion's first
-# proxy, the one with no suffix.
+# Each NAME is one proxy on the bastion, the command holddown-NAME there, and becomes one
+# entry of that name in the MCP client configuration. The bastion's installer prints the
+# names it has.
 #
 # It needs only an SSH client. For each NAME it creates a key that the bastion will tie to
 # that one proxy, so the key gives no shell there. It records the bastion's host key, writes
@@ -43,13 +43,9 @@ shift
 for tool in ssh ssh-keygen ssh-keyscan; do
     command -v "$tool" >/dev/null || { echo "$tool is required (install an OpenSSH client)" >&2; exit 1; }
 done
-for spec in "$@"; do
-    case "${spec%%=*}" in
-        ''|*[!a-z0-9-]*) echo "bad name '${spec%%=*}': use lower-case letters, digits and -" >&2; exit 2 ;;
-    esac
-    case "$spec" in
-        *=holddown|*=holddown-*) ;;
-        *=*) echo "bad command in '$spec': it must be holddown or holddown-NAME" >&2; exit 2 ;;
+for name in "$@"; do
+    case "$name" in
+        ''|*[!a-z0-9-]*) echo "bad name '$name': use lower-case letters, digits and -" >&2; exit 2 ;;
     esac
 done
 
@@ -86,10 +82,8 @@ fi
 # limited on the bastion, to the one proxy command.
 ENTRIES=
 ADMIN=
-for spec in "$@"; do
-    name=${spec%%=*}
+for name in "$@"; do
     command=holddown-$name
-    case "$spec" in *=*) command=${spec#*=} ;; esac
     key="$KEYDIR/holddown_agent_$name"
     if [ -f "$key" ]; then
         echo "Key for $name exists: $key"
