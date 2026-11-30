@@ -94,7 +94,7 @@ To settle before building:
 
 ## Project
 
-- [ ] Cut the first release (0.1.0) by merging the release pull request.
+- [x] Cut the first release (0.1.0) by merging the release pull request.
 - [ ] A lab anyone can run, on freely available images, with the six demo prompts scripted.
 - [ ] A written threat model: what Holddown stops, what it does not, and what it assumes.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
