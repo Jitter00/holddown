@@ -136,6 +136,11 @@ enough to approve a change. Use a key that exists only for this. Once per approv
 
        holddown allow-signer <name> ~/.ssh/holddown_approver.pub
 
+Which `allowed_signers` file a policy uses: the one it names in `approvals.allowed_signers`,
+else one in the policy file's own folder, else the common `~/.config/holddown/allowed_signers`.
+So one list of approvers serves every policy that does not bring its own, including the lab
+policies in this repository.
+
 `<name>` is what the audit log records as the approver. To remove an approver, delete their
 line from `allowed_signers`. The proxy reads that file at each approval, so no restart is needed.
 
@@ -193,7 +198,7 @@ adapter.
      runs out, and after a `show` command has run on the router.
 
 Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
-`allowed_signers` next to it unless `approvals.allowed_signers` says otherwise; state in
+`allowed_signers` (see [Approval setup](#approval-setup)); state in
 `~/.local/state/holddown/` (`audit.jsonl`, `approvals/`, `upstream.log`), or `$HOLDDOWN_STATE`.
 A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see below).
 

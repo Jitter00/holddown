@@ -106,3 +106,22 @@ COMMIT_SCHEMA = {"type": "object", "required": ["router_name", "config_text"],
 ])
 def test_undeclared_arguments(schema, args, expected):
     assert pol.undeclared(schema, args) == expected
+
+
+def test_signers_are_the_policys_own_or_else_the_common_ones(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    common = tmp_path / "config" / "holddown" / "allowed_signers"
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    # No file next to the policy: the common list, whether or not it exists yet.
+    assert pol.signers_path(lab / "policy.yaml") == common
+    (lab / "allowed_signers").write_text("")
+    assert pol.signers_path(lab / "policy.yaml") == lab / "allowed_signers"
+    assert pol.signers_path(lab / "policy.yaml", "~/elsewhere") == Path("~/elsewhere").expanduser()
+
+
+def test_a_lab_policy_uses_the_common_signers(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    lab_policy = Path(__file__).parents[1] / "lab" / "cml" / "policy.yaml"
+    if not lab_policy.with_name("allowed_signers").exists():
+        assert pol.load(lab_policy).allowed_signers == tmp_path / "holddown" / "allowed_signers"

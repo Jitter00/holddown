@@ -48,7 +48,8 @@ production:
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
 approvals:
-  # allowed_signers: ~/.config/holddown/allowed_signers   # default: next to this file
+  # allowed_signers: /path/to/allowed_signers   # default: next to this file, else the
+  #                                             # one in ~/.config/holddown
   ttl_minutes: 15
 """
 

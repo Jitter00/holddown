@@ -29,12 +29,11 @@ your agent with the lab's MCP configuration, for example:
 
     claude --mcp-config lab/srlinux/mcp.json --strict-mcp-config
 
-To approve changes, create a signing key once (see
-[Approval setup](../../README.md#approval-setup)) and point your own terminal at the lab's
-policy:
+To approve changes, set up a signing key once (see
+[Approval setup](../../README.md#approval-setup)); the lab uses your common list of approvers
+in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/srlinux/policy.yaml
-    holddown allow-signer "$USER" <your approver public key file>
     holddown pending
 
 When you are done:

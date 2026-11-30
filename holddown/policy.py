@@ -46,12 +46,29 @@ class Policy:
         return self.devices.get(router, "production")
 
 
+def config_dir():
+    """~/.config/holddown (XDG_CONFIG_HOME respected)."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser() / "holddown"
+
+
 def default_path():
-    """$HOLDDOWN_POLICY, else ~/.config/holddown/policy.yaml (XDG_CONFIG_HOME respected)."""
+    """$HOLDDOWN_POLICY, else policy.yaml in the user's Holddown configuration folder."""
     if os.environ.get("HOLDDOWN_POLICY"):
         return Path(os.environ["HOLDDOWN_POLICY"]).expanduser()
-    base = Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
-    return base / "holddown" / "policy.yaml"
+    return config_dir() / "policy.yaml"
+
+
+def signers_path(policy_path, configured=None):
+    """The allowed_signers file for a policy.
+
+    The one the policy names, else one next to the policy file, else the user's common one
+    in their Holddown configuration folder: the same approvers for every policy that does
+    not bring its own.
+    """
+    if configured:
+        return Path(configured).expanduser()
+    beside = Path(policy_path).parent / "allowed_signers"
+    return beside if beside.exists() else config_dir() / "allowed_signers"
 
 
 def load(path=None):
@@ -74,8 +91,7 @@ def load(path=None):
         allow_prefixes=tuple(p.lower() for p in raw.get("commands", {}).get("allow_prefixes", [])),
         deny_findings=set(prod.get("deny_findings") or []),
         allow_findings=set(prod.get("allow_findings") or []),
-        allowed_signers=(Path(signers).expanduser() if signers
-                         else path.parent / "allowed_signers"),
+        allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         raw=raw,
     )
