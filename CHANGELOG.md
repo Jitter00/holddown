@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.0](https://github.com/Jitter00/holddown/compare/v0.2.0...v0.3.0) (2026-11-30)
+
+
+### Features
+
+* add Cisco IOS support with a CML lab ([9692c63](https://github.com/Jitter00/holddown/commit/9692c6323884ed288df2d6d0fb79f0d7b3ccb78e))
+* add Cisco IOS XE support over NETCONF with a CML lab ([764210c](https://github.com/Jitter00/holddown/commit/764210ce9111baae70f079047883c60ba77e2c43))
+* add Cisco IOS XR support over NETCONF ([d59698a](https://github.com/Jitter00/holddown/commit/d59698a7739b76af64a66cc6e6b4881673e45727))
+* add scripts to set up an agent machine and to admit its keys ([6e62ec6](https://github.com/Jitter00/holddown/commit/6e62ec62fbb9158c9c11d30db965e9311356461c))
+* let one bastion run a proxy per upstream server ([0072991](https://github.com/Jitter00/holddown/commit/0072991fdab96191d250116cebb79976ccd5c5f4))
+* read device facts from Nautobot as well ([67d9d0e](https://github.com/Jitter00/holddown/commit/67d9d0ef86f83a3eb8c8f59a891d4b8a7d5d7b81))
+* read device facts from NetBox through its MCP server ([c7548ce](https://github.com/Jitter00/holddown/commit/c7548cee287f0f060c67c87ee33fcf3ecf07d607))
+* use the common list of approvers when a policy has none of its own ([c480463](https://github.com/Jitter00/holddown/commit/c4804637242e0ef7e1f5575816d14419b2c4e7c6))
+
+
+### Bug fixes
+
+* name every bastion proxy the same way for agent machines ([f4aa505](https://github.com/Jitter00/holddown/commit/f4aa505553d85e8f6351f61c999640024e18b531))
+
 ## [0.2.0](https://github.com/Jitter00/holddown/compare/v0.1.0...v0.2.0) (2026-11-30)
 
 
