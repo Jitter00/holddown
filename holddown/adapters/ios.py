@@ -1,0 +1,124 @@
+"""Cisco IOS and IOS XE, through the small MCP server in lab/cml/ios_mcp.py."""
+import re
+
+from . import Adapter
+
+
+def kw(word, least):
+    """A keyword as IOS accepts it: any abbreviation of at least `least` letters."""
+    rest = word[least:]
+    return word[:least] + "".join(f"(?:{c}" for c in rest) + ")?" * len(rest)
+
+
+# The upstream's dry run prints one change per line, with the lines it sits under:
+#   + interface Ethernet0/1 / description to ios2
+#   - router bgp 65001 / neighbor 10.0.1.2 shutdown
+# Patterns are matched against that text without the sign and without a leading `no` or
+# `default` on any part. First match wins.
+MGMT = rf"{kw('interface', 3)} [^/]*\be\w* ?0/0\b"          # Ethernet0/0, also inside a range
+LOCKOUT = re.compile(
+    rf"^(?:{MGMT}"
+    rf"|{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
+    rf"|{kw('login', 3)}|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
+    rf"|{kw('crypto', 2)}|{kw('archive', 2)}|{kw('access-list', 2)}"
+    rf"|{kw('control-plane', 4)}|{kw('event', 2)}|{kw('kron', 2)}"
+    rf"|ip (?:{kw('ssh', 2)}|{kw('scp', 2)}|{kw('access-list', 2)}))(?: |$)", re.I)
+FINDING_PATTERNS = [
+    ("lockout", LOCKOUT),
+    # A description and nothing under it: a deeper line would run in interface mode.
+    ("description", re.compile(r"^interface \S+ / description (?:(?! / ).)*$", re.I)),
+    ("bgp", re.compile(r"^router bgp\b", re.I)),
+    ("routing", re.compile(
+        r"^(?:ip route|ip prefix-list|ip as-path|ip community-list|route-map"
+        r"|router (?:ospf|ospfv3|eigrp|isis|rip))\b", re.I)),
+]
+NEGATION = re.compile(rf"^(?:no|{kw('default', 3)}) ", re.I)
+
+# Lines that are not configuration. `do` runs an exec command from configuration mode, and
+# after `end` or `exit` the following lines run somewhere other than where they are written;
+# either way the router would do something the diff does not show. A banner spans lines.
+NOT_CONFIG = re.compile(
+    rf"^(?:do(?:-\S*)?|en|end|{kw('exit', 2)}|{kw('configure', 4)}|{kw('banner', 2)})(?: |$)",
+    re.I)
+
+
+def diff_of(dry_run_text):
+    """The change list inside a successful dry-run reply."""
+    return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
+
+
+def _classify(statement):
+    for name, pattern in FINDING_PATTERNS:
+        if pattern.search(statement):
+            return name
+    return None
+
+
+def findings(diff):
+    """Classify every line of the upstream's change list.
+
+    IOS runs a line in global mode when the mode it is written under does not know it, so
+    an indented line is judged twice: under its parents and as if it stood on its own.
+    """
+    found = set()
+    for line in diff.splitlines():
+        sign, _, rest = line.strip().partition(" ")
+        if not line.strip():
+            continue
+        if sign not in ("+", "-") or not rest:
+            found.add("other")          # a line this parser does not know is never ignored
+            continue
+        parts = [NEGATION.sub("", " ".join(part.split())) for part in rest.split(" / ")]
+        found.add(_classify(" / ".join(parts)) or "other")
+        for start in range(1, len(parts)):
+            alone = _classify(" / ".join(parts[start:]))
+            if alone:
+                found.add(alone)
+    return tuple(sorted(found))
+
+
+def config_problem(text):
+    for line in text.splitlines():
+        words = line.strip()
+        if any(ord(char) < 32 and char != "\t" for char in line) or NOT_CONFIG.match(words):
+            return ("The config must hold configuration lines only, laid out as in 'show "
+                    "running-config' (sub-mode lines indented under their parent). 'do', "
+                    "'end', 'exit', 'configure' and 'banner' are not accepted. This line is "
+                    f"not: {words[:80]!r}")
+    return ""
+
+
+ADAPTER = Adapter(
+    name="ios",
+    router="router_name",
+    routers=None,
+    command="command",
+    config="config_text",
+    format=None,
+    dry_run="dry_run",
+    timer="confirm_timeout_mins",
+    timer_seconds=60,
+    timer_example=2,
+    dry_run_ok="Dry run: changes worked out",
+    commit_ok="Configuration committed on",
+    confirm_ok="Commit confirmed on",
+    failure_prefixes=("Error",),
+    diff_of=diff_of,
+    findings=findings,
+    command_banned=("|",),
+    command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
+                     "'| tee' and '| append' write files). Commands that change state "
+                     "(clear, configure, reload, copy, ...) are not allowed."),
+    example_check="show ip bgp summary",
+    config_problem=config_problem,
+    tools={
+        "hidden": [],
+        "read": ["get_router_list", "get_config"],
+        "command": ["execute_command"],
+        "commit": "load_and_commit_config",
+        "confirm": "confirm_commit",
+    },
+    allow_prefixes=("show",),
+    upstream=("uv", "run", "lab/cml/ios_mcp.py", "-f", "lab/cml/devices.json"),
+    upstream_hint="  # cwd: /path/to/holddown\n",
+)

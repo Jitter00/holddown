@@ -1,0 +1,207 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["mcp>=1.12,<2", "netmiko>=4.3,<5"]
+# ///
+"""A small MCP server for Cisco IOS and IOS XE routers, over SSH.
+
+    uv run ios_mcp.py -f devices.json
+
+It exists so that Holddown has a Cisco server to sit in front of: one with a dry run and a
+commit that the router undoes by itself. It applies no rules of its own. Connected to an
+agent directly, it commits whatever it is given.
+
+devices.json:  {"ios1": {"host": "192.168.15.11", "username": "holddown", "password": "..."}}
+Optional per router: "port" (22 by default) and "device_type" (netmiko's, "cisco_ios" by
+default).
+
+The routers need an `archive` with a `path` in their configuration: the rollback is IOS's
+`configure terminal revert timer`, which restores an archived copy of the configuration.
+"""
+import argparse
+import json
+import re
+
+from mcp.server.fastmcp import FastMCP
+from netmiko import ConnectHandler
+from netmiko.exceptions import NetmikoBaseException
+
+mcp = FastMCP("ios")
+DEVICES = {}
+
+NOT_CONFIG = re.compile(r"^(do(-\S*)?|en|end|exi?t?|conf\S*|ba\S*)( |$)", re.I)
+SECTION = re.compile(r"^[\w \-./:]*$")
+CONFIG_PROMPT = r"\(config[^)]*\)#\s*$"
+ANY_PROMPT = r"[>#]\s*$"
+# With no timer asked for, a change still goes in under a short one, so that a line the
+# router rejects takes the lines before it back out.
+SAFETY_MINS = 5
+
+
+class Router:
+    """One SSH session on a router."""
+
+    def __init__(self, name):
+        if name not in DEVICES:
+            raise ValueError(f"Router {name} is not in the device list.")
+        device = DEVICES[name]
+        try:
+            self.ssh = ConnectHandler(
+                device_type=device.get("device_type", "cisco_ios"), host=device["host"],
+                port=device.get("port", 22), username=device["username"],
+                password=device["password"], conn_timeout=20)
+        except (NetmikoBaseException, OSError) as error:
+            raise RuntimeError(f"Connection error to {name}: {error}") from error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.ssh.disconnect()
+
+    def run(self, command, expect=ANY_PROMPT):
+        return self.ssh.send_command(command, expect_string=expect, read_timeout=60,
+                                     strip_prompt=True, strip_command=True)
+
+
+def tree(text):
+    """Configuration text as a list of paths: each line with the lines it sits under."""
+    paths, stack = [], []
+    for raw in text.splitlines():
+        line = " ".join(raw.split())
+        if not line or line.startswith("!"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, line))
+        paths.append(tuple(part for _, part in stack))
+    return paths
+
+
+def _config_paths(config_text):
+    for raw in config_text.splitlines():
+        if any(ord(char) < 32 and char != "\t" for char in raw) or NOT_CONFIG.match(raw.strip()):
+            raise ValueError("config_text must hold configuration lines only; 'do', 'end', "
+                             f"'exit', 'configure' and 'banner' are not accepted: "
+                             f"{raw.strip()[:80]!r}")
+    paths = tree(config_text.replace("\t", " "))
+    if not paths:
+        raise ValueError("config_text is empty.")
+    return paths
+
+
+def changes(config_text, running_text):
+    """What config_text would change, worked out against the running configuration.
+
+    A line is left out only when the running configuration shows it would do nothing.
+    """
+    running = set(tree(running_text))
+    lines = []
+    for path in _config_paths(config_text):
+        *parents, line = path
+        parents = tuple(parents)
+        if line.lower().startswith("no "):
+            target = line[3:]
+            removed = any(have[:-1] == parents and (have[-1] + " ").startswith(target + " ")
+                          for have in running)
+            if removed:
+                lines.append("- " + " / ".join([*parents, target]))
+            elif path not in running:
+                lines.append("+ " + " / ".join(path))
+        elif path not in running:
+            lines.append("+ " + " / ".join(path))
+    return lines
+
+
+@mcp.tool()
+def get_router_list() -> str:
+    """List the names of the routers this server can reach."""
+    return ", ".join(sorted(DEVICES))
+
+
+@mcp.tool()
+def get_config(router_name: str, section: str = "") -> str:
+    """Show the running configuration. `section` limits it to the parts whose first line
+    matches, for example 'interface Ethernet0/1' or 'router bgp'."""
+    if not SECTION.match(section):
+        raise ValueError(f"Not a section name: {section!r}")
+    command = "show running-config" + (f" | section {section.strip()}" if section.strip() else "")
+    with Router(router_name) as router:
+        return router.run(command)
+
+
+@mcp.tool()
+def execute_command(router_name: str, command: str) -> str:
+    """Run one exec command on a router and return its output, for example 'show version'
+    or 'show ip bgp summary'."""
+    with Router(router_name) as router:
+        return router.run(command) or "(no output)"
+
+
+@mcp.tool()
+def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = False,
+                           confirm_timeout_mins: int = 0) -> str:
+    """Change a router's configuration.
+
+    config_text holds configuration lines laid out as 'show running-config' prints them:
+    a sub-mode line is indented under its parent. For example:
+        interface Ethernet0/1
+         description to ios2
+        router bgp 65001
+         neighbor 10.0.1.2 shutdown
+
+    dry_run=true returns the lines that would change, worked out against the running
+    configuration, without touching the router. The router does not check the syntax until
+    the commit.
+    confirm_timeout_mins > 0 makes it a timed commit: the router restores the previous
+    configuration by itself after that many minutes unless confirm_commit is called first."""
+    paths = _config_paths(config_text)
+    with Router(router_name) as router:
+        if dry_run:
+            diff = "\n".join(changes(config_text, router.run("show running-config")))
+            note = "" if diff else " The configuration already holds this: nothing would change."
+            return (f"Dry run: changes worked out on {router_name}; the router has not "
+                    f"checked the syntax.{note}\nChanges:\n{diff}")
+        timed = confirm_timeout_mins > 0
+        opened = router.run(
+            f"configure terminal revert timer {confirm_timeout_mins if timed else SAFETY_MINS}",
+            expect=ANY_PROMPT)
+        if "(config" not in router.ssh.find_prompt():
+            return f"Error on {router_name}: could not start a timed change: {opened.strip()}"
+        for path in paths:
+            out = router.run(path[-1], expect=ANY_PROMPT)
+            still_config = "(config" in router.ssh.find_prompt()
+            if "%" in out or not still_config:
+                if still_config:
+                    router.run("end")
+                undo = router.run("configure revert now")
+                return (f"Error on {router_name}: the router did not accept {path[-1]!r}: "
+                        f"{out.strip() or 'it left configuration mode'}. The whole change was "
+                        f"taken back. {undo.strip()}")
+        router.run("end")
+        if timed:
+            return (f"Configuration committed on {router_name}. The router restores the "
+                    f"previous configuration by itself in {confirm_timeout_mins} minutes "
+                    f"unless confirm_commit is called.")
+        router.run("configure confirm")
+        router.run("write memory")
+        return f"Configuration committed on {router_name}."
+
+
+@mcp.tool()
+def confirm_commit(router_name: str) -> str:
+    """Make a pending timed commit permanent, stopping its rollback timer, and save it."""
+    with Router(router_name) as router:
+        out = router.run("configure confirm")
+        if "%" in out:
+            return f"Error on {router_name}: {out.strip()}"
+        router.run("write memory")
+    return f"Commit confirmed on {router_name}."
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")
+    with open(parser.parse_args().devices, encoding="utf-8") as stream:
+        DEVICES.update(json.load(stream))
+    mcp.run()

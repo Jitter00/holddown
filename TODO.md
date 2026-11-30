@@ -88,6 +88,14 @@ To settle before building:
       its replies are recognised and its diff classifier, in one module (`holddown/adapters/`).
 - [x] A second vendor, with its own diff classifier and rollback mechanism, and a lab to test
       it against: Nokia SR Linux, in `lab/srlinux/`.
+- [x] A third vendor without a candidate configuration: Cisco IOS and IOS XE, in `lab/cml/`,
+      with the rollback done by `configure terminal revert timer`.
+- [ ] Approve a request end to end in the Cisco lab; the request side was run there, the
+      signature was not.
+- [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
+      dry run's change list, and take the change back when they differ.
+- [ ] On IOS, tell the management interface from the device list or the policy; today the
+      lockout rule assumes `Ethernet0/0`.
 - [ ] Several upstreams behind one proxy; today a proxy guards one server, so two vendors
       means two proxies.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so

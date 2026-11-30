@@ -16,7 +16,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.17"]
+dev = ["pytest>=8", "ruff>=0.17", "netmiko>=4.3,<5"]   # netmiko: lab/cml/ios_mcp.py, for its tests
 
 [tool.ruff]
 line-length = 100
@@ -29,3 +29,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 # Tables of (call, state) -> expected verdict read better one case per line.
 "tests/test_policy.py" = ["E501"]
 "tests/test_srlinux.py" = ["E501"]
+"tests/test_ios.py" = ["E501"]

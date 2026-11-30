@@ -11,3 +11,5 @@ uv.lock
 lab/srlinux/clab-holddown/
 # an approver added while trying the SR Linux lab
 lab/srlinux/allowed_signers
+# an approver added while trying the Cisco lab
+lab/cml/allowed_signers

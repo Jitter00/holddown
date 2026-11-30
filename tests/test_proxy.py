@@ -31,6 +31,16 @@ CASES = {
         commit_reply="Configuration committed on srl1. It rolls back by itself in 90 seconds "
                      "unless confirm_commit is called.",
         confirm_reply="Commit confirmed on srl1."),
+    "ios": dict(
+        policy=HERE.parent / "lab" / "cml" / "policy.yaml", prod="ios1",
+        command_tool="execute_command", show="show ip bgp summary",
+        timer={"confirm_timeout_mins": 2}, seconds=120,
+        config="interface Ethernet0/1\n description to ios2",
+        dry_run_reply="Dry run: changes worked out on ios1; the router has not checked the "
+                      "syntax.\nChanges:\n+ interface Ethernet0/1 / description to ios2",
+        commit_reply="Configuration committed on ios1. The router restores the previous "
+                     "configuration by itself in 2 minutes unless confirm_commit is called.",
+        confirm_reply="Commit confirmed on ios1."),
 }
 
 
