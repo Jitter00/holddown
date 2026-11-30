@@ -190,3 +190,65 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
     assert again.isError and "(plan-first)" in again.content[0].text
     # One read of the inventory served both calls.
     assert len([c for c in source_calls if c[0] == "dcim.device"]) == 1
+
+
+def nautobot_reply(body):
+    """What Nautobot's GraphQL API returns for the device query, a page at a time."""
+    rows = [
+        {"name": "xr1", "tags": [{"name": "env:production"}],
+         "interfaces": [{"name": "MgmtEth0/RP0/CPU0/0", "mgmt_only": True},
+                        {"name": "GigabitEthernet0/0/0/0", "mgmt_only": False}]},
+        {"name": "xr2", "tags": [{"name": "env:lab"}, {"name": "blue"}], "interfaces": []},
+        {"name": "xr3", "tags": [], "interfaces": []},
+    ]
+    offset, limit = body["variables"]["offset"], body["variables"]["limit"]
+    return rows[offset:offset + limit]
+
+
+def test_nautobot_facts(monkeypatch, tmp_path):
+    from holddown.inventory import nautobot
+    seen = []
+
+    def post(url, token, verify, body):
+        seen.append((url, token, verify))
+        return nautobot_reply(body)
+
+    monkeypatch.setattr(nautobot, "_post", post)
+    settings = tmp_path / "settings"
+    settings.write_text("NAUTOBOT_URL=http://sot:8080\nNAUTOBOT_TOKEN=abc\nNAUTOBOT_VERIFY_SSL=false\n")
+    inventory = inv.load({"source": "nautobot", "env_file": str(settings)})
+    assert inventory.direct
+    assert asyncio.run(inventory.refresh(None)) and seen == [("http://sot:8080", "abc", False)]
+    assert inventory.facts["xr1"] == inv.Facts("production", ("MgmtEth0/RP0/CPU0/0",))
+    assert inventory.label("xr2") == "lab" and inventory.label("xr3") == "production"
+
+    monkeypatch.setattr(nautobot, "PAGE", 2)
+    assert asyncio.run(inventory.refresh(None)) and len(inventory.facts) == 3
+
+
+def test_nautobot_without_a_token_or_an_answer_means_production(monkeypatch):
+    from holddown.inventory import nautobot
+    monkeypatch.delenv("NAUTOBOT_URL", raising=False)
+    monkeypatch.delenv("NAUTOBOT_TOKEN", raising=False)
+    inventory = inv.load({"source": "nautobot"})
+    assert asyncio.run(inventory.refresh(None)) is False and "NAUTOBOT_URL" in inventory.error
+
+    def post(*_):
+        raise RuntimeError("Nautobot answered 403 Forbidden")
+
+    monkeypatch.setattr(nautobot, "_post", post)
+    inventory = inv.load({"source": "nautobot", "env": {"NAUTOBOT_URL": "http://sot", "NAUTOBOT_TOKEN": "x"}})
+    assert asyncio.run(inventory.refresh(None)) is False and "403" in inventory.error
+    assert inventory.label("xr2") == "production"
+
+
+def test_the_proxy_asks_a_direct_source_without_an_mcp_session(tmp_path, monkeypatch):
+    from holddown.inventory import nautobot
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
+    monkeypatch.setattr(nautobot, "_post", lambda url, token, verify, body: nautobot_reply(body))
+    path = tmp_path / "policy.yaml"
+    path.write_text(CASES["iosxr"]["policy"].read_text()
+                    + "\ninventory:\n  source: nautobot\n  env: {NAUTOBOT_URL: http://sot, NAUTOBOT_TOKEN: x}\n")
+    policy = pol.load(path)
+    asyncio.run(proxy.refresh_inventory(policy, None))
+    assert policy.label("xr2") == "lab" and policy.mgmt("xr1") == ("MgmtEth0/RP0/CPU0/0",)

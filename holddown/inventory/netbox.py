@@ -35,7 +35,7 @@ async def _all(client, object_type, filters, fields):
     raise RuntimeError(f"{TOOL} {object_type}: more than {MAX_PAGES * PAGE} objects")
 
 
-async def fetch(client, settings):
+async def fetch(client, settings, environment=None):
     prefix = settings.get("environment_tag_prefix", "env:")
     devices = await _all(client, "dcim.device", {}, ["name", "tags"])
     interfaces = await _all(client, "dcim.interface", {"mgmt_only": True}, ["name", "device"])

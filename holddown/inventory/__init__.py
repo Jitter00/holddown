@@ -1,9 +1,10 @@
-"""Inventory: facts about routers from a source of truth, read through its MCP server.
+"""Inventory: facts about routers from a source of truth.
 
 The rules need two facts per router that are not in a change itself: whether the router is
 production, and which of its interfaces carry management access. Without an inventory both
-come from the policy file and from each adapter's own assumption. With one, Holddown starts
-the source of truth's MCP server next to the upstream and asks it.
+come from the policy file and from each adapter's own assumption. With one, Holddown asks
+the source of truth: NetBox through its MCP server, which Holddown starts next to the
+upstream, and Nautobot through its GraphQL API.
 
     inventory:
       source: netbox
@@ -12,10 +13,11 @@ the source of truth's MCP server next to the upstream and asks it.
       env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=..., NETBOX_TOKEN=...
       refresh_minutes: 5
 
-The agent never talks to this server. Give it a read-only token: whoever can write to the
-source of truth decides what Holddown treats as production.
+The agent never talks to the source. Give Holddown a read-only token: whoever can write to
+the source of truth decides what Holddown treats as production.
 
-A source module supplies `async fetch(client, settings) -> {router name: Facts}`.
+A source module supplies `async fetch(client, settings, environment) -> {router: Facts}`,
+where `client` is the MCP session to its server, or None for a source with DIRECT set.
 """
 import os
 import time
@@ -23,7 +25,7 @@ from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 
-NAMES = ("netbox",)
+NAMES = ("netbox", "nautobot")
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,11 @@ class Inventory:
     def ttl(self):
         return 60 * float(self.settings.get("refresh_minutes", 5))
 
+    @property
+    def direct(self):
+        """Whether the source is asked directly, with no MCP server in between."""
+        return bool(getattr(self.source, "DIRECT", False))
+
     def stale(self, now=None):
         return (now or time.time()) - self.fetched_at >= self.ttl
 
@@ -69,7 +76,7 @@ class Inventory:
         that was moved to production while the source was unreachable must not stay lab."""
         self.fetched_at = now or time.time()
         try:
-            self.facts = await self.source.fetch(client, self.settings)
+            self.facts = await self.source.fetch(client, self.settings, self.environment())
             self.error = ""
         except Exception as error:  # noqa: BLE001  any failure means "unknown", never "lab"
             self.facts = {}

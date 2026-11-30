@@ -102,7 +102,9 @@ async def refresh_inventory(policy, source):
     """Read the inventory again if it is due. A failure is logged and leaves every router
     production until a later read succeeds."""
     inventory = policy.inventory
-    if inventory is None or source is None or not inventory.stale():
+    if inventory is None or not inventory.stale():
+        return
+    if source is None and not inventory.direct:      # its MCP server could not be started
         return
     if await inventory.refresh(source):
         st.audit("inventory-loaded", source=inventory.settings.get("source"),
@@ -217,7 +219,9 @@ async def run():
         upstream = await stack.enter_async_context(ClientSession(read, write))
         await upstream.initialize()
         source = None
-        if policy.inventory is not None:
+        if policy.inventory is not None and policy.inventory.direct:
+            await refresh_inventory(policy, None)
+        elif policy.inventory is not None:
             # The inventory's MCP server runs next to the upstream. The agent cannot reach
             # it: the proxy lists and forwards the upstream's tools only.
             # If it cannot be started, the proxy still runs, with every router production.
