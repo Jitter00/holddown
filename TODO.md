@@ -118,10 +118,11 @@ To settle before building:
 
 - [x] Read a router's environment and management interfaces from NetBox, through
       netbox-mcp-server, instead of from the policy file and the adapters' assumptions.
-- [ ] Run it against netbox-mcp-server itself and a real NetBox; so far only against a
-      stand-in written from the server's source.
-- [ ] Nautobot. Its official MCP server speaks HTTP only and is installed from a private
-      package index, and its tool names are not in the public documentation.
+- [x] The same from Nautobot, over its GraphQL API (its own MCP server speaks HTTP only and
+      is installed from a private package index).
+- [ ] Stop the source of truth while a proxy runs and see every router become production;
+      so far only the tests cover that.
+- [ ] Write a read-only inventory token setup into the bastion installer, or its README.
 - [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.
 - [ ] A guarded source-of-truth server for the agent: reads allowed, writes on approval.
 - [ ] Write each committed, approved or rolled-back change to the device's journal.

@@ -240,8 +240,8 @@ is production, and which of its interfaces carry management access. By default t
 comes from the `devices` list of the policy file and the second is each adapter's assumption
 (`fxp0`, `mgmt0`, the lab's `Ethernet0/0` or `GigabitEthernet1`, any `MgmtEth` port).
 
-With an `inventory` section in the policy, Holddown reads both from a source of truth instead,
-through that system's own MCP server, which it starts next to the upstream:
+With an `inventory` section in the policy, Holddown reads both from a source of truth instead.
+For NetBox it goes through NetBox's own MCP server, which it starts next to the upstream:
 
     inventory:
       source: netbox
@@ -253,6 +253,14 @@ through that system's own MCP server, which it starts next to the upstream:
 | Source | MCP server | Environment | Management interfaces |
 |---|---|---|---|
 | `netbox` | [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) | a tag on the device, `env:production` or `env:lab` (`environment_tag_prefix` changes the prefix) | interfaces with `mgmt_only` set |
+| `nautobot` | none: Nautobot's GraphQL API, asked directly | the same tag | the same flag |
+
+Nautobot's own MCP server speaks HTTP only and is installed from a private package index, so
+that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBOT_TOKEN`:
+
+    inventory:
+      source: nautobot
+      env_file: ~/.config/holddown/inventory.env
 
 - **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
   inventory does not know is production. So is one with no environment tag, or with two.
@@ -267,8 +275,12 @@ through that system's own MCP server, which it starts next to the upstream:
   to the source of truth decides what Holddown treats as production, so the agent must not
   be able to.
 
-This has been run against a stand-in for netbox-mcp-server in the tests, written from that
-server's source; it has not yet been run against the server itself.
+Run on 2026-11-30 on a bastion in front of the IOS XR lab, against NetBox 4.7 through
+netbox-mcp-server 1.4 and against Nautobot 2.4, each with a view-only token. With the lab
+router tagged `env:lab` its commit went straight through; retagged `env:production` in the
+source of truth, the same commit was refused until dry-run. With a data interface flagged
+`mgmt_only`, a description change on it was denied as a lockout. Not run: the source of truth
+being unreachable, which is covered by the tests only.
 
 ## Reference deployment: agent separate from the Holddown bastion
 
