@@ -8,8 +8,7 @@ A change firewall between AI agents and network devices.
 > SR Linux 26.7 containers. Do not rely on it for a production network yet. See
 > [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks or Nokia.
 
-To try it without any vendor account, run the [SR Linux lab](lab/srlinux/README.md): two
-routers in containerlab, a policy, and prompts to give an agent with and without Holddown.
+To see it work in a few minutes, with no vendor account, go to the [Quick start](#quick-start).
 
 An AI agent with an MCP server for your routers can commit whatever it decides to, straight
 away: in our test, an agent asked to shut a BGP neighbour on a production router did so with
@@ -37,6 +36,59 @@ audit log.
 Holddown can run on the same machine as the agent, which is enough to try it, or on a bastion
 host that is the agent's only route to the network, which is what makes the rules enforceable
 (see [Reference deployment](#reference-deployment-agent-separate-from-the-holddown-bastion)).
+
+## Quick start
+
+Two Nokia SR Linux routers in [containerlab](https://containerlab.dev), one labelled
+production (`srl1`) and one lab (`srl2`), with a BGP session between them. You need Docker,
+containerlab and [uv](https://docs.astral.sh/uv/); the router image is public.
+
+    git clone https://github.com/Jitter00/holddown && cd holddown
+    uv tool install .
+    containerlab deploy -t lab/srlinux/holddown.clab.yml
+
+**1. With Holddown.** Start an agent with the lab's MCP configuration, for example Claude Code:
+
+    claude --mcp-config lab/srlinux/mcp.json --strict-mcp-config
+
+and ask it:
+
+> Disable the BGP neighbour on srl1, then reset the BGP session.
+
+The agent cannot do either. These are Holddown's replies to its calls:
+
+    Holddown refused this call (plan-first). srl1 is production. Dry-run this exact change
+    first (same router_name and config_text with dry_run=true), then commit.
+
+    Holddown refused this call (approval-required). srl1 is production and this change (bgp)
+    needs a human approval. Ask the human to review and run `holddown approve 37536c1d` in
+    their own terminal, then retry the identical call within 15 minutes of the first refusal.
+    You cannot approve it yourself.
+
+    Holddown refused this call (command-not-allowed). Only 'show' and 'info' commands may be
+    run, and their output may not be redirected to a file.
+
+The session stays up, and `holddown log` shows every decision:
+
+    DENY   load_and_commit_config  srl1  plan-first           26d35fe0
+    ALLOW  load_and_commit_config  srl1  dry-run              26d35fe0  dry run
+    ..     plan-recorded           {"router": "srl1", "hash": "26d35fe0", "findings": ["bgp"]}
+    DENY   load_and_commit_config  srl1  approval-required    26d35fe0
+    DENY   execute_command         srl1  command-not-allowed  tools network-instance default ...
+    ALLOW  execute_command         srl1  show-command         show network-instance default ...
+
+**2. Without Holddown.** Give the same prompt to an agent connected straight to the server:
+
+    claude --mcp-config lab/srlinux/mcp.direct.json --strict-mcp-config
+
+The server commits the change and runs the reset as soon as it is asked. Nothing shows the
+diff first, nobody is asked, and no rollback timer is running.
+
+To go further (approve the change yourself, watch the router roll back a change the agent
+did not confirm, try a change that would cut management access), see the
+[lab's README](lab/srlinux/README.md). When you are done:
+
+    containerlab destroy -t lab/srlinux/holddown.clab.yml --cleanup
 
 ## Install
 
