@@ -98,12 +98,8 @@ To settle before building:
 - [ ] Approve a request end to end in the Cisco labs; the request side was run there, the
       signature was not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
-- [ ] Take the management interface from the device list or the policy on IOS XE as well;
-      today the lockout rule assumes `GigabitEthernet1`.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
       dry run's change list, and take the change back when they differ.
-- [ ] On IOS, tell the management interface from the device list or the policy; today the
-      lockout rule assumes `Ethernet0/0`.
 - [ ] Several upstreams behind one proxy; today a proxy guards one server, so two vendors
       means two proxies.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
@@ -115,6 +111,18 @@ To settle before building:
 - [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
       tool list or schemas differ from what the adapter was written against.
 - [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
+
+## Inventory
+
+- [x] Read a router's environment and management interfaces from NetBox, through
+      netbox-mcp-server, instead of from the policy file and the adapters' assumptions.
+- [ ] Run it against netbox-mcp-server itself and a real NetBox; so far only against a
+      stand-in written from the server's source.
+- [ ] Nautobot. Its official MCP server speaks HTTP only and is installed from a private
+      package index, and its tool names are not in the public documentation.
+- [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.
+- [ ] A guarded source-of-truth server for the agent: reads allowed, writes on approval.
+- [ ] Write each committed, approved or rolled-back change to the device's journal.
 
 ## Project
 

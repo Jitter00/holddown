@@ -31,14 +31,19 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
-def findings(diff):
-    """Classify every line of an SR Linux `diff flat`: `insert / <path>` or `delete / <path>`."""
+def findings(diff, mgmt=None):
+    """Classify every line of an SR Linux `diff flat`: `insert / <path>` or `delete / <path>`.
+    `mgmt` names further management interfaces, besides mgmt0."""
+    named = [re.compile(rf"^interface {re.escape(name)}\b") for name in mgmt or ()]
     found = set()
     for line in diff.splitlines():
         verb, _, path = line.strip().partition(" / ")
         if not path:
             if line.strip():
                 found.add("other")      # a line this parser does not know is never ignored
+            continue
+        if any(pattern.search(path) for pattern in named):
+            found.add("lockout")
             continue
         for name, pattern in FINDING_PATTERNS:
             if pattern.search(path):

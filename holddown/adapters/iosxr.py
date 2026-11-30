@@ -13,8 +13,7 @@ UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 # First match wins.
 FINDING_PATTERNS = [
     ("lockout", re.compile(
-        r"^(?:interfaces interface\[MgmtEth[^\]]*\]"
-        r"|ssh|aaa|netconf-yang|netconf|grpc|telnet|line|vty-pool|tacacs|tacacs-server"
+        r"^(?:ssh|aaa|netconf-yang|netconf|grpc|telnet|line|vty-pool|tacacs|tacacs-server"
         r"|radius|radius-server|control-plane|crypto|username|usergroup|taskgroup"
         r"|(?:ipv4|ipv6) access-list)(?:[ \[]|$)")),
     ("description", re.compile(r"^interfaces interface\[[^\]]+\] description(?: = .*)?$")),
@@ -25,9 +24,18 @@ FINDING_PATTERNS = [
 ]
 
 
-def findings(diff):
-    """Classify every line of the upstream's change list."""
-    return iosxe.classify(diff, FINDING_PATTERNS)
+# The management interfaces, where no inventory names them: every MgmtEth port.
+DEFAULT_MGMT = re.compile(r"^interfaces interface\[MgmtEth[^\]]*\](?: |$)")
+
+
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names the router's
+    management interfaces; without it, every MgmtEth port."""
+    management = DEFAULT_MGMT
+    if mgmt:
+        names = "|".join(re.escape(name) for name in mgmt)
+        management = re.compile(rf"^interfaces interface\[(?:{names})(?:\.\d+)?\](?: |$)")
+    return iosxe.classify(diff, FINDING_PATTERNS, management)
 
 
 def config_problem(text):

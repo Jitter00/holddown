@@ -14,8 +14,7 @@ NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # First match wins.
 FINDING_PATTERNS = [
     ("lockout", re.compile(
-        r"^(?:interface GigabitEthernet\[1\]"
-        r"|line|username|aaa|enable|login|privilege|tacacs|radius|crypto|control-plane"
+        r"^(?:line|username|aaa|enable|login|privilege|tacacs|radius|crypto|control-plane"
         r"|event|kron|access-list"
         r"|ip (?:ssh|scp|access-list|http))(?:[ \[]|$)")),
     ("description", re.compile(r"^interface [\w-]+\[[^\]]+\] description(?: = .*)?$")),
@@ -31,9 +30,23 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
-def classify(diff, patterns):
-    """Findings for a change list of `+ path` and `- path` lines, by the first pattern that
-    matches each path."""
+# The management interface, where no inventory names it: the lab's.
+DEFAULT_MGMT = ("GigabitEthernet1",)
+
+
+def _mgmt(names):
+    """Matches the path of anything on one of these interfaces: GigabitEthernet1 is
+    `interface GigabitEthernet[1]` in the native model."""
+    paths = []
+    for name in names:
+        kind, number = re.match(r"([A-Za-z-]*) ?(.*)", name).groups()
+        paths.append(rf"{re.escape(kind)}\[{re.escape(number)}(?:\.\d+)?\]")
+    return re.compile(rf"^interface (?:{'|'.join(paths)})(?: |$)")
+
+
+def classify(diff, patterns, management):
+    """Findings for a change list of `+ path` and `- path` lines: lockout for anything on a
+    management interface, else by the first pattern that matches the path."""
     found = set()
     for line in diff.splitlines():
         sign, _, path = line.strip().partition(" ")
@@ -41,6 +54,9 @@ def classify(diff, patterns):
             continue
         if sign not in ("+", "-") or not path:
             found.add("other")          # a line this parser does not know is never ignored
+            continue
+        if management.search(path):
+            found.add("lockout")
             continue
         for name, pattern in patterns:
             if pattern.search(path):
@@ -51,9 +67,10 @@ def classify(diff, patterns):
     return tuple(sorted(found))
 
 
-def findings(diff):
-    """Classify every line of the upstream's change list."""
-    return classify(diff, FINDING_PATTERNS)
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names the router's
+    management interfaces; without it, the lab's."""
+    return classify(diff, FINDING_PATTERNS, _mgmt(mgmt or DEFAULT_MGMT))
 
 
 def xml_problem(text, accepted, wanted):

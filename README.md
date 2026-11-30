@@ -233,6 +233,43 @@ The Cisco adapters differ in how a change is written and checked:
 - `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
   See the [IOS XR lab's README](lab/cml-iosxr/README.md).
 
+## Inventory: device facts from a source of truth
+
+Two facts decide how a change is judged and are not in the change itself: whether the router
+is production, and which of its interfaces carry management access. By default the first
+comes from the `devices` list of the policy file and the second is each adapter's assumption
+(`fxp0`, `mgmt0`, the lab's `Ethernet0/0` or `GigabitEthernet1`, any `MgmtEth` port).
+
+With an `inventory` section in the policy, Holddown reads both from a source of truth instead,
+through that system's own MCP server, which it starts next to the upstream:
+
+    inventory:
+      source: netbox
+      command: uvx
+      args: [netbox-mcp-server]
+      env_file: ~/.config/holddown/inventory.env    # NETBOX_URL=... and NETBOX_TOKEN=...
+      refresh_minutes: 5
+
+| Source | MCP server | Environment | Management interfaces |
+|---|---|---|---|
+| `netbox` | [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) | a tag on the device, `env:production` or `env:lab` (`environment_tag_prefix` changes the prefix) | interfaces with `mgmt_only` set |
+
+- **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
+  inventory does not know is production. So is one with no environment tag, or with two.
+- **If the inventory cannot be read, every router is production** until a later read
+  succeeds. Old answers are not kept: a router moved to production while the source was down
+  must not stay lab. The audit log records `inventory-loaded` and `inventory-unavailable`.
+- **Named management interfaces replace the assumption** in the three Cisco adapters. On Junos
+  and SR Linux they are added to `fxp0` and `mgmt0`.
+- **The agent cannot reach the inventory's server.** The proxy lists and forwards the
+  upstream's tools only.
+- **Give it a read-only token, in a file only the proxy's user can read.** Whoever can write
+  to the source of truth decides what Holddown treats as production, so the agent must not
+  be able to.
+
+This has been run against a stand-in for netbox-mcp-server in the tests, written from that
+server's source; it has not yet been run against the server itself.
+
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same

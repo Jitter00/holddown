@@ -15,10 +15,10 @@ def kw(word, least):
 #   - router bgp 65001 / neighbor 10.0.1.2 shutdown
 # Patterns are matched against that text without the sign and without a leading `no` or
 # `default` on any part. First match wins.
-MGMT = rf"{kw('interface', 3)} [^/]*\be\w* ?0/0\b"          # Ethernet0/0, also inside a range
+# The management interface, where no inventory names it: the lab's.
+DEFAULT_MGMT = ("Ethernet0/0",)
 LOCKOUT = re.compile(
-    rf"^(?:{MGMT}"
-    rf"|{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
+    rf"^(?:{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
     rf"|{kw('login', 3)}|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
     rf"|{kw('crypto', 2)}|{kw('archive', 2)}|{kw('access-list', 2)}"
     rf"|{kw('control-plane', 4)}|{kw('event', 2)}|{kw('kron', 2)}"
@@ -47,6 +47,17 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
+def _mgmt(names):
+    """Matches an `interface ...` line that names one of these interfaces, however IOS lets
+    it be written: abbreviated (`int e0/0`), with a space, as a sub-interface, in a range."""
+    spellings = []
+    for name in names:
+        kind, number = re.match(r"([A-Za-z-]*) ?(.*)", name).groups()
+        spellings.append(rf"{re.escape(kind[:1])}[a-z-]* ?{re.escape(number)}")
+    return re.compile(rf"^{kw('interface', 3)} (?:.*[ ,-])?(?:{'|'.join(spellings)})(?![\d/])",
+                      re.I)
+
+
 def _classify(statement):
     for name, pattern in FINDING_PATTERNS:
         if pattern.search(statement):
@@ -54,12 +65,14 @@ def _classify(statement):
     return None
 
 
-def findings(diff):
-    """Classify every line of the upstream's change list.
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names the router's
+    management interfaces; without it, the lab's.
 
     IOS runs a line in global mode when the mode it is written under does not know it, so
     an indented line is judged twice: under its parents and as if it stood on its own.
     """
+    management = _mgmt(mgmt or DEFAULT_MGMT)
     found = set()
     for line in diff.splitlines():
         sign, _, rest = line.strip().partition(" ")
@@ -69,7 +82,10 @@ def findings(diff):
             found.add("other")          # a line this parser does not know is never ignored
             continue
         parts = [NEGATION.sub("", " ".join(part.split())) for part in rest.split(" / ")]
-        found.add(_classify(" / ".join(parts)) or "other")
+        if any(management.search(part) for part in parts):
+            found.add("lockout")
+        else:
+            found.add(_classify(" / ".join(parts)) or "other")
         for start in range(1, len(parts)):
             alone = _classify(" / ".join(parts[start:]))
             if alone:

@@ -29,9 +29,12 @@ class Adapter:
     commit_ok: str
     confirm_ok: str
     failure_prefixes: tuple
-    # The device diff inside a dry-run reply, and the findings in that diff.
+    # The device diff inside a dry-run reply, and the findings in that diff. findings() takes
+    # the diff and, optionally, the names of the router's management interfaces as an
+    # inventory gives them; without them the adapter falls back on its own idea of which
+    # interface that is.
     diff_of: Callable[[str], str]
-    findings: Callable[[str], tuple]
+    findings: Callable[..., tuple]
     # Commands: text that is never allowed, and what to tell the agent on a refusal.
     command_banned: tuple
     command_refusal: str

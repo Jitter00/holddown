@@ -21,8 +21,10 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
-def findings(diff):
-    """Classify every changed statement of a Junos `show | compare` diff."""
+def findings(diff, mgmt=None):
+    """Classify every changed statement of a Junos `show | compare` diff. `mgmt` names
+    further management interfaces, besides fxp0."""
+    named = [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
     found, path, stack = set(), "", []
     for line in diff.splitlines():
         text = line.strip()
@@ -42,6 +44,9 @@ def findings(diff):
                 stack.pop()
             continue
         statement = " ".join([path, *stack, body.rstrip(";")]).strip()
+        if any(pattern.search(statement) for pattern in named):
+            found.add("lockout")
+            continue
         for name, pattern in FINDING_PATTERNS:
             if pattern.search(statement):
                 found.add(name)

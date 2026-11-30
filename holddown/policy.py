@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from . import adapters
+from . import inventory as inv
 
 
 @dataclass(frozen=True)
@@ -40,10 +41,19 @@ class Policy:
     allow_findings: set
     allowed_signers: Path = Path("allowed_signers")
     approval_ttl: int = 900       # seconds an approval request stays open
+    inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     raw: dict = field(default_factory=dict, repr=False)
 
     def label(self, router):
+        """production unless something says otherwise. With an inventory, only the
+        inventory says: the `devices` list of the policy file is not consulted."""
+        if self.inventory is not None:
+            return self.inventory.label(router)
         return self.devices.get(router, "production")
+
+    def mgmt(self, router):
+        """The router's management interfaces by name, if an inventory gives them."""
+        return self.inventory.mgmt(router) if self.inventory is not None else None
 
 
 def config_dir():
@@ -93,6 +103,7 @@ def load(path=None):
         allow_findings=set(prod.get("allow_findings") or []),
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
+        inventory=inv.load(raw.get("inventory")),
         raw=raw,
     )
 

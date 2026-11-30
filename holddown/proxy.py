@@ -5,6 +5,7 @@
 Every tools/call is decided by holddown.policy.decide() before it is forwarded.
 """
 import asyncio
+import contextlib
 import os
 import secrets
 import time
@@ -97,7 +98,22 @@ def _approval_gate(verdict, plan, session, policy):
                   f"refusal. You cannot approve it yourself.")
 
 
-def build(upstream, policy, session):
+async def refresh_inventory(policy, source):
+    """Read the inventory again if it is due. A failure is logged and leaves every router
+    production until a later read succeeds."""
+    inventory = policy.inventory
+    if inventory is None or source is None or not inventory.stale():
+        return
+    if await inventory.refresh(source):
+        st.audit("inventory-loaded", source=inventory.settings.get("source"),
+                 routers=len(inventory.facts))
+    else:
+        st.audit("inventory-unavailable", source=inventory.settings.get("source"),
+                 note=inventory.error)
+
+
+def build(upstream, policy, session, source=None):
+    """`source` is the MCP session to the inventory's server, when the policy has one."""
     server = Server("holddown")
     a = policy.adapter
 
@@ -118,6 +134,7 @@ def build(upstream, policy, session):
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         args = arguments or {}
+        await refresh_inventory(policy, source)
         for router in session.expire():
             st.audit("timer-expired", router=router,
                      note="unconfirmed change; the router rolled back by itself")
@@ -152,7 +169,8 @@ def build(upstream, policy, session):
             router, digest = args.get(a.router, ""), verdict.change_hash
             if args.get(a.dry_run) and text.startswith(a.dry_run_ok):
                 diff = a.diff_of(text)
-                plan = st.Plan(router, diff, a.findings(diff), args.get(a.config, ""))
+                plan = st.Plan(router, diff, a.findings(diff, policy.mgmt(router)),
+                               args.get(a.config, ""))
                 session.plans[digest] = plan
                 st.audit("plan-recorded", router=router, hash=digest[:8],
                          findings=list(plan.findings))
@@ -193,14 +211,35 @@ async def run():
         command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
         cwd=expand(up["cwd"]) if up.get("cwd") else None,
         env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
-    with open(st.state_dir() / "upstream.log", "a") as errlog:
-        async with stdio_client(params, errlog=errlog) as (read, write):
-            async with ClientSession(read, write) as upstream:
-                await upstream.initialize()
-                server = build(upstream, policy, st.Session())
-                st.audit("proxy-started", upstream=params.command)
-                async with stdio_server() as (sread, swrite):
-                    await server.run(sread, swrite, server.create_initialization_options())
+    async with contextlib.AsyncExitStack() as stack:
+        errlog = stack.enter_context(open(st.state_dir() / "upstream.log", "a"))
+        read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+        upstream = await stack.enter_async_context(ClientSession(read, write))
+        await upstream.initialize()
+        source = None
+        if policy.inventory is not None:
+            # The inventory's MCP server runs next to the upstream. The agent cannot reach
+            # it: the proxy lists and forwards the upstream's tools only.
+            # If it cannot be started, the proxy still runs, with every router production.
+            settings = policy.inventory.settings
+            try:
+                sot = StdioServerParameters(
+                    command=expand(settings["command"]),
+                    args=[expand(a) for a in settings.get("args", [])],
+                    env=policy.inventory.environment())
+                sread, swrite = await stack.enter_async_context(
+                    stdio_client(sot, errlog=errlog))
+                source = await stack.enter_async_context(ClientSession(sread, swrite))
+                await asyncio.wait_for(source.initialize(), 60)
+            except Exception as error:  # noqa: BLE001  whatever went wrong, fail closed
+                source = None
+                st.audit("inventory-unavailable", source=settings.get("source"),
+                         note=f"could not start its MCP server: {type(error).__name__}: {error}")
+            await refresh_inventory(policy, source)
+        server = build(upstream, policy, st.Session(), source)
+        st.audit("proxy-started", upstream=params.command)
+        async with stdio_server() as (aread, awrite):
+            await server.run(aread, awrite, server.create_initialization_options())
 
 
 def main():
