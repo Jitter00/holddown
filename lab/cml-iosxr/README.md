@@ -57,14 +57,15 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
 and 6 through Holddown, a timed change left to run out, and 4 up to the approval request.
 Direct to the server, on `xr2`: a timed commit left to run out, one confirmed, a late and a
-repeated confirm, and changes the router rejects. The approval itself (4 and 5) uses the same
-code as on Junos and has not been done in this lab.
+repeated confirm, and changes the router rejects.
 
 Also run the same day by Claude Code on a separate agent machine, through a bastion
 ([reference deployment](../../README.md#reference-deployment-agent-separate-from-the-holddown-bastion)):
-prompts 1, 2, 3 and 6, a timed change left to run out, and 4 up to the approval request. The
-agent wrote the XML itself from `get_config` and the tool descriptions; every decision matched
-the table.
+all six prompts. The agent wrote the XML itself from `get_config` and the tool descriptions,
+and every decision matched the table. For 4 and 5 a script on the bastion stood in for the
+approver, signing with a key registered for the test: an approved change was committed and
+confirmed, the spent approval could not be used again, and an approved change left
+unconfirmed was rolled back by the router.
 
 ## The server
 

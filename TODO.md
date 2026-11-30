@@ -43,6 +43,8 @@ To settle before building:
       In the bastion trial a single `show bgp summary` right after a restore still showed the
       peer in Active; a BGP change should need the session state the change was meant to
       produce before `confirm_commit` is accepted.
+- [ ] Say in the `plan-first` refusal that a dry run serves one commit, when the plan was
+      used up and not missing.
 - [ ] Say at the dry run what will happen at the commit. The proxy knows the findings as soon
       as the dry run returns, so its result can carry "this will be denied", "this will need
       approval" or "this can be committed". Today a change that can never go through (for
@@ -95,8 +97,8 @@ To settle before building:
 - [x] Cisco IOS XR over NETCONF (`iosxr`, `lab/cml-iosxr/`), on the same lab server.
 - [ ] On IOS XR, show the router's own diff of the pending change (`get-cli-config-diff`)
       next to the server's comparison.
-- [ ] Approve a request end to end in the Cisco labs; the request side was run there, the
-      signature was not.
+- [ ] Approve a request end to end in the IOS and IOS XE labs; it was done in the IOS XR lab,
+      with a script standing in for the approver.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
       dry run's change list, and take the change back when they differ.
