@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "srlinux": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/srlinux/policy.yaml"}
+    }
+  }
+}

@@ -10,35 +10,34 @@ import sys
 import time
 from pathlib import Path
 
+from . import adapters, signing
 from . import policy as pol
-from . import signing
 from . import state as st
 
 TEMPLATE = """\
 # Holddown policy. Rules are fixed in the code; this file holds the facts they use.
 
-# The MCP server Holddown runs and guards. Example: Juniper's junos-mcp-server.
+# The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
+# (junos: Juniper's junos-mcp-server; srlinux: lab/srlinux/srlinux_mcp.py in this repository).
 upstream:
+  adapter: {adapter}
   command: {command}
   args: [{args}]
-  # cwd: /path/to/junos-mcp-server
-  # env:
-  #   JUNOS_LEGACY_PENDING_DETECTION: "1"   # Junos 20.4 with a patched junos-mcp-server
-
+{hint}
 # Environment label per router: production or lab. A router not listed is production.
 devices:
 {devices}
 
 tools:
-  hidden: [execute_junos_pfe_command, render_and_apply_j2_template]
-  read: [get_router_list, get_junos_config, junos_config_diff, gather_device_facts]
-  command: [execute_junos_command, execute_junos_command_batch]
-  commit: load_and_commit_config
-  confirm: confirm_commit
+  hidden: [{hidden}]
+  read: [{read}]
+  command: [{command_tools}]
+  commit: {commit}
+  confirm: {confirm}
 
 # CLI commands the agent may run. Everything else is denied.
 commands:
-  allow_prefixes: [show]
+  allow_prefixes: [{prefixes}]
 
 production:
   deny_findings: [lockout]        # never allowed
@@ -116,14 +115,18 @@ def cmd_init(args):
     path = pol.default_path()
     if path.exists() and not args.force:
         sys.exit(f"{path} already exists (use --force to overwrite)")
-    upstream = args.upstream or ["junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"]
+    a = adapters.get(args.adapter)
+    upstream = args.upstream or list(a.upstream)
     devices = "\n".join(f"  {name}: lab" for name in args.lab) or "  # router-name: lab"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(TEMPLATE.format(command=upstream[0], args=", ".join(upstream[1:]),
-                                    devices=devices))
+    path.write_text(TEMPLATE.format(
+        adapter=a.name, command=upstream[0], args=", ".join(upstream[1:]), hint=a.upstream_hint,
+        devices=devices, hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
+        command_tools=", ".join(a.tools["command"]), commit=a.tools["commit"],
+        confirm=a.tools["confirm"], prefixes=", ".join(a.allow_prefixes)))
     print(f"wrote {path}")
     print("edit it, then register the proxy with your MCP client, for example:")
-    print("  claude mcp add junos -- holddown proxy")
+    print(f"  claude mcp add {a.name} -- holddown proxy")
 
 
 def cmd_pending(_):
@@ -218,6 +221,8 @@ def main():
                    help="command that starts the MCP server to guard (must come last)")
     p.add_argument("--lab", action="append", default=[], metavar="ROUTER",
                    help="router to label lab (repeatable); all others are production")
+    p.add_argument("--adapter", choices=adapters.NAMES, default="junos",
+                   help="which upstream server the policy is for (default: junos)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)
     sub.add_parser("pending", help="changes waiting for approval").set_defaults(fn=cmd_pending)

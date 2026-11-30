@@ -28,3 +28,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 [tool.ruff.lint.per-file-ignores]
 # Tables of (call, state) -> expected verdict read better one case per line.
 "tests/test_policy.py" = ["E501"]
+"tests/test_srlinux.py" = ["E501"]

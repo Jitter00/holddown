@@ -1,0 +1,29 @@
+# Holddown lab: two Nokia SR Linux routers with one eBGP session. No vendor account needed.
+#
+#     srl1 (AS 65001, "production")  e1-1 ---- e1-1  srl2 (AS 65002, "lab")
+#     10.0.1.1/30, lo0 10.255.0.1                   10.0.1.2/30, lo0 10.255.0.2
+#
+# Each router advertises its loopback to the other.
+#     containerlab deploy -t lab/srlinux/holddown.clab.yml
+name: holddown
+
+mgmt:
+  network: holddown-mgmt
+  ipv4-subnet: 172.31.99.0/24
+
+topology:
+  kinds:
+    nokia_srlinux:
+      image: ghcr.io/nokia/srlinux:26.7.2
+      type: ixr-d2l
+  nodes:
+    srl1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.99.11
+      startup-config: srl1.cli
+    srl2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.99.12
+      startup-config: srl2.cli
+  links:
+    - endpoints: ["srl1:e1-1", "srl2:e1-1"]

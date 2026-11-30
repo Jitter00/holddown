@@ -13,7 +13,7 @@ BASE = pol.load(Path(__file__).with_name("policy.yaml"))
 BGP = "set protocols bgp group EBGP neighbor 10.0.1.2 shutdown"
 BGP_DIFF = "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      shutdown;"
 ARGS = {"router_name": "vsrx1", "config_text": BGP, "confirm_timeout_mins": 5}
-DIGEST = pol.change_hash("vsrx1", ARGS)
+DIGEST = pol.change_hash(BASE.adapter, "vsrx1", ARGS)
 
 
 def keypair(folder, name):
@@ -57,7 +57,7 @@ def resolve(key, session, status="approved"):
 
 def new_session():
     session = Session()
-    session.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, pol.findings(BGP_DIFF), BGP)
+    session.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
     return session
 
 

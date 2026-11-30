@@ -1,0 +1,51 @@
+"""Adapters: everything Holddown has to know about one upstream MCP server.
+
+The rules in holddown.policy are the same for every vendor. An adapter supplies what differs:
+the names of the upstream's arguments, how its replies read, how a device diff is classified,
+and the defaults `holddown init` writes. The policy picks one with `upstream.adapter`.
+"""
+from collections.abc import Callable
+from dataclasses import dataclass
+from importlib import import_module
+
+NAMES = ("junos", "srlinux")
+
+
+@dataclass(frozen=True)
+class Adapter:
+    name: str
+    # Argument names of the upstream's tools.
+    router: str
+    routers: str | None           # a list of routers, where a tool takes one
+    command: str
+    config: str
+    format: str | None            # config format argument, if the upstream has one
+    dry_run: str
+    timer: str                    # rollback timer of a confirmed commit
+    timer_seconds: int            # seconds in one unit of `timer`
+    timer_example: int
+    # How the text of a successful reply starts, and how a failed one does.
+    dry_run_ok: str
+    commit_ok: str
+    confirm_ok: str
+    failure_prefixes: tuple
+    # The device diff inside a dry-run reply, and the findings in that diff.
+    diff_of: Callable[[str], str]
+    findings: Callable[[str], tuple]
+    # Commands: text that is never allowed, and what to tell the agent on a refusal.
+    command_banned: tuple
+    command_refusal: str
+    example_check: str
+    # Why this config text cannot be judged by its diff alone ("" when it can).
+    config_problem: Callable[[str], str]
+    # Defaults for `holddown init`.
+    tools: dict
+    allow_prefixes: tuple
+    upstream: tuple
+    upstream_hint: str
+
+
+def get(name):
+    if name not in NAMES:
+        raise SystemExit(f"holddown: unknown adapter '{name}' (known: {', '.join(NAMES)})")
+    return import_module(f"{__name__}.{name}").ADAPTER

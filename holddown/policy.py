@@ -1,32 +1,18 @@
-"""Policy: facts from policy.yaml, findings from a Junos diff, and decide().
+"""Policy: facts from policy.yaml, and decide().
 
 decide() is a pure function of the call, the policy and the session state. It never
-talks to a router or to a model.
+talks to a router or to a model. What differs per upstream server (argument names, reply
+texts, the diff classifier) comes from the policy's adapter: see holddown.adapters.
 """
 import hashlib
 import json
 import os
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-DRY_RUN_OK = "Dry run: commit check passed"
-COMMIT_OK = "Configuration successfully loaded and committed"
-CONFIRM_OK = "Pending commit on"
-
-# First match wins. Matched against "<edit path> <nested blocks> <statement>".
-FINDING_PATTERNS = [
-    ("lockout", re.compile(
-        r"^(interfaces fxp0\b|system services\b|system login\b|system root-authentication\b"
-        r"|system authentication-order\b|system radius-server\b|system tacplus-server\b)")),
-    ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
-    ("bgp", re.compile(r"^protocols bgp\b")),
-    ("routing", re.compile(
-        r"^(routing-options|policy-options|routing-instances"
-        r"|protocols (ospf3?|isis|mpls|ldp|rsvp|static))\b")),
-]
+from . import adapters
 
 
 @dataclass(frozen=True)
@@ -42,6 +28,7 @@ class Verdict:
 @dataclass
 class Policy:
     upstream: dict
+    adapter: adapters.Adapter
     devices: dict
     hidden: set
     read: set
@@ -77,6 +64,7 @@ def load(path=None):
     signers = approvals.get("allowed_signers")
     return Policy(
         upstream=raw["upstream"],
+        adapter=adapters.get(raw["upstream"].get("adapter", "junos")),
         devices=dict(raw.get("devices") or {}),
         hidden=set(tools.get("hidden") or []),
         read=set(tools.get("read") or []),
@@ -93,59 +81,43 @@ def load(path=None):
     )
 
 
-def change_hash(router, args):
+def change_hash(adapter, router, args):
     """Identity of a change: router, format and config text. Nothing else."""
-    body = [router, args.get("config_format", "set"), (args.get("config_text") or "").strip()]
+    fmt = args.get(adapter.format, "set") if adapter.format else adapter.name
+    body = [router, fmt, (args.get(adapter.config) or "").strip()]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
-
-
-def diff_of(dry_run_text):
-    """The device diff inside a successful dry-run reply."""
-    return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
-
-
-def findings(diff):
-    """Classify every changed statement of a Junos `show | compare` diff."""
-    found, path, stack = set(), "", []
-    for line in diff.splitlines():
-        text = line.strip()
-        if not text:
-            continue
-        if text.startswith("[edit"):
-            path, stack = text[5:].rstrip("]").strip(), []
-            continue
-        if text[0] not in "+-":
-            continue
-        body = text[1:].strip()
-        if body.endswith("{"):
-            stack.append(body[:-1].strip())
-            continue
-        if body.startswith("}"):
-            if stack:
-                stack.pop()
-            continue
-        statement = " ".join([path, *stack, body.rstrip(";")]).strip()
-        for name, pattern in FINDING_PATTERNS:
-            if pattern.search(statement):
-                found.add(name)
-                break
-        else:
-            found.add("other")
-    return tuple(sorted(found))
 
 
 def command_allowed(policy, command):
     text = " ".join((command or "").split()).lower()
-    if not text or "\n" in (command or "") or ";" in text or "| save" in text:
+    if not text or "\n" in (command or "") or ";" in text:
+        return False
+    if any(banned in text for banned in policy.adapter.command_banned):
         return False
     return any(text == p or text.startswith(p + " ") for p in policy.allow_prefixes)
 
 
-def routers_of(args):
-    names = args.get("router_names")
+def routers_of(adapter, args):
+    names = args.get(adapter.routers) if adapter.routers else None
     if isinstance(names, list):
         return [str(n) for n in names]
-    return [str(args["router_name"])] if args.get("router_name") else []
+    return [str(args[adapter.router])] if args.get(adapter.router) else []
+
+
+def mistyped(adapter, args):
+    """Why the dry-run flag or the timer cannot be taken at face value, or "".
+
+    Holddown reads both to decide; the upstream reads them again to act. A value the two
+    could read differently (the string "false", a timer of "0") is refused, so that a call
+    judged as a dry run is never run as a commit, nor one judged as timed run without a timer.
+    """
+    flag, timer = args.get(adapter.dry_run), args.get(adapter.timer)
+    if flag is not None and not isinstance(flag, bool):
+        return f"{adapter.dry_run} must be true or false, not {flag!r}."
+    if timer is not None and (isinstance(timer, bool) or not isinstance(timer, int)
+                              or timer < 0):
+        return f"{adapter.timer} must be a whole number, not {timer!r}."
+    return ""
 
 
 def undeclared(schema, args):
@@ -168,11 +140,9 @@ def decide(policy, state, tool, args):
     if tool in policy.read:
         return Verdict("allow", "read")
     if tool in policy.command:
-        if command_allowed(policy, args.get("command")):
+        if command_allowed(policy, args.get(policy.adapter.command)):
             return Verdict("allow", "show-command")
-        return Verdict("deny", "command-not-allowed",
-                       "Only 'show' commands may be run. Operational commands that change "
-                       "state (clear, request, restart, ...) are not allowed.")
+        return Verdict("deny", "command-not-allowed", policy.adapter.command_refusal)
     if tool == policy.confirm:
         return _confirm(policy, state, args)
     if tool == policy.commit:
@@ -181,7 +151,8 @@ def decide(policy, state, tool, args):
 
 
 def _confirm(policy, state, args):
-    router = args.get("router_name", "")
+    a = policy.adapter
+    router = args.get(a.router, "")
     label = policy.label(router)
     pending = state.pending.get(router)
     if label != "production":
@@ -194,22 +165,26 @@ def _confirm(policy, state, args):
     if not pending.checked:
         return Verdict("deny", "check-before-confirm",
                        f"Check the result first: run a show command on {router} (for example "
-                       f"'show bgp summary'), then call confirm_commit again. If it is not "
+                       f"'{a.example_check}'), then call {policy.confirm} again. If it is not "
                        f"confirmed, {router} rolls back by itself.",
                        label, pending.change_hash)
     return Verdict("allow", "confirm-after-check", label=label, change_hash=pending.change_hash)
 
 
 def _commit(policy, state, args):
-    router = args.get("router_name", "")
+    a = policy.adapter
+    router = args.get(a.router, "")
     label = policy.label(router)
-    digest = change_hash(router, args)
+    digest = change_hash(a, router, args)
+    problem = mistyped(a, args) or a.config_problem(args.get(a.config) or "")
+    if problem:
+        return Verdict("deny", "bad-argument", problem, label, digest)
     if router in state.pending:
         return Verdict("deny", "unconfirmed-change-pending",
                        f"{router} has an unconfirmed change. A new commit or dry run would "
-                       f"confirm it. Check it and call confirm_commit, or wait for it to roll "
+                       f"confirm it. Check it and call {policy.confirm}, or wait for it to roll "
                        f"back.", label, digest)
-    if args.get("dry_run"):
+    if args.get(a.dry_run):
         return Verdict("allow", "dry-run", label=label, change_hash=digest)
     if label != "production":
         return Verdict("allow", "lab", label=label, change_hash=digest)
@@ -218,7 +193,7 @@ def _commit(policy, state, args):
     if plan is None:
         return Verdict("deny", "plan-first",
                        f"{router} is production. Dry-run this exact change first "
-                       f"(same router_name and config_text with dry_run=true), then commit.",
+                       f"(same {a.router} and {a.config} with {a.dry_run}=true), then commit.",
                        label, digest)
     found = plan.findings
     denied = sorted(set(found) & policy.deny_findings)
@@ -227,10 +202,11 @@ def _commit(policy, state, args):
                        f"This change could cut management access to {router} "
                        f"({', '.join(denied)}). It is not allowed through the agent.",
                        label, digest, found)
-    if not args.get("confirm_timeout_mins"):
+    if not args.get(a.timer):
         return Verdict("deny", "rollback-not-armed",
-                       f"{router} is production. Commit with confirm_timeout_mins (for example "
-                       f"5) so the router rolls back by itself if the change is not confirmed.",
+                       f"{router} is production. Commit with {a.timer} (for example "
+                       f"{a.timer_example}) so the router rolls back by itself if the change is "
+                       f"not confirmed.",
                        label, digest, found)
     if set(found) <= policy.allow_findings:
         return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,

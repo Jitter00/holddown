@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "srlinux": {
+      "command": "uv",
+      "args": ["run", "lab/srlinux/srlinux_mcp.py", "-f", "lab/srlinux/devices.json"]
+    }
+  }
+}

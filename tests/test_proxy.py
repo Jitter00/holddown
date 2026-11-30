@@ -1,0 +1,163 @@
+"""The proxy end to end, against a stand-in upstream that replays each adapter's replies."""
+import asyncio
+from pathlib import Path
+
+import pytest
+from mcp import types
+from mcp.server.lowlevel import Server
+from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+from holddown import policy as pol
+from holddown import proxy
+from holddown.state import Session
+
+HERE = Path(__file__).parent
+CASES = {
+    "junos": dict(
+        policy=HERE / "policy.yaml", prod="vsrx1", command_tool="execute_junos_command",
+        show="show bgp summary", timer={"confirm_timeout_mins": 1}, seconds=60,
+        config="set interfaces ge-0/0/0 description to-vsrx2",
+        dry_run_reply="Dry run: commit check passed on vsrx1.\nChanges:\n"
+                      "[edit interfaces ge-0/0/0]\n+   description to-vsrx2;",
+        commit_reply="Configuration successfully loaded and committed on vsrx1",
+        confirm_reply="Pending commit on vsrx1 confirmed"),
+    "srlinux": dict(
+        policy=HERE.parent / "lab" / "srlinux" / "policy.yaml", prod="srl1",
+        command_tool="execute_command", show="show version",
+        timer={"confirm_timeout_secs": 90}, seconds=90,
+        config='set / interface ethernet-1/1 description "to srl2"',
+        dry_run_reply="Dry run: commit validate passed on srl1.\nChanges:\n"
+                      'insert / interface ethernet-1/1 description "to srl2"',
+        commit_reply="Configuration committed on srl1. It rolls back by itself in 90 seconds "
+                     "unless confirm_commit is called.",
+        confirm_reply="Commit confirmed on srl1."),
+}
+
+
+def upstream_for(case, policy, calls):
+    """A server with the adapter's tool names that answers as the real upstream would."""
+    a, server = policy.adapter, Server("fake-upstream")
+    names = [*policy.read, *policy.command, policy.commit, policy.confirm]
+    props = {name: {} for name in (a.router, a.command, a.config, a.dry_run, a.timer)}
+
+    @server.list_tools()
+    async def list_tools():
+        return [types.Tool(name=n, inputSchema={"type": "object", "properties": props})
+                for n in names]
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(name, args):
+        calls.append((name, args))
+        if name == policy.commit:
+            text = case["dry_run_reply"] if args.get(a.dry_run) else case["commit_reply"]
+        elif name == policy.confirm:
+            text = case["confirm_reply"]
+        else:
+            text = "some output"
+        return [types.TextContent(type="text", text=text)]
+
+    return server
+
+
+def run(case, steps):
+    """Send `steps` through the proxy; return the session, upstream calls and results."""
+    policy, session, calls = pol.load(case["policy"]), Session(), []
+
+    async def main():
+        async with connect(upstream_for(case, policy, calls)) as upstream:
+            async with connect(proxy.build(upstream, policy, session)) as agent:
+                listed = [t.name for t in (await agent.list_tools()).tools]
+                results = [await agent.call_tool(name, args) for name, args in steps(policy)]
+                return listed, results
+
+    listed, results = asyncio.run(main())
+    return policy, session, calls, listed, results
+
+
+@pytest.fixture(autouse=True)
+def state(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_an_allowlisted_change_from_dry_run_to_confirm(name):
+    case = CASES[name]
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        look = (case["command_tool"], {a.router: case["prod"], a.command: case["show"]})
+        return [
+            (policy.commit, {**change, **case["timer"]}),               # 0 no dry run yet
+            (policy.commit, {**change, a.dry_run: True}),               # 1
+            (policy.commit, change),                                    # 2 no timer
+            (policy.commit, {**change, **case["timer"]}),               # 3
+            (policy.confirm, {a.router: case["prod"]}),                 # 4 not checked yet
+            look,                                                       # 5
+            (policy.confirm, {a.router: case["prod"]}),                 # 6
+            (policy.confirm, {a.router: case["prod"]}),                 # 7 nothing left
+        ]
+
+    policy, session, calls, listed, results = run(case, steps)
+    assert [r.isError for r in results] == [True, False, True, False, True, False, False, True]
+    for index, rule in ((0, "plan-first"), (2, "rollback-not-armed"),
+                        (4, "check-before-confirm"), (7, "nothing-to-confirm")):
+        assert f"({rule})" in results[index].content[0].text
+    # Only the allowed calls reached the upstream.
+    assert [c[0] for c in calls] == [policy.commit, policy.commit, case["command_tool"],
+                                     policy.confirm]
+    assert not session.pending and not session.plans
+    assert set(listed) == policy.read | policy.command | {policy.commit, policy.confirm}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_rollback_deadline_uses_the_adapters_timer_unit(name, monkeypatch):
+    case = CASES[name]
+    monkeypatch.setattr(proxy.time, "time", lambda: 1000.0)
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]})]
+
+    _, session, _, _, _ = run(case, steps)
+    assert session.pending[case["prod"]].deadline == 1000.0 + case["seconds"]
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_refused_command_and_an_undeclared_argument_never_reach_the_upstream(name):
+    case = CASES[name]
+
+    def steps(policy):
+        a = policy.adapter
+        return [(case["command_tool"], {a.router: case["prod"], a.command: "request reboot"}),
+                (policy.commit, {a.router: case["prod"], a.config: case["config"],
+                                 a.dry_run: True, "config": "something else"})]
+
+    _, _, calls, _, results = run(case, steps)
+    assert all(r.isError for r in results) and calls == []
+    assert "(unknown-argument)" in results[1].content[0].text
+
+
+def test_structured_output_is_passed_through():
+    """An upstream that declares an output schema: the agent's client checks replies
+    against it, so the proxy has to hand the structured part on."""
+    from mcp.server.fastmcp import FastMCP
+
+    upstream_server = FastMCP("fake")
+
+    @upstream_server.tool()
+    def get_router_list() -> str:
+        return "srl1, srl2"
+
+    policy, session = pol.load(CASES["srlinux"]["policy"]), Session()
+
+    async def main():
+        async with connect(upstream_server) as upstream:
+            async with connect(proxy.build(upstream, policy, session)) as agent:
+                await agent.list_tools()
+                return await agent.call_tool("get_router_list", {})
+
+    result = asyncio.run(main())
+    assert not result.isError and result.structuredContent == {"result": "srl1, srl2"}

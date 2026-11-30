@@ -7,6 +7,7 @@ from holddown import policy as pol
 from holddown.state import Pending, Plan, Session
 
 POLICY = pol.load(Path(__file__).with_name("policy.yaml"))
+JUNOS = POLICY.adapter
 BGP = "set protocols bgp group EBGP neighbor 10.0.1.2 shutdown"
 DESC = "set interfaces ge-0/0/0 description to-vsrx2"
 BGP_DIFF = "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      shutdown;"
@@ -22,7 +23,7 @@ def commit(router, text, **extra):
 def planned(router, text, diff):
     session = Session()
     args = commit(router, text)
-    session.plans[pol.change_hash(router, args)] = Plan(router, diff, pol.findings(diff), text)
+    session.plans[pol.change_hash(JUNOS, router, args)] = Plan(router, diff, JUNOS.findings(diff), text)
     return session
 
 
@@ -37,7 +38,7 @@ def planned(router, text, diff):
     ("", ()),
 ])
 def test_findings(diff, expected):
-    assert pol.findings(diff) == expected
+    assert JUNOS.findings(diff) == expected
 
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
@@ -61,6 +62,9 @@ def test_findings(diff, expected):
     ("load_and_commit_config", commit("vsrx1", DESC), planned("vsrx1", DESC, DESC_DIFF), "deny", "rollback-not-armed"),
     ("load_and_commit_config", commit("vsrx1", DESC, confirm_timeout_mins=5), planned("vsrx1", DESC, DESC_DIFF), "allow", "allowlisted-change"),
     ("load_and_commit_config", commit("vsrx1", "delete system services ssh", confirm_timeout_mins=5), planned("vsrx1", "delete system services ssh", SSH_DIFF), "deny", "deny-finding"),
+    # Values that Holddown and the upstream could read differently are refused.
+    ("load_and_commit_config", commit("vsrx1", BGP, dry_run="false"), Session(), "deny", "bad-argument"),
+    ("load_and_commit_config", commit("vsrx1", DESC, confirm_timeout_mins="5"), planned("vsrx1", DESC, DESC_DIFF), "deny", "bad-argument"),
 ])
 def test_decide(tool, args, session, decision, rule):
     verdict = pol.decide(POLICY, session, tool, args)

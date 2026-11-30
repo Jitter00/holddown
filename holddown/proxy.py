@@ -1,6 +1,6 @@
 """Holddown MCP proxy: sits between an agent and one upstream MCP server.
 
-    agent --stdio--> holddown.proxy --stdio--> upstream (junos-mcp-server)
+    agent --stdio--> holddown.proxy --stdio--> upstream (for example junos-mcp-server)
 
 Every tools/call is decided by holddown.policy.decide() before it is forwarded.
 """
@@ -18,8 +18,6 @@ from mcp.server.stdio import stdio_server
 from . import policy as pol
 from . import signing
 from . import state as st
-
-FAILURE_PREFIXES = ("Error", "Failed", "Connection error", "An error occurred", "Router ")
 
 
 class Refused(Exception):
@@ -101,6 +99,7 @@ def _approval_gate(verdict, plan, session, policy):
 
 def build(upstream, policy, session):
     server = Server("holddown")
+    a = policy.adapter
 
     schemas = {}        # tool name -> the input schema the upstream declares
 
@@ -137,45 +136,50 @@ def build(upstream, policy, session):
         if verdict.decision == "ask":
             verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
                                      policy)
-        routers = pol.routers_of(args)
+        routers = pol.routers_of(a, args)
         st.audit("decision", tool=name, routers=routers, label=verdict.label,
                  verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
                  hash=verdict.change_hash[:8], findings=list(verdict.findings),
-                 command=args.get("command"), dry_run=bool(args.get("dry_run")))
+                 command=args.get(a.command), dry_run=bool(args.get(a.dry_run)))
         if verdict.decision != "allow":
             raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
 
         result = await upstream.call_tool(name, args)
         text = _text(result)
-        failed = bool(result.isError) or text.lstrip().startswith(FAILURE_PREFIXES)
+        failed = bool(result.isError) or text.lstrip().startswith(a.failure_prefixes)
 
         if name == policy.commit:
-            router, digest = args.get("router_name", ""), verdict.change_hash
-            if args.get("dry_run") and text.startswith(pol.DRY_RUN_OK):
-                diff = pol.diff_of(text)
-                plan = st.Plan(router, diff, pol.findings(diff), args.get("config_text", ""))
+            router, digest = args.get(a.router, ""), verdict.change_hash
+            if args.get(a.dry_run) and text.startswith(a.dry_run_ok):
+                diff = a.diff_of(text)
+                plan = st.Plan(router, diff, a.findings(diff), args.get(a.config, ""))
                 session.plans[digest] = plan
                 st.audit("plan-recorded", router=router, hash=digest[:8],
                          findings=list(plan.findings))
-            elif not args.get("dry_run") and text.startswith(pol.COMMIT_OK):
+            elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
                 session.plans.pop(digest, None)
-                minutes = args.get("confirm_timeout_mins")
-                if minutes:
-                    session.pending[router] = st.Pending(digest, time.time() + 60 * int(minutes))
+                timer = args.get(a.timer)
+                if timer:
+                    session.pending[router] = st.Pending(
+                        digest, time.time() + a.timer_seconds * int(timer))
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
-                         confirm_timeout_mins=minutes)
+                         **{a.timer: timer})
         elif name in policy.command and not failed:
             for router in routers:
                 if router in session.pending and not session.pending[router].checked:
                     session.pending[router].checked = True
-                    st.audit("post-check", router=router, command=args.get("command"))
-        elif name == policy.confirm and text.startswith(pol.CONFIRM_OK):
-            done = session.pending.pop(args.get("router_name", ""), None)
-            st.audit("confirmed", router=args.get("router_name"),
+                    st.audit("post-check", router=router, command=args.get(a.command))
+        elif name == policy.confirm and text.startswith(a.confirm_ok):
+            done = session.pending.pop(args.get(a.router, ""), None)
+            st.audit("confirmed", router=args.get(a.router),
                      hash=done.change_hash[:8] if done else "")
 
         if result.isError:
             raise Refused(text or "upstream error")
+        # An upstream that declares an output schema also returns structured content, and
+        # the agent's client checks the reply against that schema.
+        if result.structuredContent is not None:
+            return result.content, result.structuredContent
         return result.content
 
     return server

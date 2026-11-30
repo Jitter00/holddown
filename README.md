@@ -2,10 +2,14 @@
 
 A change firewall between AI agents and network devices.
 
-> **Status: proof of concept.** Tested with one MCP server (Juniper's
-> [junos-mcp-server](https://github.com/Juniper/junos-mcp-server)) against two vSRX routers
-> running Junos 20.4. Do not rely on it for a production network yet. See
-> [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks.
+> **Status: proof of concept.** Tested with two MCP servers: Juniper's
+> [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) against two vSRX routers
+> running Junos 20.4, and a small Nokia SR Linux server from this repository against two
+> SR Linux 26.7 containers. Do not rely on it for a production network yet. See
+> [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks or Nokia.
+
+To try it without any vendor account, run the [SR Linux lab](lab/srlinux/README.md): two
+routers in containerlab, a policy, and prompts to give an agent with and without Holddown.
 
 An AI agent with an MCP server for your routers can commit whatever it decides to, straight
 away: in our test, an agent asked to shut a BGP neighbour on a production router did so with
@@ -47,6 +51,9 @@ Register the proxy with your MCP client instead of junos-mcp-server itself:
     claude mcp add junos -- holddown proxy
 
 This repository's `.mcp.json` does the same for sessions started in this folder.
+
+For another vendor, name its adapter: `holddown init --adapter srlinux --lab srl2` writes a
+policy for the SR Linux server in `lab/srlinux/`. See [Vendors](#vendors).
 
 ## Use
 
@@ -112,10 +119,15 @@ writable only by whoever administers Holddown.
 
 ## What the proxy enforces
 
+The tool and argument names below are junos-mcp-server's; the rules are the same for every
+adapter.
+
 - Hides `execute_junos_pfe_command` and `render_and_apply_j2_template`.
 - CLI commands: `show` only.
 - Arguments: a call carrying an argument the upstream tool does not declare is refused, so
-  the upstream never acts on something the rules did not see.
+  the upstream never acts on something the rules did not see. So is a dry-run flag that is
+  not true or false, or a timer that is not a whole number: the upstream could read those
+  differently from Holddown.
 - Lab routers: commits allowed.
 - Production routers:
   1. the exact change must be dry-run first;
@@ -129,6 +141,20 @@ Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
 `allowed_signers` next to it unless `approvals.allowed_signers` says otherwise; state in
 `~/.local/state/holddown/` (`audit.jsonl`, `approvals/`, `upstream.log`), or `$HOLDDOWN_STATE`.
 A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see below).
+
+## Vendors
+
+What Holddown knows about one upstream server is an adapter (`holddown/adapters/`): the names
+of its arguments, how its replies read, how the device's diff is classified into findings, and
+which commands are never allowed. The policy names it with `upstream.adapter`.
+
+| Adapter | Upstream server | Rollback | Tested on |
+|---|---|---|---|
+| `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes | vSRX, Junos 20.4 |
+| `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds | SR Linux 26.7 in containerlab |
+
+Findings have the same names in both (`lockout`, `description`, `bgp`, `routing`, `other`), so
+the `production:` section of a policy reads the same for either vendor.
 
 ## Reference deployment: agent separate from the Holddown bastion
 
@@ -212,15 +238,18 @@ Still needed for more than one engineer:
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
-- **One vendor, one server.** Only junos-mcp-server is supported, and the change classifier
-  reads Junos diffs.
+- **Two vendors, one server each.** Junos through junos-mcp-server and SR Linux through this
+  repository's own lab server. Any other server needs an adapter.
+- **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
-  changes treated as a lockout covers `fxp0` and a few `system` paths, not every way to lose
-  management access. Any `show` command satisfies the check before a confirm.
+  changes treated as a lockout covers the management interface and a few `system` paths, not
+  every way to lose management access. Any `show` command satisfies the check before a
+  confirm.
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
 - **Another user's commit confirms a pending change.** On Junos any commit confirms a pending
-  `commit confirmed`; Holddown does not detect that yet.
+  `commit confirmed`; Holddown does not detect that yet. SR Linux refuses other commits while
+  one is unconfirmed.
 - **State is in memory.** Plans, approval requests and pending commits are lost when the proxy
   restarts, and are not shared between engineers.
 - **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
@@ -237,9 +266,12 @@ Reports of ways around the rules are welcome: see [SECURITY.md](SECURITY.md).
 The signing tests create throwaway SSH keys, so they need `ssh-keygen` (OpenSSH 8.2 or later).
 CI runs the linter and the tests on every push and pull request.
 
-To compare an agent with and without Holddown, copy `.mcp.direct.example.json` to
+The tests need no router: the proxy tests run against a stand-in upstream that replays each
+adapter's replies.
+
+To compare an agent with and without Holddown on Junos, copy `.mcp.direct.example.json` to
 `.mcp.direct.json`, fill in the paths, and start the client with that file instead of
-`.mcp.json`.
+`.mcp.json`. The SR Linux lab ships both configurations.
 
 ### Releases
 

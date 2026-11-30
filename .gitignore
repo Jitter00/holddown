@@ -7,3 +7,7 @@ __pycache__/
 .mcp.direct.json
 uv.lock
 .ruff_cache/
+# containerlab's runtime directory for the SR Linux lab
+lab/srlinux/clab-holddown/
+# an approver added while trying the SR Linux lab
+lab/srlinux/allowed_signers
