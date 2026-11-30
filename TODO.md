@@ -93,8 +93,6 @@ To settle before building:
 - [x] Cisco IOS XE over NETCONF (`iosxe`, `lab/cml-iosxe/`), with the router's own validation
       of the candidate and a confirmed commit.
 - [x] Cisco IOS XR over NETCONF (`iosxr`, `lab/cml-iosxr/`), on the same lab server.
-- [ ] Run the IOS XR lab with both routers (it needs two free node licences in CML): the BGP
-      session, a lab change on `xr2`, and the policy as shipped.
 - [ ] On IOS XR, show the router's own diff of the pending change (`get-cli-config-diff`)
       next to the server's comparison.
 - [ ] Approve a request end to end in the Cisco labs; the request side was run there, the

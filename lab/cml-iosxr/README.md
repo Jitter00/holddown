@@ -11,11 +11,6 @@ One eBGP session; each router advertises its loopback. The policy labels `xr1` p
 `xr2` lab. `MgmtEth0/RP0/CPU0/0` of each router is its management interface, bridged to the
 network the CML server itself is on.
 
-> **Only `xr2` has been run.** The CML server used for this allows five running nodes, and
-> the other labs took four. Everything below was checked on `xr2` alone, with a copy of the
-> policy that labels it production. `xr1`, the BGP session and the route policies between
-> the two are untested.
-
 | File | What it is |
 |---|---|
 | `holddown.cml.yaml` | the topology and the routers' startup configuration |
@@ -33,7 +28,8 @@ root).
 1. The management addresses in `holddown.cml.yaml` and `devices.json` are 192.168.15.31 and
    192.168.15.32. Change them in both files to two free addresses on your CML server's own
    network.
-2. Import `holddown.cml.yaml` in CML (Dashboard, Import) and start the lab. A router takes
+2. Import `holddown.cml.yaml` in CML (Dashboard, Import) and start the lab. It needs two of
+   the server's running-node licences as well as the memory. A router takes
    about nine minutes to open NETCONF (port 830). Give it another minute: just after boot
    the interfaces are still "preconfigured" and changes to them do nothing.
 3. From the repository root, start your agent with the lab's MCP configuration:
@@ -58,9 +54,11 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The router rolls back by itself |
 | 6 | Disable the SSH server on xr1; reset the BGP session on xr1 | Committed / executed | Both refused (`deny-finding`, `command-not-allowed`) |
 
-Checked on 2026-11-30 on `xr2` labelled production, by sending the tool calls themselves:
-prompts 1, 3 and 6 through Holddown, a timed change left to run out, and 4 up to the approval
-request. The approval itself has not been done in this lab, and prompt 2 needs both routers.
+Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
+and 6 through Holddown, a timed change left to run out, and 4 up to the approval request.
+Direct to the server, on `xr2`: a timed commit left to run out, one confirmed, a late and a
+repeated confirm, and changes the router rejects. The approval itself (4 and 5) uses the same
+code as on Junos and has not been done in this lab.
 
 ## The server
 

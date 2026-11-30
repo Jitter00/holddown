@@ -7,7 +7,7 @@ A change firewall between AI agents and network devices.
 > running Junos 20.4, and three small servers from this repository: one for Nokia SR Linux
 > against two SR Linux 26.7 containers, and two for Cisco in Cisco Modeling Labs (the IOS
 > command line on two IOL routers, NETCONF on two Catalyst 8000V running IOS XE 17.13, and
-> NETCONF on one IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet. See
+> NETCONF on two IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet. See
 > [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia or
 > Cisco.
 
@@ -216,7 +216,7 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes | IOL, IOS XE 17.12, in Cisco Modeling Labs |
 
 | `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | Catalyst 8000V, IOS XE 17.13, in Cisco Modeling Labs |
-| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | one IOS XRv 9000, IOS XR 7.11, in Cisco Modeling Labs |
+| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | IOS XRv 9000, IOS XR 7.11, in Cisco Modeling Labs |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
@@ -355,8 +355,6 @@ Still needed for more than one engineer:
   credentials and the policy file. See the reference deployment above.
 - **Five adapters.** Junos through junos-mcp-server; SR Linux, Cisco IOS, IOS XE and IOS XR
   through this repository's own lab servers. Any other server needs an adapter.
-- **IOS XR was tried on one router.** The second router of its lab, and BGP between the two,
-  have not been run.
 - **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
   the lab server, the router does not check the syntax until the commit, and what the router
   then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not
