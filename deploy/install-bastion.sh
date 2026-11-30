@@ -8,6 +8,8 @@
 # Layout:
 #   /opt/holddown/venv            the program (root-owned, so the service user cannot change it)
 #   /usr/local/bin/holddown       wrapper that points every user at the shared policy and state
+#   /usr/local/bin/holddown-NAME  the same for a further upstream server: one per extra policy
+#                                 /etc/holddown/NAME.yaml (a proxy guards one server)
 #   /etc/holddown/policy.yaml     policy            (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
 #   /var/lib/holddown             approvals, audit log, upstream log
@@ -50,6 +52,24 @@ if [ ! -e /etc/holddown/policy.yaml ]; then
 fi
 [ -e /etc/holddown/allowed_signers ] || install -m 644 /dev/null /etc/holddown/allowed_signers
 
+# A proxy guards one upstream server. Each further policy, /etc/holddown/NAME.yaml, gets its
+# own command, holddown-NAME, for an agent key to be tied to. Signers and state are shared, so
+# approvers see every request with plain `holddown pending`.
+EXTRA=
+for extra in /etc/holddown/*.yaml; do
+    name=$(basename "$extra" .yaml)
+    case "$name" in policy|*[!a-z0-9-]*) continue ;; esac
+    cat > "/usr/local/bin/holddown-$name" <<EOF
+#!/bin/sh
+# Holddown on the bastion, for the upstream server in $extra.
+export HOLDDOWN_POLICY=$extra HOLDDOWN_STATE=/var/lib/holddown
+umask 007
+exec /opt/holddown/venv/bin/holddown "\$@"
+EOF
+    chmod 755 "/usr/local/bin/holddown-$name"
+    EXTRA="$EXTRA holddown-$name"
+done
+
 # State: the proxy owns it; approvers may write approvals and append to the audit log
 install -d -o holddown -g holddown-approvers -m 2770 /var/lib/holddown /var/lib/holddown/approvals
 [ -e /var/lib/holddown/audit.jsonl ] \
@@ -59,4 +79,5 @@ echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: 
 if [ "${NEW_POLICY:-0}" = 1 ]; then
     echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
 fi
+[ -z "$EXTRA" ] || echo "Commands for further policies:$EXTRA"
 echo "Next steps are in the README, under 'Bastion install'."

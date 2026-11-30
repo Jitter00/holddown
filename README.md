@@ -259,6 +259,7 @@ It creates the `holddown` user and the `holddown-approvers` group and lays the f
 | `/opt/holddown/venv` | the program | root |
 | `/usr/local/bin/holddown` | wrapper that selects the shared policy and state | root |
 | `/etc/holddown/policy.yaml` | policy | root |
+| `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |
 | `/etc/holddown/allowed_signers` | approvers' signing keys | root |
 | `/var/lib/holddown` | approvals, audit log, upstream log | `holddown`, and approvers for approvals and the audit log |
 
@@ -279,6 +280,11 @@ Running it again upgrades the program and leaves the policy, signers and state a
        {"mcpServers": {"junos": {"command": "ssh",
          "args": ["-T", "-i", "/path/to/agent_key", "-o", "IdentitiesOnly=yes", "holddown@bastion"]}}}
 
+   A proxy guards one server. For a second one (another vendor), write its policy as
+   `/etc/holddown/<name>.yaml` and run the installer again: it adds the command
+   `holddown-<name>`. Tie a second agent key to `holddown-<name> proxy` and give the MCP
+   client a second entry that uses that key. Signers and state are shared, so approvers use
+   plain `holddown pending` and `holddown approve` for every server.
 4. **Approvers.** Add each approver's own bastion account to `holddown-approvers`
    (`usermod -aG holddown-approvers alice`) and register their signing key
    (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run
