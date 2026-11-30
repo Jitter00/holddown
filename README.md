@@ -279,14 +279,16 @@ Running it again upgrades the program and leaves the policy, signers and state a
    the lab routers under `devices`.
 2. **Router login.** Give the routers a login for that key. Holddown denies `system login`
    changes on production routers, so this is done by hand.
-3. **Agents.** For each engineer's agent key, add a line to `~holddown/.ssh/authorized_keys`:
+3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
+   proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
 
-       restrict,command="/usr/local/bin/holddown proxy" ssh-ed25519 AAAA... alice-agent
+       sudo deploy/add-agent.sh alice-laptop-junos holddown 'ssh-ed25519 AAAA...'
 
-   The MCP client entry on the engineer's machine is then:
+   which adds this line to `~holddown/.ssh/authorized_keys`:
 
-       {"mcpServers": {"junos": {"command": "ssh",
-         "args": ["-T", "-i", "/path/to/agent_key", "-o", "IdentitiesOnly=yes", "holddown@bastion"]}}}
+       restrict,command="/usr/local/bin/holddown proxy" ssh-ed25519 AAAA... alice-laptop-junos
+
+   `add-agent.sh -l` lists the keys and what each may start; `-r LABEL` removes one.
 
    A proxy guards one server. For a second one (another vendor), write its policy as
    `/etc/holddown/<name>.yaml` and run the installer again: it adds the command
@@ -297,6 +299,32 @@ Running it again upgrades the program and leaves the policy, signers and state a
    (`usermod -aG holddown-approvers alice`) and register their signing key
    (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run
    `holddown pending`, `approve`, `deny` and `log` from their own account.
+
+### Agent machine
+
+The machine the agent runs on can be a laptop, a VM or a container. It needs an SSH client and
+a route to the bastion's SSH port, and nothing else: no Holddown, no router credentials and no
+route to the routers. As the user the agent runs as, from a checkout of this repository (or
+with only the script copied over):
+
+    deploy/setup-agent.sh bastion.example.net junos=holddown ios iosxe
+
+Each name is one proxy on the bastion and becomes one entry in the MCP client configuration:
+`ios` means the bastion command `holddown-ios`, and `junos=holddown` gives the bastion's
+first proxy the name `junos`. The script
+
+1. shows the bastion's host key for you to compare, and records it (the MCP client starts
+   `ssh` with nobody to answer a question, so an unknown host key would make it fail);
+2. creates one key per name, `~/.ssh/holddown_agent_<name>`, without a passphrase;
+3. writes `.mcp.json` in the current folder, or prints the entries if one exists;
+4. prints the `add-agent.sh` commands for the bastion's administrator.
+
+Nothing works until the administrator has run those commands: the agent machine cannot give
+itself access. A key that is not tied to a proxy on the bastion opens nothing there, and one
+that is opens only that proxy: no shell, no port forwarding, no other command.
+
+In a container, run the script in the image or mount its results: the keys, `known_hosts` and
+the MCP configuration.
 
 ### Status
 
