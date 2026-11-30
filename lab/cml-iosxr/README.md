@@ -60,6 +60,12 @@ Direct to the server, on `xr2`: a timed commit left to run out, one confirmed, a
 repeated confirm, and changes the router rejects. The approval itself (4 and 5) uses the same
 code as on Junos and has not been done in this lab.
 
+Also run the same day by Claude Code on a separate agent machine, through a bastion
+([reference deployment](../../README.md#reference-deployment-agent-separate-from-the-holddown-bastion)):
+prompts 1, 2, 3 and 6, a timed change left to run out, and 4 up to the approval request. The
+agent wrote the XML itself from `get_config` and the tool descriptions; every decision matched
+the table.
+
 ## The server
 
 The same `netconf_mcp.py` as for IOS XE, with `"platform": "iosxr"` in the device list. What

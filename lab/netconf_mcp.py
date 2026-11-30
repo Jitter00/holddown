@@ -242,7 +242,8 @@ def get_config(router_name: str, filter_xml: str = "") -> str:
 @mcp.tool()
 def execute_command(router_name: str, command: str) -> str:
     """Run one exec command on a router's command line and return its output, for example
-    'show ip bgp summary' or 'show interfaces description'."""
+    'show interfaces description', or for BGP 'show ip bgp summary' on IOS XE and
+    'show bgp summary' on IOS XR."""
     entry, platform = device(router_name)
     for attempt in range(ATTEMPTS):
         try:
@@ -281,6 +282,9 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
         </interfaces>
     To remove something, put nc:operation="remove" on its element
     (xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0").
+    get_config shows only what is configured. A setting that is not there yet usually has
+    the name of its command: a BGP neighbour is shut down with <shutdown/> inside its
+    <neighbor> element on both platforms. The dry run tells you if a name is wrong.
 
     dry_run=true loads the change into the candidate configuration, has the router validate
     it, returns what would differ from the running configuration, and discards it.
