@@ -11,7 +11,8 @@ One eBGP session; each router advertises its loopback. The policy labels `xe1` p
 `xe2` lab. `GigabitEthernet1` of each router is its management interface, bridged to the
 network the CML server itself is on.
 
-This is the `iosxe` adapter. The `ios` adapter in [`../cml`](../cml/README.md) drives the
+This is the `iosxe` adapter; [`../cml-iosxr`](../cml-iosxr/README.md) is the same for IOS XR.
+The `ios` adapter in [`../cml`](../cml/README.md) drives the
 command line instead, for classic IOS and for routers without NETCONF.
 
 | File | What it is |

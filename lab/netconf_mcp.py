@@ -12,7 +12,8 @@ its own. Connected to an agent directly, it commits whatever it is given.
 
 devices.json:  {"xe1": {"host": "192.168.15.21", "platform": "iosxe",
                         "username": "holddown", "password": "..."}}
-Optional per router: "port" (830) and "ssh_port" (22, for show commands).
+"platform" is "iosxe" or "iosxr". Optional per router: "port" (830) and "ssh_port" (22, for
+show commands).
 
 A change is XML for the router's own YANG model. The server loads it into the candidate
 configuration, has the router validate it, and reports what differs from the running
@@ -22,6 +23,8 @@ outlives the session that made it. Show commands go over the SSH command line.
 import argparse
 import json
 import logging
+import re
+import time
 from contextlib import contextmanager
 
 from lxml import etree
@@ -39,18 +42,41 @@ BASE = "urn:ietf:params:xml:ns:netconf:base:1.0"
 # The confirming commit comes from a later session and has to name the pending one.
 PERSIST = "holddown"
 
-# Per platform: the model a change must be written in, which is also the one the dry run
-# compares; and how the running configuration is saved, where a commit does not do that.
+# Per platform:
+#   tops    which top-level elements a change may have. The routers show one configuration
+#           through several models; a change has to be written in the model the dry run
+#           compares, or it would not show there.
+#   filter  a subtree filter that fetches that model, where one element holds all of it.
+#   named   whether a change line starts with the top-level element's name.
+#   save    the call that saves the running configuration, where a commit does not.
+#   confirm_needs_check   IOS XR answers "ok" to a confirm when nothing is pending, for
+#           example after the timer has already undone the change. It refuses to validate
+#           while a confirmed commit is pending, which tells the two apart.
 PLATFORMS = {
     "iosxe": {
         "ncclient": "iosxe", "netmiko": "cisco_xe",
-        "roots": ("{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native",),
+        "tops": re.compile(r"^\{http://cisco\.com/ns/yang/Cisco-IOS-XE-native\}native$"),
+        "tops_hint": '<native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">',
+        "filter": "<native xmlns='http://cisco.com/ns/yang/Cisco-IOS-XE-native'/>",
+        "named": False,
         "save": '<save-config xmlns="http://cisco.com/yang/cisco-ia"/>',
+    },
+    "iosxr": {
+        "ncclient": "iosxr", "netmiko": "cisco_xr",
+        "tops": re.compile(r"^\{http://cisco\.com/ns/yang/Cisco-IOS-XR-um-[^}]+\}"),
+        "tops_hint": "an element of a Cisco-IOS-XR-um-* model",
+        "filter": None,
+        "named": True,
+        "save": None,
+        "confirm_needs_check": True,
     },
 }
 # A list entry is named by its key, which NETCONF puts first. Entries of a list with one
 # entry are recognised by the name of that first leaf.
-KEY_LEAVES = {"name", "id", "number", "first"}
+KEY_LEAF = re.compile(r"(^|-)(name|number|index|first)$|^id$|-address$")
+# IOS XR resets an SSH connection that follows another within about a second, unless
+# `ssh server rate-limit` is raised; this server opens one per call.
+ATTEMPTS, PAUSE = 4, 1.5
 PARSER = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False,
                          remove_comments=True, remove_pis=True, remove_blank_text=True)
 
@@ -67,13 +93,18 @@ def device(router):
 @contextmanager
 def netconf(router):
     entry, platform = device(router)
-    try:
-        session = manager.connect(
-            host=entry["host"], port=entry.get("port", 830), username=entry["username"],
-            password=entry["password"], hostkey_verify=False, timeout=60,
-            device_params={"name": platform["ncclient"]})
-    except Exception as error:  # noqa: BLE001  ncclient raises several unrelated types
-        raise RuntimeError(f"Connection error to {router}: {error}") from error
+    for attempt in range(ATTEMPTS):
+        try:
+            session = manager.connect(
+                host=entry["host"], port=entry.get("port", 830), username=entry["username"],
+                password=entry["password"], hostkey_verify=False, timeout=60,
+                allow_agent=False, look_for_keys=False,    # the device login only
+                device_params={"name": platform["ncclient"]})
+            break
+        except Exception as error:  # noqa: BLE001  ncclient raises several unrelated types
+            if attempt == ATTEMPTS - 1:
+                raise RuntimeError(f"Connection error to {router}: {error}") from error
+            time.sleep(PAUSE)
     try:
         yield session
     finally:
@@ -97,9 +128,9 @@ def config_element(config_text, platform):
     if not tops:
         raise ValueError("config_text is empty.")
     for top in tops:
-        if top.tag not in platform["roots"]:
-            raise ValueError("Every top-level element of config_text must be one of "
-                             f"{', '.join(platform['roots'])}; this one is {top.tag}.")
+        if not platform["tops"].match(top.tag):
+            raise ValueError("Every top-level element of config_text must be "
+                             f"{platform['tops_hint']}; this one is {top.tag}.")
     config = etree.Element(f"{{{BASE}}}config", nsmap={"nc": BASE})
     config.extend(tops)
     return config
@@ -135,7 +166,7 @@ def _compare(old, new, path, out):
                         out.append(" ".join([sign, *path, name]) + (f" = {value}" if value else ""))
             continue
         keyed = (len(olds) > 1 or len(news) > 1
-                 or any(len(c) and _name(c[0]) in KEY_LEAVES for c in olds + news))
+                 or any(len(c) and KEY_LEAF.search(_name(c[0])) for c in olds + news))
         was = {(_key(c) if keyed else None): c for c in olds}
         now = {(_key(c) if keyed else None): c for c in news}
         for key in [*was, *(k for k in now if k not in was)]:
@@ -152,16 +183,21 @@ def changes(running_xml, candidate_xml, platform):
     within each place: `+ interface GigabitEthernet[2] description = to xe2`."""
     out = []
     old, new = (parse(text, "the router's reply") for text in (running_xml, candidate_xml))
-    several = len(platform["roots"]) > 1
-    for root in platform["roots"]:
-        path = [etree.QName(root).localname] if several else []
-        _compare(old.find(root), new.find(root), path, out)
+    tags = []
+    for reply in (old, new):
+        for top in reply:
+            if platform["tops"].match(top.tag) and top.tag not in tags:
+                tags.append(top.tag)
+    for tag in tags:
+        path = [etree.QName(tag).localname] if platform["named"] else []
+        _compare(old.find(tag), new.find(tag), path, out)
     return out
 
 
 def _filter(platform):
-    return ("subtree", "".join(f"<{etree.QName(r).localname} xmlns='{etree.QName(r).namespace}'/>"
-                               for r in platform["roots"]))
+    """What to fetch for a comparison: the platform's model if one element holds it, else
+    everything."""
+    return ("subtree", platform["filter"]) if platform["filter"] else None
 
 
 def _save(session, platform):
@@ -185,15 +221,21 @@ def get_router_list() -> str:
 @mcp.tool()
 def get_config(router_name: str, filter_xml: str = "") -> str:
     """Show the running configuration as XML. `filter_xml` is a NETCONF subtree filter that
-    limits it, for example on IOS XE:
-    <native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"><interface/></native>
-    Without one, the whole configuration in the platform's own model is returned. Read the
-    part you mean to change first: the change has to use the same element names."""
+    limits it, for example
+    on IOS XE: <native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"><interface/></native>
+    on IOS XR: <interfaces xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-interface-cfg"/>
+    Without one, the whole configuration is returned; on IOS XR that shows every setting
+    twice, and the Cisco-IOS-XR-um-* elements are the ones to use. Read the part you mean to
+    change first: the change has to use the same element names."""
     _, platform = device(router_name)
     subtree = ("subtree", etree.tostring(parse(filter_xml, "filter_xml")).decode()) \
         if filter_xml.strip() else _filter(platform)
     with netconf(router_name) as session:
         reply = session.get_config(source="running", filter=subtree).data_ele
+    if not filter_xml.strip():
+        for top in list(reply):                 # only the model a change can be written in
+            if not platform["tops"].match(top.tag):
+                reply.remove(top)
     return etree.tostring(reply, pretty_print=True).decode()
 
 
@@ -202,12 +244,16 @@ def execute_command(router_name: str, command: str) -> str:
     """Run one exec command on a router's command line and return its output, for example
     'show ip bgp summary' or 'show interfaces description'."""
     entry, platform = device(router_name)
-    try:
-        ssh = ConnectHandler(device_type=platform["netmiko"], host=entry["host"],
-                             port=entry.get("ssh_port", 22), username=entry["username"],
-                             password=entry["password"], conn_timeout=20)
-    except (NetmikoBaseException, OSError) as error:
-        raise RuntimeError(f"Connection error to {router_name}: {error}") from error
+    for attempt in range(ATTEMPTS):
+        try:
+            ssh = ConnectHandler(device_type=platform["netmiko"], host=entry["host"],
+                                 port=entry.get("ssh_port", 22), username=entry["username"],
+                                 password=entry["password"], conn_timeout=20)
+            break
+        except (NetmikoBaseException, OSError) as error:
+            if attempt == ATTEMPTS - 1:
+                raise RuntimeError(f"Connection error to {router_name}: {error}") from error
+            time.sleep(PAUSE)
     try:
         out = ssh.send_command(command, expect_string=r"[>#]\s*$", read_timeout=60)
         return out or "(no output)"
@@ -227,6 +273,12 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
             <description>to xe2</description>
           </GigabitEthernet></interface>
         </native>
+    On IOS XR, in the Cisco-IOS-XR-um-* models:
+        <interfaces xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-interface-cfg">
+          <interface><interface-name>GigabitEthernet0/0/0/0</interface-name>
+            <description>to xr2</description>
+          </interface>
+        </interfaces>
     To remove something, put nc:operation="remove" on its element
     (xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0").
 
@@ -267,12 +319,23 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
             return f"Error on {router_name}: {_complaint(error)}"
 
 
+def _pending(session):
+    try:
+        session.validate(source="candidate")
+    except RPCError as error:
+        return error.tag == "in-use"
+    return False
+
+
 @mcp.tool()
 def confirm_commit(router_name: str) -> str:
     """Make a pending confirmed commit permanent, stopping its rollback timer, and save it."""
     _, platform = device(router_name)
     with netconf(router_name) as session:
         try:
+            if platform.get("confirm_needs_check") and not _pending(session):
+                return (f"Error on {router_name}: no confirmed commit is pending. If its "
+                        f"timer ran out, the router has restored the previous configuration.")
             session.commit(persist_id=PERSIST)
             _save(session, platform)
         except RPCError as error:

@@ -53,6 +53,18 @@ CASES = {
         commit_reply="Configuration committed on xe1. The router restores the previous "
                      "configuration by itself in 120 seconds unless confirm_commit is called.",
         confirm_reply="Commit confirmed on xe1."),
+    "iosxr": dict(
+        policy=HERE.parent / "lab" / "cml-iosxr" / "policy.yaml", prod="xr1",
+        command_tool="execute_command", show="show bgp summary",
+        timer={"confirm_timeout_secs": 120}, seconds=120,
+        config='<interfaces xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-interface-cfg">'
+               "<interface><interface-name>GigabitEthernet0/0/0/0</interface-name>"
+               "<description>to xr2</description></interface></interfaces>",
+        dry_run_reply="Dry run: validated by xr1.\nChanges:\n"
+                      "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2",
+        commit_reply="Configuration committed on xr1. The router restores the previous "
+                     "configuration by itself in 120 seconds unless confirm_commit is called.",
+        confirm_reply="Commit confirmed on xr1."),
 }
 
 

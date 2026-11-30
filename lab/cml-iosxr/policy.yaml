@@ -1,0 +1,32 @@
+# Holddown policy for the Cisco IOS XR lab. Paths are relative to the repository root, so start
+# the proxy there:  HOLDDOWN_POLICY=lab/cml-iosxr/policy.yaml holddown proxy
+# (or run `holddown init --adapter iosxr --lab xr2` for a policy in ~/.config/holddown).
+
+upstream:
+  adapter: iosxr
+  command: uv
+  args: [run, lab/netconf_mcp.py, -f, lab/cml-iosxr/devices.json]
+
+# Environment label per router. A router not listed here is production.
+devices:
+  xr1: production
+  xr2: lab
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15

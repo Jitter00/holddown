@@ -31,8 +31,9 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
-def findings(diff):
-    """Classify every line of the upstream's change list."""
+def classify(diff, patterns):
+    """Findings for a change list of `+ path` and `- path` lines, by the first pattern that
+    matches each path."""
     found = set()
     for line in diff.splitlines():
         sign, _, path = line.strip().partition(" ")
@@ -41,7 +42,7 @@ def findings(diff):
         if sign not in ("+", "-") or not path:
             found.add("other")          # a line this parser does not know is never ignored
             continue
-        for name, pattern in FINDING_PATTERNS:
+        for name, pattern in patterns:
             if pattern.search(path):
                 found.add(name)
                 break
@@ -50,9 +51,14 @@ def findings(diff):
     return tuple(sorted(found))
 
 
-def config_problem(text):
-    """The dry run compares the native model only, so a change has to be written in it:
-    one made through another model (ietf-interfaces, openconfig, NACM) would not be seen."""
+def findings(diff):
+    """Classify every line of the upstream's change list."""
+    return classify(diff, FINDING_PATTERNS)
+
+
+def xml_problem(text, accepted, wanted):
+    """Why this text is not a change the dry run would show in full, or "". `accepted` says
+    whether a top-level element's tag is in the model the dry run compares."""
     if re.search(r"<!\s*(DOCTYPE|ENTITY)", text, re.I):
         return "The config may not carry a DOCTYPE or entity declarations."
     try:
@@ -61,11 +67,17 @@ def config_problem(text):
         return f"The config must be well-formed XML: {error}"
     tops = list(root) if root.tag.rpartition("}")[2] == "config" else [root]
     for top in tops:
-        if top.tag != NATIVE:
-            return ("Every top-level element of the config must be <native "
-                    'xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">; this one is '
+        if not accepted(top.tag):
+            return (f"Every top-level element of the config must be {wanted}; this one is "
                     f"{top.tag!r}.")
     return "" if tops else "The config is empty."
+
+
+def config_problem(text):
+    """The dry run compares the native model only, so a change has to be written in it:
+    one made through another model (ietf-interfaces, openconfig, NACM) would not be seen."""
+    return xml_problem(text, lambda tag: tag == NATIVE,
+                       '<native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">')
 
 
 ADAPTER = Adapter(

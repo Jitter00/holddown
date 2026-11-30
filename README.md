@@ -6,7 +6,8 @@ A change firewall between AI agents and network devices.
 > [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) against two vSRX routers
 > running Junos 20.4, and three small servers from this repository: one for Nokia SR Linux
 > against two SR Linux 26.7 containers, and two for Cisco in Cisco Modeling Labs (the IOS
-> command line on two IOL routers, and NETCONF on two Catalyst 8000V running IOS XE 17.13). Do not rely on it for a production network yet. See
+> command line on two IOL routers, NETCONF on two Catalyst 8000V running IOS XE 17.13, and
+> NETCONF on one IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet. See
 > [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia or
 > Cisco.
 
@@ -108,7 +109,7 @@ This repository's `.mcp.json` does the same for sessions started in this folder.
 
 For another vendor, name its adapter: `holddown init --adapter srlinux --lab srl2` writes a
 policy for the SR Linux server in `lab/srlinux/`; `--adapter ios` and `--adapter iosxe` do the
-same for the Cisco servers (`lab/cml/`, `lab/cml-iosxe/`). See [Vendors](#vendors).
+same for the Cisco servers (`lab/cml/`, `lab/cml-iosxe/`, `lab/cml-iosxr/`). See [Vendors](#vendors).
 
 ## Use
 
@@ -215,11 +216,12 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes | IOL, IOS XE 17.12, in Cisco Modeling Labs |
 
 | `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | Catalyst 8000V, IOS XE 17.13, in Cisco Modeling Labs |
+| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | one IOS XRv 9000, IOS XR 7.11, in Cisco Modeling Labs |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
 
-The two Cisco adapters differ in how a change is written and checked:
+The Cisco adapters differ in how a change is written and checked:
 
 - `ios` takes command lines over SSH. IOS has no candidate configuration there, so the dry run
   is weaker: the server works out the changed lines against the running configuration, and
@@ -228,6 +230,8 @@ The two Cisco adapters differ in how a change is written and checked:
 - `iosxe` takes XML in the router's own model over NETCONF. The router validates the change
   in its candidate configuration before anything is committed. See the
   [IOS XE lab's README](lab/cml-iosxe/README.md).
+- `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
+  See the [IOS XR lab's README](lab/cml-iosxr/README.md).
 
 ## Reference deployment: agent separate from the Holddown bastion
 
@@ -349,12 +353,14 @@ Still needed for more than one engineer:
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
-- **Four adapters, one server each.** Junos through junos-mcp-server; SR Linux, Cisco IOS and
-  Cisco IOS XE through this repository's own lab servers. Any other server needs an adapter.
+- **Five adapters.** Junos through junos-mcp-server; SR Linux, Cisco IOS, IOS XE and IOS XR
+  through this repository's own lab servers. Any other server needs an adapter.
+- **IOS XR was tried on one router.** The second router of its lab, and BGP between the two,
+  have not been run.
 - **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
   the lab server, the router does not check the syntax until the commit, and what the router
-  then changed is not compared with the dry run. The `iosxe` adapter does not have this
-  limit.
+  then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not
+  have this limit.
 - **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout covers the management interface and a few `system` paths, not

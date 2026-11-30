@@ -15,3 +15,5 @@ lab/srlinux/allowed_signers
 lab/cml/allowed_signers
 # an approver added while trying the IOS XE lab
 lab/cml-iosxe/allowed_signers
+# an approver added while trying the IOS XR lab
+lab/cml-iosxr/allowed_signers

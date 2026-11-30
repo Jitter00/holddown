@@ -1,0 +1,139 @@
+"""The Cisco IOS XR (NETCONF) adapter: its change classifier and the rules applied through it."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from holddown import policy as pol
+from holddown.state import Plan, Session
+
+LAB = Path(__file__).parents[1] / "lab"
+# The lab's own policy, so the shipped example is the one that is tested.
+POLICY = pol.load(LAB / "cml-iosxr" / "policy.yaml")
+XR = POLICY.adapter
+TOOL = "load_and_commit_config"
+IFACES = '<interfaces xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-interface-cfg">%s</interfaces>'
+BGP = ('<router xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-router-bgp-cfg"><bgp><as>'
+       "<as-number>65001</as-number><neighbors><neighbor><neighbor-address>10.0.3.2"
+       "</neighbor-address><shutdown/></neighbor></neighbors></as></bgp></router>")
+DESC = IFACES % ("<interface><interface-name>GigabitEthernet0/0/0/0</interface-name>"
+                 "<description>to xr2</description></interface>")
+SSH = '<ssh xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-ssh-cfg"><server/></ssh>'
+# Change lists as the lab server printed them on IOS XRv 9000, IOS XR 7.11.1.
+BGP_DIFF = "+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"
+DESC_DIFF = "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2"
+SSH_DIFF = ("- ssh server v2\n- ssh server vrfs vrf[default] vrf-name = default\n"
+            "- ssh server netconf vrfs vrf[default] vrf-name = default")
+
+
+def commit(router, text, **extra):
+    return {"router_name": router, "config_text": text, **extra}
+
+
+def planned(router, text, diff):
+    session = Session()
+    digest = pol.change_hash(XR, router, commit(router, text))
+    session.plans[digest] = Plan(router, diff, XR.findings(diff), text)
+    return session
+
+
+@pytest.mark.parametrize("diff,expected", [
+    (BGP_DIFF, ("bgp",)),
+    ("- router bgp as[65002] neighbors neighbor[10.0.3.1] address-families address-family[ipv4-unicast] route-policy in = PASS", ("bgp",)),
+    (DESC_DIFF, ("description",)),
+    ("- interfaces interface[Loopback0] description = x", ("description",)),
+    (SSH_DIFF, ("lockout",)),
+    ("+ ssh server rate-limit = 600", ("lockout",)),
+    ("+ interfaces interface[MgmtEth0/RP0/CPU0/0] shutdown", ("lockout",)),
+    ("+ interfaces interface[MgmtEth0/RP0/CPU0/0] description = x", ("lockout",)),
+    ("+ interfaces interface[GigabitEthernet0/0/0/0] shutdown", ("other",)),
+    ("- aaa usernames username[0] name = holddown", ("lockout",)),
+    ("- netconf-yang agent ssh", ("lockout",)),
+    ("+ ipv4 access-lists access-list[MGMT] access-list-name = MGMT", ("other",)),
+    ("+ ipv4 access-list[MGMT] sequence = 10", ("lockout",)),
+    ("+ routing-policy route-policies route-policy[X] route-policy-name = X", ("routing",)),
+    ("+ router static address-family ipv4 unicast prefixes prefix[10.9.0.0] prefix-length = 16", ("routing",)),
+    ("+ router ospf processes process[1] process-name = 1", ("routing",)),
+    ("- hostname system-network-name = xr2\n+ hostname system-network-name = other", ("other",)),
+    ("+ interfaces interface[Loopback5] interface-name = Loopback5", ("other",)),
+    ("+ sshx = 1", ("other",)),
+    (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
+    ("a line in a format this parser has never seen", ("other",)),
+    ("", ()),
+])
+def test_findings(diff, expected):
+    assert XR.findings(diff) == expected
+
+
+@pytest.mark.parametrize("tool,args,session,decision,rule", [
+    ("get_config", {"router_name": "xr1"}, Session(), "allow", "read"),
+    ("execute_command", {"router_name": "xr1", "command": "show bgp summary"}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "xr1", "command": "clear bgp *"}, Session(), "deny", "command-not-allowed"),
+    # IOS XR writes a command's output to a file with | file.
+    ("execute_command", {"router_name": "xr1", "command": "show clock | file harddisk:/x.txt"}, Session(), "deny", "command-not-allowed"),
+    (TOOL, commit("xr2", BGP), Session(), "allow", "lab"),
+    (TOOL, commit("xr1", BGP, dry_run=True), Session(), "allow", "dry-run"),
+    (TOOL, commit("xr1", BGP), Session(), "deny", "plan-first"),
+    (TOOL, commit("xr1", BGP, confirm_timeout_secs=120), planned("xr1", BGP, BGP_DIFF), "ask", "approval-required"),
+    (TOOL, commit("xr1", DESC), planned("xr1", DESC, DESC_DIFF), "deny", "rollback-not-armed"),
+    (TOOL, commit("xr1", DESC, confirm_timeout_secs=120), planned("xr1", DESC, DESC_DIFF), "allow", "allowlisted-change"),
+    (TOOL, commit("xr1", SSH, confirm_timeout_secs=120), planned("xr1", SSH, SSH_DIFF), "deny", "deny-finding"),
+    # IOS XR shows every setting in two model families and the dry run compares one: a
+    # change through the older one, or through any other model, is refused before it is sent.
+    (TOOL, commit("xr1", '<interface-configurations xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-ifmgr-cfg"><interface-configuration><active>act</active><interface-name>MgmtEth0/RP0/CPU0/0</interface-name><shutdown/></interface-configuration></interface-configurations>', dry_run=True), Session(), "deny", "bad-argument"),
+    (TOOL, commit("xr1", '<native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native"/>', dry_run=True), Session(), "deny", "bad-argument"),
+    (TOOL, commit("xr1", "<config>" + DESC + "</config>", dry_run=True), Session(), "allow", "dry-run"),
+    (TOOL, commit("xr1", "interface GigabitEthernet0/0/0/0\n description x", dry_run=True), Session(), "deny", "bad-argument"),
+    (TOOL, commit("xr1", DESC, dry_run="false"), Session(), "deny", "bad-argument"),
+])
+def test_decide(tool, args, session, decision, rule):
+    verdict = pol.decide(POLICY, session, tool, args)
+    assert (verdict.decision, verdict.rule) == (decision, rule)
+
+
+def test_the_same_text_is_a_different_change_per_adapter():
+    xe = pol.load(LAB / "cml-iosxe" / "policy.yaml").adapter
+    assert pol.change_hash(XR, "r1", commit("r1", DESC)) != pol.change_hash(xe, "r1", commit("r1", DESC))
+
+
+@pytest.fixture(scope="module")
+def server():
+    pytest.importorskip("ncclient")
+    pytest.importorskip("netmiko")
+    spec = importlib.util.spec_from_file_location("netconf_mcp", LAB / "netconf_mcp.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The same interface in both model families, as the router returns it.
+LEGACY = ('<interface-configurations xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-ifmgr-cfg">'
+          "<interface-configuration><active>act</active><interface-name>GigabitEthernet0/0/0/0"
+          "</interface-name>%s</interface-configuration></interface-configurations>")
+UM = IFACES % ("<interface><interface-name>MgmtEth0/RP0/CPU0/0</interface-name></interface>"
+               "<interface><interface-name>GigabitEthernet0/0/0/0</interface-name>%s</interface>")
+HOST = ('<hostname xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-hostname-cfg">'
+        "<system-network-name>%s</system-network-name></hostname>")
+
+
+def reply(description="", host="xr1"):
+    return ('<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">' + LEGACY % description
+            + UM % description + HOST % host + "</data>")
+
+
+def test_the_servers_change_list_reads_the_unified_models_only(server):
+    platform = server.PLATFORMS["iosxr"]
+    assert server.changes(reply(), reply("<description>to xr2</description>"), platform) == [DESC_DIFF]
+    assert server.changes(reply(), reply(host="other"), platform) == [
+        "- hostname system-network-name = xr1", "+ hostname system-network-name = other"]
+    assert server.changes(reply(), reply(), platform) == []
+
+
+def test_the_server_refuses_what_the_adapter_refuses(server):
+    platform = server.PLATFORMS["iosxr"]
+    for text in (LEGACY % "<shutdown/>", "not xml", "<config/>"):
+        assert XR.config_problem(text), text
+        with pytest.raises(ValueError):
+            server.config_element(text, platform)
+    assert XR.config_problem(DESC) == ""
+    assert len(server.config_element(DESC, platform)) == 1
