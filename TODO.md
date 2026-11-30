@@ -84,10 +84,18 @@ To settle before building:
 
 ## More vendors and servers
 
-- [ ] An adapter per upstream server: its tool classification, what its arguments mean, how
-      its replies are recognised and its diff classifier, in one module.
-- [ ] A second vendor, with its own diff classifier and rollback mechanism, and a lab to test
-      it against. Until then Holddown is Junos-only.
+- [x] An adapter per upstream server: its tool classification, what its arguments mean, how
+      its replies are recognised and its diff classifier, in one module (`holddown/adapters/`).
+- [x] A second vendor, with its own diff classifier and rollback mechanism, and a lab to test
+      it against: Nokia SR Linux, in `lab/srlinux/`.
+- [ ] Several upstreams behind one proxy; today a proxy guards one server, so two vendors
+      means two proxies.
+- [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
+      that Holddown is not only guarding this repository's own lab server there.
+- [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with
+      Junos but was only exercised there.
+- [ ] A commit and confirm on the vSRX lab with the adapter code; after the refactor only show
+      commands, refusals and dry runs were rerun on Junos.
 - [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
       tool list or schemas differ from what the adapter was written against.
 - [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
@@ -95,10 +103,7 @@ To settle before building:
 ## Project
 
 - [x] Cut the first release (0.1.0) by merging the release pull request.
-- [ ] A lab anyone can run, on freely available images, with the six demo prompts scripted.
+- [x] A lab anyone can run, on freely available images (`lab/srlinux/`).
+- [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
 - [ ] A written threat model: what Holddown stops, what it does not, and what it assumes.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
-
-## Upstream
-
-- [ ] Report the Junos 20.4 pending-detection problem to junos-mcp-server (`patches/README.md`).
