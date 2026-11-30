@@ -1,0 +1,62 @@
+#!/bin/sh
+# Install or upgrade Holddown on a bastion host. Run as root from a checkout of this repo:
+#
+#     sudo deploy/install-bastion.sh
+#
+# Safe to run again: it upgrades the program and leaves the policy, signers and state alone.
+#
+# Layout:
+#   /opt/holddown/venv            the program (root-owned, so the service user cannot change it)
+#   /usr/local/bin/holddown       wrapper that points every user at the shared policy and state
+#   /etc/holddown/policy.yaml     policy            (root-owned, world-readable)
+#   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
+#   /var/lib/holddown             approvals, audit log, upstream log
+#   user  holddown                runs the proxy; owns the device credentials
+#   group holddown-approvers      people who may approve; can write approvals and the audit log
+set -eu
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+[ "$(id -u)" -eq 0 ] || { echo "run this as root" >&2; exit 1; }
+command -v ssh-keygen >/dev/null || { echo "OpenSSH (ssh-keygen) is required" >&2; exit 1; }
+python3 -c 'import venv, ensurepip' 2>/dev/null \
+    || { echo "python3 with venv is required (Debian/Ubuntu: apt install python3-venv)" >&2; exit 1; }
+
+id holddown >/dev/null 2>&1 || useradd --create-home --shell /bin/sh holddown
+groupadd -f holddown-approvers
+# The proxy must be able to read the approval files that approvers write.
+usermod -aG holddown-approvers holddown
+
+# Program
+install -d -m 755 /opt/holddown
+[ -x /opt/holddown/venv/bin/python ] || python3 -m venv /opt/holddown/venv
+/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO"
+chown -R root:root /opt/holddown
+
+cat > /usr/local/bin/holddown <<'EOF'
+#!/bin/sh
+# Holddown on the bastion: one policy and one state directory for the proxy and for approvers.
+export HOLDDOWN_POLICY=/etc/holddown/policy.yaml HOLDDOWN_STATE=/var/lib/holddown
+umask 007
+exec /opt/holddown/venv/bin/holddown "$@"
+EOF
+chmod 755 /usr/local/bin/holddown
+
+# Policy and signers: readable by everyone, changed only by root
+install -d -m 755 /etc/holddown
+if [ ! -e /etc/holddown/policy.yaml ]; then
+    /usr/local/bin/holddown init >/dev/null
+    chmod 644 /etc/holddown/policy.yaml
+    NEW_POLICY=1
+fi
+[ -e /etc/holddown/allowed_signers ] || install -m 644 /dev/null /etc/holddown/allowed_signers
+
+# State: the proxy owns it; approvers may write approvals and append to the audit log
+install -d -o holddown -g holddown-approvers -m 2770 /var/lib/holddown /var/lib/holddown/approvals
+[ -e /var/lib/holddown/audit.jsonl ] \
+    || install -o holddown -g holddown-approvers -m 660 /dev/null /var/lib/holddown/audit.jsonl
+
+echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: //p') installed."
+if [ "${NEW_POLICY:-0}" = 1 ]; then
+    echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
+fi
+echo "Next steps are in the README, under 'Bastion install'."

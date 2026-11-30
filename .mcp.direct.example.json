@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "junos": {
+      "command": "/path/to/junos-mcp-server/.venv/bin/python",
+      "args": ["-u", "/path/to/junos-mcp-server/jmcp.py",
+               "-f", "/path/to/devices.json",
+               "-t", "stdio"]
+    }
+  }
+}

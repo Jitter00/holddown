@@ -1,0 +1,22 @@
+diff --git a/jmcp.py b/jmcp.py
+index 392a5d6..8bdf853 100644
+--- a/jmcp.py
++++ b/jmcp.py
+@@ -1205,7 +1205,16 @@ def _commit_confirmed_pending(dev: Device) -> bool:
+     if latest is None:
+         return False
+     marker = latest.findtext("commit-confirmed") or ""
+-    return marker.strip() == "rollback pending"
++    if marker.strip() == "rollback pending":
++        return True
++    # LOCAL PATCH (holddown PoC): Junos 20.4 has no <commit-confirmed> element.
++    # There, confirming or rolling back creates a new history entry, so the
++    # "commit confirmed, rollback in N mins" comment on entry 0 means pending.
++    # Opt-in, because on newer Junos the comment stays after confirmation.
++    if os.environ.get("JUNOS_LEGACY_PENDING_DETECTION") == "1":
++        comment = latest.findtext("comment") or ""
++        return comment.strip().startswith("commit confirmed, rollback in")
++    return False
+ 
+ 
+ def _pending_commit_refusal(router_name: str) -> str:

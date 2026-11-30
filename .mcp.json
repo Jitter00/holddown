@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "junos": {"command": "holddown", "args": ["proxy"]}
+  }
+}

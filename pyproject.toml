@@ -1,0 +1,30 @@
+[project]
+name = "holddown"
+version = "0.0.1"
+description = "A change firewall between AI agents and network devices (proof of concept)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.12,<2", "pyyaml>=6"]
+
+[project.scripts]
+holddown = "holddown.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.17"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tables of (call, state) -> expected verdict read better one case per line.
+"tests/test_policy.py" = ["E501"]
