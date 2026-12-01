@@ -12,7 +12,16 @@ from mcp.shared.memory import create_connected_server_and_client_session as conn
 
 from holddown import notify, proxy
 from holddown import policy as pol
-from holddown.state import DiskPending, Pending, Session, list_pending, state_dir
+from holddown.state import (
+    DiskPending,
+    DiskRecords,
+    Pending,
+    Plan,
+    Request,
+    Session,
+    list_pending,
+    state_dir,
+)
 
 HERE = Path(__file__).parent
 CASES = {
@@ -121,7 +130,10 @@ def run(case, steps, user="", disk=False):
     policy, calls = pol.load(case["policy"]), []
     session = Session(user=user)
     if disk:
+        mine = (policy.adapter.name, user)
         session.pending = DiskPending(policy.adapter.name)
+        session.plans = DiskRecords("plans", mine, Plan, policy.plan_ttl)
+        session.requests = DiskRecords("requests", mine, Request, policy.approval_ttl)
 
     async def main():
         async with connect(upstream_for(case, policy, calls)) as upstream:
@@ -643,3 +655,16 @@ def test_a_record_that_cannot_be_read_still_holds_the_router():
     # Not for ever: after half an hour it is dropped, and the audit log says so.
     os.utime(store._path("vsrx1"), (0, 0))
     assert "vsrx1" not in store and audit_events("pending-unreadable")
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_dry_run_serves_a_commit_from_a_later_connection_of_the_same_person(name):
+    _, _, first = connection(name, "alice", "dry")
+    assert not first[0].isError
+    _, _, other = connection(name, "bob", "commit")
+    assert "(plan-first)" in other[0].content[0].text
+    _, calls, later = connection(name, "alice", "commit", "look", "confirm")
+    assert [r.isError for r in later] == [False, False, False]
+    # And it served one commit: a third connection has to dry-run again.
+    _, _, third = connection(name, "alice", "commit")
+    assert "(plan-first)" in third[0].content[0].text

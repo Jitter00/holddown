@@ -31,14 +31,19 @@
       folder's owner and mode, and that the sticky bit on the state folder does not get
       in an approver's way.
 - [ ] Send the audit log somewhere the bastion's users cannot edit (for example remote syslog).
-- [ ] Keep dry-run plans and approval requests across a proxy restart or reconnect; today a
-      dropped connection means a new dry run and a new approval.
+- [x] Keep dry-run plans and approval requests across a proxy restart or reconnect, per
+      person. Run on srl1 on 2026-12-01: a dry run used from a later connection, and the
+      same request id offered again after a reconnect. An approval given while the agent
+      was away was tested with signed records, not on the lab.
+- [ ] Approve a request while its agent is disconnected, then reconnect and commit, on the
+      bastion.
 
 ## Gaps in the proxy
 
 - [x] Reject unknown argument names (upstream accepts `config` as an alias for `config_text`,
       which Holddown does not hash).
-- [ ] Expire dry-run plans, as approval requests now do.
+- [x] Expire dry-run plans, as approval requests do: `production.plan_ttl_minutes`, 60 by
+      default.
 - [x] When a confirm timer runs out, check the router instead of assuming it rolled back:
       another user's commit confirms a pending `commit confirmed`. The proxy dry-runs the
       change again and reports one that is still in place. Run on srl1 and vsrx1 on

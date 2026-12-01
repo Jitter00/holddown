@@ -1,5 +1,6 @@
 import argparse
 import dataclasses
+import os
 import subprocess
 from pathlib import Path
 
@@ -182,7 +183,9 @@ def test_cli_knows_when_a_request_can_no_longer_be_used(lab):
     assert cli._unusable(record, policy.approval_ttl) is None          # this process is alive
     done = subprocess.Popen(["true"])
     done.wait()
-    assert "closed" in cli._unusable({**record, "proxy_pid": done.pid}, policy.approval_ttl)
+    # A closed connection does not spoil a request: the proxy keeps it on disk.
+    assert cli._unusable({**record, "proxy_pid": done.pid}, policy.approval_ttl) is None
+    assert cli._disconnected({**record, "proxy_pid": done.pid}) and not cli._disconnected(record)
     old = {**record, "requested_at": record["requested_at"] - policy.approval_ttl - 1}
     assert cli._unusable(old, policy.approval_ttl) == "it lapsed"
 
@@ -303,3 +306,76 @@ def test_the_cli_tells_the_requester_at_once(pair, monkeypatch, capsys):
     approve(monkeypatch, policy, alice, rid(session), "nobody else on call")
     assert "asked by  alice's agent" in capsys.readouterr().out
     assert ask(policy, session).rule == "approved-break-glass"
+
+
+def connect(user=""):
+    """An agent connection as `holddown proxy` sets it up: plans and approval requests on
+    disk, per person."""
+    mine = ("junos", user)
+    return Session(user=user, plans=st.DiskRecords("plans", mine, Plan, 3600),
+                   requests=st.DiskRecords("requests", mine, st.Request, 900))
+
+
+def test_an_approval_waits_for_the_agent_to_reconnect(lab):
+    policy, alice, _ = lab
+    first = connect("bob")
+    first.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
+    assert ask(policy, first).rule == "approval-required"
+    request = rid(first)
+    # The connection drops. The approver signs. A new connection of the same person retries.
+    resolve(alice, first)
+    again = connect("bob")
+    verdict = ask(policy, again)
+    assert (verdict.decision, verdict.rule, verdict.request) == ("allow", "approved-by-human",
+                                                                 request)
+    # Used once, also across connections.
+    assert DIGEST not in connect("bob").requests
+    assert ask(policy, connect("bob")).rule == "approval-required"
+
+
+def test_another_persons_connection_has_neither_the_dry_run_nor_the_approval(lab):
+    policy, alice, _ = lab
+    first = connect("bob")
+    first.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
+    ask(policy, first)
+    resolve(alice, first)
+    carol = connect("carol")
+    assert DIGEST not in carol.plans and DIGEST not in carol.requests
+    assert pol.decide(policy, carol, "load_and_commit_config", ARGS).rule == "plan-first"
+
+
+def test_a_request_record_edited_on_disk_by_an_approver_changes_nothing(lab):
+    # What the signature is checked against is the proxy's own copy, in a folder of its own.
+    policy, alice, mallory = lab
+    first = connect("bob")
+    first.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
+    ask(policy, first)
+    record = st.read_approval(rid(first))
+    record.update(nonce="0" * 32, diff="[edit]\n+ nothing;")
+    msg = signing.message(record["hash"], record["nonce"], "approved", "vsrx1", record["diff"])
+    record.update(status="approved", signature=signing.sign(alice, msg))
+    st.write_approval(record["id"], record)
+    assert ask(policy, connect("bob")).rule == "approval-required"
+
+
+def test_a_dry_run_does_not_stay_good_for_ever(lab, monkeypatch):
+    policy, _, _ = lab
+    session = connect("bob")
+    session.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
+    assert pol.decide(policy, session, "load_and_commit_config", ARGS).decision == "ask"
+    later = st.time.time() + policy.plan_ttl + 1
+    monkeypatch.setattr(st.time, "time", lambda: later)
+    verdict = pol.decide(policy, session, "load_and_commit_config", ARGS)
+    assert verdict.rule == "plan-first" and "older than 60 minutes" in verdict.reason
+
+
+def test_records_on_disk_are_swept_and_an_unreadable_one_counts_as_missing(lab):
+    plans = connect("bob").plans
+    plans["abc"] = Plan("vsrx1", BGP_DIFF, ("bgp",), BGP)
+    assert plans["abc"].findings == ("bgp",) and list(plans) == ["abc"]
+    plans._path("abc").write_text("{ not json")
+    assert "abc" not in plans and not plans._path("abc").exists()
+    plans["old"] = Plan("vsrx1", BGP_DIFF, ("bgp",), BGP)
+    os.utime(plans._path("old"), (0, 0))
+    assert "old" not in connect("bob").plans        # a new connection sweeps what is too old
+    assert (plans.dir.stat().st_mode & 0o777) == 0o700

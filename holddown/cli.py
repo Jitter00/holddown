@@ -46,6 +46,7 @@ production:
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`
   # max_timer_minutes: 15         # longest rollback timer a commit may ask for
+  # plan_ttl_minutes: 60          # how long a dry run stays good for its commit
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
 
 # Tell a person when break-glass is used, when a commit changed something else than its
@@ -100,15 +101,19 @@ def _unusable(record, ttl):
     """Why a pending request can no longer be approved to any effect, or None."""
     if time.time() - record.get("requested_at", 0) > ttl:
         return "it lapsed"
-    pid = record.get("proxy_pid")
-    if pid:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return "the agent connection that asked for it has closed"
-        except PermissionError:
-            pass                    # running, as another user
     return None
+
+
+def _disconnected(record):
+    """Whether the agent connection that made a request has closed. The request stays
+    good: the proxy keeps it on disk, and the agent can reconnect and retry."""
+    try:
+        os.kill(record.get("proxy_pid") or os.getpid(), 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        pass                        # running, as another user
+    return False
 
 
 def _describe(record):
@@ -120,6 +125,9 @@ def _describe(record):
     if record.get("requester"):
         print(f"asked by  {record['requester']}'s agent"
               + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
+    if record["status"] == "pending" and _disconnected(record):
+        print("agent     not connected right now; an approval waits for it to reconnect and "
+              "retry, until the request lapses")
     if record.get("timer_seconds"):
         print(f"timer     the router takes the change back after {record['timer_seconds']} "
               f"seconds unless the agent confirms it")
@@ -159,8 +167,7 @@ def cmd_pending(_):
     for record in waiting:
         _describe(record)
     if len(pending) > len(waiting):
-        print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed, or their "
-              f"agent connection has closed)")
+        print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed)")
     for router, commit in st.list_pending():
         left = int(commit.deadline - time.time())
         when = (f"rolls back in {left}s unless confirmed" if left > 0 else

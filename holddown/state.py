@@ -1,4 +1,5 @@
 """Session state (in memory) and the approval and audit files (on disk)."""
+import contextlib
 import hashlib
 import json
 import os
@@ -21,6 +22,10 @@ class Plan:
     diff: str
     findings: tuple
     config_text: str
+    created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self):
+        self.findings = tuple(self.findings)        # a list, when read back from disk
 
 
 @dataclass
@@ -102,6 +107,67 @@ class DiskPending(MutableMapping):
                 continue                # removed in the meantime
             if router is not None:      # unreadable: found by its router's name only
                 yield router
+
+    def __len__(self):
+        return sum(1 for _ in self)
+
+
+class DiskRecords(MutableMapping):
+    """The dry-run plans or the approval requests of one person's agent on one adapter,
+    kept on disk so that a dropped connection does not cost a new dry run and a new
+    approval. Keyed by change hash; one file each.
+
+    The folder belongs to the proxy's user alone. An approval's signature is checked
+    against the request as the proxy recorded it (nonce, router, diff), never against the
+    approval file that approvers can write, and that record now lives here instead of in
+    the proxy's memory. `scope` keeps one person's records from another's: an approval is
+    for the requester it names.
+    """
+
+    def __init__(self, folder, scope, kind, keep):
+        self.kind = kind
+        self.dir = state_dir() / folder
+        self.dir.mkdir(mode=0o700, exist_ok=True)
+        self.prefix = hashlib.sha256("\0".join(scope).encode()).hexdigest()[:16]
+        # Nothing here is of use for longer than `keep` seconds, whoever wrote it.
+        for path in self.dir.glob("*.json"):
+            with contextlib.suppress(OSError):
+                if path.stat().st_mtime + keep < time.time():
+                    path.unlink()
+
+    def _path(self, key):
+        name = hashlib.sha256(str(key).encode()).hexdigest()[:32]
+        return self.dir / f"{self.prefix}-{name}.json"
+
+    def __getitem__(self, key):
+        path = self._path(key)
+        try:
+            return self.kind(**json.loads(path.read_text(encoding="utf-8"))["value"])
+        except FileNotFoundError:
+            raise KeyError(key) from None
+        except (ValueError, TypeError, KeyError, OSError):
+            # Unreadable: as if it was never made. The agent dry-runs or asks again.
+            path.unlink(missing_ok=True)
+            raise KeyError(key) from None
+
+    def __setitem__(self, key, value):
+        path = self._path(key)
+        temp = path.with_suffix(f".{os.getpid()}.tmp")
+        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w",
+                  encoding="utf-8") as stream:
+            stream.write(json.dumps({"key": key, "value": asdict(value)}))
+        os.replace(temp, path)
+
+    def __delitem__(self, key):
+        try:
+            self._path(key).unlink()
+        except FileNotFoundError:
+            raise KeyError(key) from None
+
+    def __iter__(self):
+        for path in sorted(self.dir.glob(f"{self.prefix}-*.json")):
+            with contextlib.suppress(ValueError, KeyError, OSError):
+                yield json.loads(path.read_text(encoding="utf-8"))["key"]
 
     def __len__(self):
         return sum(1 for _ in self)

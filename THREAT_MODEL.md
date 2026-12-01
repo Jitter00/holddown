@@ -171,15 +171,19 @@ with `ios`), are allowed.
 
 These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
 
-1. **A new connection forgets plans and approval requests, not unconfirmed commits.** Since
-   2026-12-01 an unconfirmed commit is a file in the state directory, one per router. A
-   second engineer's agent cannot commit or dry-run on that router, only the agent of the
-   person who made the commit can confirm it, a reconnect still owes the look, and when
-   the timer has run out whichever proxy of that vendor gets a call next looks at the
-   router. Left: two commits on one router at the same instant both pass (the file is
-   written when the commit returns); with no agent of that vendor connected, nobody looks
-   until one connects; and dry-run plans and approval requests are still in the memory
-   of one proxy, so a dropped connection means a new dry run and a new approval.
+1. **What a connection knew is on disk, in the proxy user's hands.** Since 2026-12-01
+   unconfirmed commits, dry-run plans and approval requests are files in the state
+   directory. A second engineer's agent cannot commit or dry-run on a router with an
+   unconfirmed commit, only the agent of the person who made a commit can confirm it, and
+   when a timer has run out whichever proxy of that vendor gets a call next looks at the
+   router. Plans and requests are kept per person: a reconnect goes on with its dry run
+   and its approval, another person's agent has neither. A dry run is good for
+   `production.plan_ttl_minutes` (60 unless set). The copy of a request that a signature is
+   checked against used to be in the proxy's memory and is now a file that only the
+   proxy's user can write; whoever becomes that user could always forward calls
+   unchecked. Left: two commits on one router at the same instant both pass (the record
+   is written when the commit returns), and with no agent of that vendor connected nobody
+   looks at a router after a timer until one connects.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
    the reply to a commit carries the change list of that commit, and the proxy holds it
    against the diff of the dry run, which is what the rules and the approver judged. When
@@ -189,7 +193,7 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    upstream, so this does not catch an upstream that lies twice. On `ios` the dry run's
    list is the server's forecast, so only the findings are compared: the commit may not
    hold a kind of change the dry run did not. On a lab router, or without a timer, a
-   difference is logged and reported and nothing is undone. Plans do not expire.
+   difference is logged and reported and nothing is undone.
 3. **The timer is the agent's choice, up to a limit.** Since 2026-12-01 the policy caps it
    on production routers (`production.max_timer_minutes`, 15 unless set), the approver is
    shown it, and a retry after the approval cannot use a longer one. The timer shown is

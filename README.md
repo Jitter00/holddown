@@ -401,7 +401,7 @@ It creates the `holddown` user and the `holddown-approvers` group and lays the f
 | `/etc/holddown/policy.yaml` | policy | root |
 | `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |
 | `/etc/holddown/allowed_signers` | approvers' signing keys | root |
-| `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`) | `holddown`, and approvers for approvals and the audit log |
+| `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`), the proxy's own record of dry runs and approval requests (`plans/`, `requests/`) | `holddown`, and approvers for approvals and the audit log |
 
 Running it again upgrades the program and leaves the policy, signers and state alone. Then:
 
@@ -508,10 +508,11 @@ Still needed for more than one engineer:
   `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
   change again, and reports a change that is still on the router to the agent and in the
   audit log. SR Linux refuses other commits while one is unconfirmed.
-- **Some state is in memory.** Unconfirmed commits are kept on disk and hold across agent
-  connections and engineers (`holddown pending` lists them). Dry-run plans and approval
-  requests are lost when the proxy restarts: a dropped connection means a new dry run and
-  a new approval.
+- **State is per person, on one machine.** Unconfirmed commits are kept on disk and hold
+  across agent connections and engineers (`holddown pending` lists them). Dry-run plans and
+  approval requests are kept on disk per person: after a dropped connection the agent
+  retries the commit with the dry run and the approval it had. Nothing is shared between
+  two bastions.
 - **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
   there, so `confirm_commit` fails without `patches/`.
 

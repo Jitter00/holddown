@@ -418,7 +418,13 @@ async def run(user=""):
                          note=f"could not start its MCP server: {type(error).__name__}: {error}")
             await refresh_inventory(policy, source)
         # Unconfirmed commits are kept on disk, so that they hold across agent connections.
-        session = st.Session(user=user, pending=st.DiskPending(policy.adapter.name))
+        # So are dry-run plans and approval requests, per person: a reconnect goes on where
+        # the connection dropped.
+        mine = (policy.adapter.name, user)
+        session = st.Session(
+            user=user, pending=st.DiskPending(policy.adapter.name),
+            plans=st.DiskRecords("plans", mine, st.Plan, policy.plan_ttl),
+            requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
         async with stdio_server() as (aread, awrite):

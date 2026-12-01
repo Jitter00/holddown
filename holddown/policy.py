@@ -48,6 +48,7 @@ class Policy:
     four_eyes: bool = False       # the requester may not approve their own change
     break_glass: bool = False     # ... unless they say why, and that is logged
     max_timer: int = 900          # longest rollback timer on a production router, seconds
+    plan_ttl: int = 3600          # seconds a dry run stays good for its commit
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     notify: nt.Notifier | None = None          # where a person is told of a few events
@@ -115,6 +116,7 @@ def load(path=None):
         four_eyes=approvals.get("four_eyes") is True,
         break_glass=approvals.get("break_glass") is True,
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
+        plan_ttl=60 * int(prod.get("plan_ttl_minutes", 60)),
         bgp_check=prod.get("bgp_check") is not False,
         inventory=inv.load(raw.get("inventory")),
         notify=nt.load(raw.get("notify")),
@@ -418,6 +420,12 @@ def _commit(policy, state, args):
                        f"change again, dry-run it again (same {a.router} and {a.config} with "
                        f"{a.dry_run}=true), then commit.",
                        label, digest)
+    if plan is not None and time.time() - plan.created_at > policy.plan_ttl:
+        return Verdict("deny", "plan-first",
+                       f"{router} is production, and the dry run of this change is older "
+                       f"than {policy.plan_ttl // 60} minutes: the router may have changed "
+                       f"since. Dry-run it again (same {a.router} and {a.config} with "
+                       f"{a.dry_run}=true), then commit.", label, digest)
     if plan is None:
         return Verdict("deny", "plan-first",
                        f"{router} is production. Dry-run this exact change first "
