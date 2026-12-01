@@ -7,7 +7,9 @@ A change firewall between AI agents and network devices.
 > running Junos 20.4, and three small servers from this repository: one for Nokia SR Linux
 > against two SR Linux 26.7 containers, and two for Cisco in Cisco Modeling Labs (the IOS
 > command line on two IOL routers, NETCONF on two Catalyst 8000V running IOS XE 17.13, and
-> NETCONF on two IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet. See
+> NETCONF on two IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet.
+> Whoever puts it in front of a production network is responsible for validating it there
+> first, with their own tests. See
 > [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia or
 > Cisco.
 

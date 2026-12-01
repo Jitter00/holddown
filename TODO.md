@@ -1,5 +1,45 @@
 # TODO
 
+## Before production
+
+From a review of the repository on 2026-12-01: the five changes that stand between this
+proof of concept and a production network, in the order to do them. Where an item is
+already listed further down, this names its section and the item stays there.
+
+1. **Attack the classifiers and the command filters.**
+   - [ ] Try by hand to get round the rules. This does not stand in for validation by
+         whoever puts Holddown in front of a production network: running their own tests
+         first is their responsibility.
+   - [ ] Where a device gives its diff as structured data (XML, model paths), classify
+         that and not text matched by patterns.
+   - Listed under "Gaps in the proxy": make each classifier misread a diff; an allowlist of
+     show commands on Cisco; the command syntax of plain IOS and Junos.
+2. **Real upstream servers, pinned.**
+   - [ ] Run every adapter on a software release its vendor still supports, and on hardware,
+         not only on virtual lab images. Junos was tested on 20.4, which is out of support.
+   - [ ] Adapters for the MCP servers people already run for Cisco and Nokia devices; four
+         of the five adapters guard this repository's own lab servers.
+   - Listed under "More vendors and servers": pin each upstream and refuse to start when
+     its tools differ; an adapter for a third-party SR Linux or gNMI server.
+3. **An audit trail that cannot be edited, held against the routers.**
+   - Listed under "Multi-user": send the audit log somewhere the bastion's users cannot
+     edit. Under "Containment and detection": compare each device's commit history with
+     the audit log. Under "Requester and approver as separate people": a commit comment on
+     the other vendors, which that comparison needs.
+4. **Approvals that fit how an operations team works.**
+   - Listed under "Approvals": a way to approve without a shell on the bastion. Under
+     "Gaps in the proxy": the timer as part of what the approver signs; a limit on open
+     approval requests. Under "Requester and approver as separate people": requester and
+     signer names from one place.
+5. **A deployment that has been proven.**
+   - [ ] Publish the package (PyPI), so that an install does not need a checkout.
+   - [ ] Go through every item in this file that says a thing was written and not run, and
+         run it, before adding anything new.
+   - Listed under "Bastion": the installer on a fresh host. Under "Containment and
+     detection": the agent in a container. Under "Multi-user": two bastions in front of
+     the same routers. Under "Gaps in the proxy": checks before a confirm for more than
+     BGP. Under "More vendors and servers": a rollback on IOS XE that the router holds.
+
 ## Requester and approver as separate people
 
 - [x] **Requester identity.** `holddown proxy --user NAME`, set per agent key in
