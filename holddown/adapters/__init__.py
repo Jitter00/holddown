@@ -49,6 +49,9 @@ class Adapter:
     # The argument that takes a commit comment, where the upstream has one. Holddown adds
     # its own tag there, so the router's commit log points back to the audit log.
     comment: str | None = None
+    # The words that may follow a | in a command, written in full. None: the upstream's
+    # commands have no pipe that this adapter lets through (see command_banned).
+    pipes: tuple | None = None
 
 
 def get(name):

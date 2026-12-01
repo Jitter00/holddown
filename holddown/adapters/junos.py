@@ -74,9 +74,16 @@ ADAPTER = Adapter(
     failure_prefixes=("Error", "Failed", "Connection error", "An error occurred", "Router "),
     diff_of=diff_of,
     findings=findings,
-    command_banned=("| save",),
+    command_banned=(),
+    # Not save, append or tee, which write a file on the router, nor request, which sends
+    # a message to its users. Junos takes abbreviations ("| s" is save), so a stage has to
+    # be one of these words in full.
+    pipes=("match", "except", "count", "display", "find", "last", "no-more", "trim",
+           "resolve", "compare"),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "
-                     "state (clear, request, restart, ...) are not allowed."),
+                     "state (clear, request, restart, ...) are not allowed. After a | only "
+                     "match, except, count, display, find, last, no-more, trim, resolve and "
+                     "compare may follow, written in full and without a backslash."),
     example_check="show bgp summary",
     config_problem=lambda text: "",
     tools={

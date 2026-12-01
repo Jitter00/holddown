@@ -138,12 +138,35 @@ def change_hash(adapter, router, args):
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 
+def pipe_stages(text):
+    """What follows each | of a command that is outside double quotes, or None when the
+    quoting cannot be read with certainty (an open quote, a backslash)."""
+    if "\\" in text or text.count('"') % 2:
+        return None
+    stages, quoted, start = [], False, 0
+    for at, char in enumerate(text):
+        if char == '"':
+            quoted = not quoted
+        elif char == "|" and not quoted:
+            stages.append(text[start:at])
+            start = at + 1
+    stages.append(text[start:])
+    return [stage.strip() for stage in stages[1:]]
+
+
 def command_allowed(policy, command):
     text = " ".join((command or "").split()).lower()
     if not text or "\n" in (command or "") or ";" in text:
         return False
     if any(banned in text for banned in policy.adapter.command_banned):
         return False
+    if policy.adapter.pipes is not None and "|" in text:
+        # A pipe can write a file on the router ("| save", or just "|s"), so each stage
+        # has to start with a word the adapter lists.
+        stages = pipe_stages(text)
+        if stages is None or any((stage.split() or [""])[0] not in policy.adapter.pipes
+                                 for stage in stages):
+            return False
     return any(text == p or text.startswith(p + " ") for p in policy.allow_prefixes)
 
 
