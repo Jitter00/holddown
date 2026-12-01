@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/Jitter00/holddown/compare/v0.5.0...v0.6.0) (2026-12-01)
+
+
+### Features
+
+* refuse to confirm a commit that differs from its dry run ([cd1ae85](https://github.com/Jitter00/holddown/commit/cd1ae852ea122885b89f38c1e8b310d87dceb7c0))
+* treat more changes as a lockout ([19298d6](https://github.com/Jitter00/holddown/commit/19298d64f59f17dc9e73cb599678f3763fe1084f))
+
+
+### Bug fixes
+
+* refuse show commands that run a second command or write a file ([01ab58e](https://github.com/Jitter00/holddown/commit/01ab58e06d9e35afb98317228b1f8c1ef522bdbc))
+
 ## [0.5.0](https://github.com/Jitter00/holddown/compare/v0.4.0...v0.5.0) (2026-12-01)
 
 
