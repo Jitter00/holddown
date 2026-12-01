@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Jitter00/holddown/compare/v0.6.0...v0.7.0) (2026-12-01)
+
+
+### Features
+
+* check the router when a timer runs out, and cap the timer ([e496c6e](https://github.com/Jitter00/holddown/commit/e496c6e891abea6fb3d537916c3cd65736994e7a))
+
 ## [0.6.0](https://github.com/Jitter00/holddown/compare/v0.5.0...v0.6.0) (2026-12-01)
 
 
