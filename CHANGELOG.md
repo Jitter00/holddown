@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/Jitter00/holddown/compare/v0.8.0...v0.9.0) (2026-12-01)
+
+
+### Features
+
+* keep unconfirmed commits on disk, across connections and engineers ([7b3cfc1](https://github.com/Jitter00/holddown/commit/7b3cfc18025c112748d977e6089d90feab03d71e))
+* tell a person when a rule was set aside or a router did something else ([0df8dae](https://github.com/Jitter00/holddown/commit/0df8daef9d61b544f2d8851fbc8440ee47731cc4))
+
 ## [0.8.0](https://github.com/Jitter00/holddown/compare/v0.7.0...v0.8.0) (2026-12-01)
 
 
