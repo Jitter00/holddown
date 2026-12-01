@@ -13,10 +13,16 @@ from pathlib import Path
 NAMESPACE = "holddown-approval"
 
 
-def message(digest, nonce, decision, router, diff):
-    """The exact bytes that are signed. The nonce ties a signature to one request."""
+def message(digest, nonce, decision, router, diff, alone=""):
+    """The exact bytes that are signed. The nonce ties a signature to one request.
+
+    `alone` is the reason the signer gave for approving their own request (break-glass).
+    It is signed too, so nobody can add it to, or take it off, somebody's approval.
+    """
     body = {"v": 1, "hash": digest, "nonce": nonce, "decision": decision, "router": router,
             "diff_sha256": hashlib.sha256(diff.encode()).hexdigest()}
+    if alone:
+        body["alone"] = alone
     return json.dumps(body, sort_keys=True).encode()
 
 

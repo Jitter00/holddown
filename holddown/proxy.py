@@ -7,6 +7,7 @@ Every tools/call is decided by holddown.policy.decide() before it is forwarded.
 import asyncio
 import contextlib
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -41,8 +42,9 @@ def _approval_gate(verdict, plan, session, policy):
     now = time.time()
     note = ""
 
-    def result(decision, rule, reason):
-        return pol.Verdict(decision, rule, reason, verdict.label, digest, verdict.findings)
+    def result(decision, rule, reason, **who):
+        return pol.Verdict(decision, rule, reason, verdict.label, digest, verdict.findings,
+                           **who)
 
     request = session.requests.get(digest)
     if request and now - request.requested_at > policy.approval_ttl:
@@ -63,20 +65,39 @@ def _approval_gate(verdict, plan, session, policy):
             note = f"The record of request {request.id} is missing or was altered. "
             request = None
         elif status in ("approved", "denied"):
-            msg = signing.message(digest, request.nonce, status, plan.router, plan.diff)
+            alone = str(record.get("alone") or "")
+            msg = signing.message(digest, request.nonce, status, plan.router, plan.diff,
+                                  alone)
             signer = signing.verify(policy.allowed_signers, msg, record.get("signature"))
+            solo = policy.four_eyes and pol.same_person(session.user, signer)
             if signer is None:
                 st.audit("approval-rejected", request=request.id, hash=change,
                          router=plan.router, note="no valid signature from an allowed signer")
                 note = (f"The answer on file for request {request.id} was not signed by an "
                         f"allowed signer, so it does not count. ")
                 request = None
+            elif status == "approved" and solo and not (alone and policy.break_glass):
+                # Four eyes: the person the agent works for cannot be the one who approves.
+                st.audit("approval-rejected", request=request.id, hash=change,
+                         router=plan.router, approver=signer,
+                         note="signed by the requester; another approver is needed")
+                note = (f"Request {request.id} was approved by {signer}, who is also the "
+                        f"person this agent works for, and this policy wants a second "
+                        f"person. That approval does not count. ")
+                request = None
             elif status == "approved":
                 del session.requests[digest]
                 record.update(status="used", used_at=now, approver=signer)
                 st.write_approval(request.id, record)
+                if solo:
+                    st.audit("break-glass", request=request.id, hash=change,
+                             router=plan.router, approver=signer, reason=alone)
+                    return result("allow", "approved-break-glass",
+                                  f"request {request.id} approved by {signer} alone: {alone}",
+                                  request=request.id, approver=f"{signer}!break-glass")
                 return result("allow", "approved-by-human",
-                              f"request {request.id} approved by {signer}")
+                              f"request {request.id} approved by {signer}",
+                              request=request.id, approver=signer)
             else:
                 return result("deny", "denied-by-human",
                               f"{signer} denied this change (request {request.id}). "
@@ -89,10 +110,13 @@ def _approval_gate(verdict, plan, session, policy):
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
             "label": verdict.label, "findings": list(verdict.findings),
+            "requester": session.user, "four_eyes": policy.four_eyes,
             "diff": plan.diff, "config_text": plan.config_text})
         st.audit("approval-requested", request=request.id, hash=change, router=plan.router)
+    who = ("Ask the human to have another approver" if policy.four_eyes
+           else "Ask the human to")
     return result("deny", "approval-required",
-                  f"{verdict.reason} {note}Ask the human to review and run "
+                  f"{verdict.reason} {note}{who} review and run "
                   f"`holddown approve {request.id}` in their own terminal, then retry the "
                   f"identical call within {policy.approval_ttl // 60} minutes of the first "
                   f"refusal. You cannot approve it yourself.")
@@ -139,7 +163,7 @@ def build(upstream, policy, session, source=None):
         await refresh_inventory(policy, source)
         for router in session.expire():
             st.audit("timer-expired", router=router,
-                     note="unconfirmed change; the router rolled back by itself")
+                     note="unconfirmed change; the router was left to roll back by itself")
 
         verdict = pol.decide(policy, session, name, args)
         if not schemas:
@@ -163,6 +187,10 @@ def build(upstream, policy, session, source=None):
         if verdict.decision != "allow":
             raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
 
+        if name == policy.commit and a.comment and not args.get(a.dry_run):
+            tag = pol.commit_tag(verdict.change_hash, session.user, verdict.request,
+                                 verdict.approver)
+            args = {**args, a.comment: f"{args.get(a.comment) or ''} {tag}".strip()}
         result = await upstream.call_tool(name, args)
         text = _text(result)
         content = list(result.content)
@@ -188,6 +216,7 @@ def build(upstream, policy, session, source=None):
                     session.pending[router] = st.Pending(
                         digest, time.time() + a.timer_seconds * int(timer))
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
+                         request=verdict.request, approver=verdict.approver,
                          **{a.timer: timer})
         elif name in policy.command and not failed:
             for router in routers:
@@ -210,8 +239,18 @@ def build(upstream, policy, session, source=None):
     return server
 
 
-async def run():
+USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
+
+
+async def run(user=""):
     policy = pol.load()
+    if user and not USER_NAME.fullmatch(user):
+        raise SystemExit("holddown: --user takes a name of letters, digits and . _ @ -")
+    if policy.four_eyes and not user:
+        raise SystemExit("holddown: this policy has four_eyes, so the proxy has to be told "
+                         "who the agent works for: holddown proxy --user NAME")
+    if user:
+        st.context["user"] = user
     up = policy.upstream
     expand = lambda value: str(Path(value).expanduser()) if value.startswith("~") else value  # noqa: E731
     params = StdioServerParameters(
@@ -245,14 +284,14 @@ async def run():
                 st.audit("inventory-unavailable", source=settings.get("source"),
                          note=f"could not start its MCP server: {type(error).__name__}: {error}")
             await refresh_inventory(policy, source)
-        server = build(upstream, policy, st.Session(), source)
+        server = build(upstream, policy, st.Session(user=user), source)
         st.audit("proxy-started", upstream=params.command)
         async with stdio_server() as (aread, awrite):
             await server.run(aread, awrite, server.create_initialization_options())
 
 
-def main():
-    asyncio.run(run())
+def main(user=""):
+    asyncio.run(run(user))
 
 
 if __name__ == "__main__":

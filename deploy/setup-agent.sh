@@ -96,7 +96,7 @@ for name in "$@"; do
     ENTRIES="${ENTRIES:+$ENTRIES,
 }$entry"
     ADMIN="$ADMIN
-    sudo deploy/add-agent.sh $(id -un)-$(hostname)-$name $command '$(cat "$key.pub")'"
+    sudo deploy/add-agent.sh $(id -un)-$(hostname)-$name $command '$(cat "$key.pub")' $(id -un)"
 done
 CONFIG=$(printf '{\n  "mcpServers": {\n%s\n  }\n}' "$ENTRIES")
 

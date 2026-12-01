@@ -46,6 +46,9 @@ class Adapter:
     allow_prefixes: tuple
     upstream: tuple
     upstream_hint: str
+    # The argument that takes a commit comment, where the upstream has one. Holddown adds
+    # its own tag there, so the router's commit log points back to the audit log.
+    comment: str | None = None
 
 
 def get(name):

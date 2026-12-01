@@ -24,6 +24,8 @@ class Verdict:
     label: str = ""
     change_hash: str = ""
     findings: tuple = ()
+    request: str = ""             # the approval request that let it through, and who
+    approver: str = ""            # signed it
 
 
 @dataclass
@@ -41,6 +43,8 @@ class Policy:
     allow_findings: set
     allowed_signers: Path = Path("allowed_signers")
     approval_ttl: int = 900       # seconds an approval request stays open
+    four_eyes: bool = False       # the requester may not approve their own change
+    break_glass: bool = False     # ... unless they say why, and that is logged
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -103,9 +107,28 @@ def load(path=None):
         allow_findings=set(prod.get("allow_findings") or []),
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
+        four_eyes=approvals.get("four_eyes") is True,
+        break_glass=approvals.get("break_glass") is True,
         inventory=inv.load(raw.get("inventory")),
         raw=raw,
     )
+
+
+def same_person(one, other):
+    """Whether a requester name and a signer name are the same person. An unnamed
+    requester counts as anybody, so that a missing name never passes the four-eyes rule."""
+    return not one or not other or one.strip().lower() == other.strip().lower()
+
+
+TAG = "[holddown"
+
+
+def commit_tag(digest, user="", request="", approver=""):
+    """What Holddown adds to a commit comment: enough to find the change in the audit log."""
+    parts = [f"change={digest[:8]}"]
+    parts += [f"by={user}"] if user else []
+    parts += [f"req={request}", f"approved={approver}"] if request else []
+    return f"{TAG} {' '.join(parts)}]"
 
 
 def change_hash(adapter, router, args):
@@ -211,8 +234,8 @@ def _confirm(policy, state, args):
     if pending is None:
         return Verdict("deny", "nothing-to-confirm",
                        f"Holddown has no change waiting to be confirmed on {router}. If a "
-                       f"confirm timer ran out, the router has rolled the change back: check "
-                       f"with a show command and start again with a dry run.", label)
+                       f"confirm timer ran out, the router should have rolled the change back: "
+                       f"check with a show command and start again with a dry run.", label)
     if not pending.checked:
         return Verdict("deny", "check-before-confirm",
                        f"Check the result first: run a show command on {router} (for example "
@@ -228,6 +251,8 @@ def _commit(policy, state, args):
     label = policy.label(router)
     digest = change_hash(a, router, args)
     problem = mistyped(a, args) or a.config_problem(args.get(a.config) or "")
+    if not problem and a.comment and TAG in str(args.get(a.comment) or "").lower():
+        problem = f"{a.comment} may not contain '{TAG}': Holddown writes that tag itself."
     if problem:
         return Verdict("deny", "bad-argument", problem, label, digest)
     if router in state.pending:

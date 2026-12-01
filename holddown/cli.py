@@ -51,6 +51,9 @@ approvals:
   # allowed_signers: /path/to/allowed_signers   # default: next to this file, else the
   #                                             # one in ~/.config/holddown
   ttl_minutes: 15
+  # four_eyes: true     # the person an agent works for (holddown proxy --user NAME) may
+  #                     # not approve that agent's requests
+  # break_glass: true   # ... except with `holddown approve ID --alone "reason"`, logged
 """
 
 # A dedicated approval key comes first: the private key if it is on this machine, else the
@@ -104,13 +107,16 @@ def _describe(record):
     print(f"change    {record['hash'][:8]}")
     print(f"router    {record['router']} ({record['label']})")
     print(f"findings  {', '.join(record['findings'])}")
+    if record.get("requester"):
+        print(f"asked by  {record['requester']}'s agent"
+              + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
     print("change the router reported in the dry run:\n")
     print("    " + record["diff"].replace("\n", "\n    ") + "\n")
 
 
-def cmd_proxy(_):
+def cmd_proxy(args):
     from . import proxy
-    proxy.main()
+    proxy.main(args.user or "")
 
 
 def cmd_init(args):
@@ -160,21 +166,43 @@ def _resolve(args, status):
     if why:
         sys.exit(f"request {_rid(record)} can no longer be used: {why}.\n"
                  f"Ask the agent to retry the change; it will be given a new request id.")
+    alone = " ".join((getattr(args, "alone", None) or "").split())
+    if alone and not (policy.four_eyes and policy.break_glass):
+        sys.exit("left pending: --alone is for a policy with four_eyes and break_glass; "
+                 "this one does not have both.")
     _describe(record)
+    if alone:
+        print(f"You are approving this alone, with no second person. Your reason goes to "
+              f"the audit log:\n\n    {alone}\n")
     if input(f"type 'yes' to mark this change {status}: ").strip().lower() != "yes":
         sys.exit("left pending")
     key = _signing_key(args)
     msg = signing.message(record["hash"], record.get("nonce", ""), status, record["router"],
-                          record["diff"])
+                          record["diff"], alone)
     signature = signing.sign(key, msg)
     signer = signing.verify(signers, msg, signature)
     if signer is None:
         sys.exit(f"left pending: {key} is not an allowed signer in {signers}.\n"
                  f"Add it with: holddown allow-signer NAME <public key file>")
+    if alone and not pol.same_person(record.get("requester", ""), signer):
+        sys.exit(f"left pending: you sign as {signer} and the request came from "
+                 f"{record['requester']}'s agent, so you are the second person. "
+                 f"Approve it without --alone.")
+    # Four eyes: said here so the approver knows at once; the proxy enforces it.
+    if (status == "approved" and policy.four_eyes and not alone
+            and pol.same_person(record.get("requester", ""), signer)):
+        sys.exit(f"left pending: this request came from {record.get('requester') or 'an unnamed'}"
+                 f"{chr(39)}s agent and you sign as {signer}. This policy wants a second "
+                 f"person to approve." + (
+                     f"\nIf nobody else can, and it cannot wait: holddown approve "
+                     f"{_rid(record)} --alone \"the reason\"" if policy.break_glass else ""))
     record.update(status=status, approver=signer, signature=signature, resolved_at=time.time())
+    if alone:
+        record["alone"] = alone
     st.write_approval(_rid(record), record)
     st.audit("approval", request=_rid(record), hash=record["hash"][:8],
-             router=record["router"], status=status, approver=signer)
+             router=record["router"], status=status, approver=signer,
+             requester=record.get("requester", ""), **({"alone": alone} if alone else {}))
     print(f"{status}, signed by {signer}. The agent can retry the identical call once."
           if status == "approved" else f"denied, signed by {signer}.")
 
@@ -217,7 +245,11 @@ def main():
     parser = argparse.ArgumentParser(prog="holddown", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("proxy", help="run the MCP proxy (stdio)").set_defaults(fn=cmd_proxy)
+    p = sub.add_parser("proxy", help="run the MCP proxy (stdio)")
+    p.add_argument("--user", metavar="NAME",
+                   help="who the agent works for: written to the audit log and to approval "
+                        "requests, and the person the four-eyes rule keeps from approving")
+    p.set_defaults(fn=cmd_proxy)
     p = sub.add_parser("init", help="write a starter policy file")
     p.add_argument("--upstream", nargs=argparse.REMAINDER,
                    help="command that starts the MCP server to guard (must come last)")
@@ -233,6 +265,10 @@ def main():
         p.add_argument("hash", help="request id (prefix of the change hash)")
         if name != "show":
             p.add_argument("--key", help="SSH key to sign with (a .pub file uses ssh-agent)")
+        if name == "approve":
+            p.add_argument("--alone", metavar="REASON",
+                           help="approve your own request, giving the reason (break-glass); "
+                                "only where the policy has break_glass, and it is logged")
         p.set_defaults(fn=fn)
     p = sub.add_parser("allow-signer", help="let an SSH public key sign approvals")
     p.add_argument("name", help="approver name recorded in the audit log")

@@ -162,6 +162,34 @@ id and the change's hash. The order is always: the agent's commit is refused wit
 id, the human approves that id, the agent retries. `holddown pending` hides requests that have
 lapsed or whose agent connection has closed, and `approve` refuses them.
 
+### Requester and approver as two people
+
+By default whoever may sign may approve any request, their own agent's included. To want a
+second person:
+
+    approvals:
+      four_eyes: true
+      break_glass: true     # optional
+
+- **The proxy is told whose agent it serves**: `holddown proxy --user alice`. On a bastion
+  that goes into the forced command of the agent's key (`deploy/add-agent.sh ... alice`), so
+  the agent machine cannot change it. The name is written to every audit line and to each
+  approval request, and `holddown pending` shows it.
+- **With `four_eyes`, an approval signed by that same name does not count.** `holddown
+  approve` says so and leaves the request pending; the proxy checks again and issues a new
+  request if such an approval reaches it. A policy with `four_eyes` does not start without
+  `--user`.
+- **With `break_glass` as well, the requester can approve alone by giving a reason**:
+  `holddown approve <id> --alone "nobody else on call, link down"`. The reason is part of what
+  is signed, the audit log gets a `break-glass` line with it, and the commit is marked.
+  Without `break_glass` in the policy there is no way round the second person.
+- **Names are compared as text**, ignoring case. If one person requests as `alice` and signs
+  as `a.smith`, the rule does not see it: use one name in `authorized_keys` and
+  `allowed_signers`. `add-agent.sh` says whether the name it was given is an approver's.
+- **Where the upstream takes a commit comment (Junos), Holddown adds a tag to it**, for
+  example `[holddown change=ab12cd34 by=alice req=9f8e7d6c approved=bob]`, so the router's
+  own commit log points back to the audit log. An agent's comment may not contain that tag.
+
 Which key is used: `--key`, else `$HOLDDOWN_SIGNING_KEY`, else `~/.ssh/holddown_approver`, else
 `~/.ssh/holddown_approver.pub`, else the usual key in `~/.ssh`. A `.pub` path signs through
 ssh-agent, which is how to approve on a host that does not hold the private key:
@@ -340,11 +368,14 @@ Running it again upgrades the program and leaves the policy, signers and state a
 3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
    proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
 
-       sudo deploy/add-agent.sh alice-laptop-junos holddown-junos 'ssh-ed25519 AAAA...'
+       sudo deploy/add-agent.sh alice-laptop-junos holddown-junos 'ssh-ed25519 AAAA...' alice
 
    which adds this line to `~holddown/.ssh/authorized_keys`:
 
-       restrict,command="/usr/local/bin/holddown-junos proxy" ssh-ed25519 AAAA... alice-laptop-junos
+       restrict,command="/usr/local/bin/holddown-junos proxy --user alice" ssh-ed25519 AAAA... alice-laptop-junos
+
+   The last argument is whose agent it is; see
+   [Requester and approver as two people](#requester-and-approver-as-two-people).
 
    Every proxy has a command of its own for this, `holddown-<name>`: the first policy's is
    named after its adapter (`holddown-junos`) and is the same program as plain `holddown`,
@@ -402,8 +433,7 @@ on a fresh host.
 Still needed for more than one engineer:
 
 - unconfirmed commits recorded on disk, so that one unconfirmed change per router holds across
-  engineers (today each proxy process keeps its own state);
-- the proxy to record which engineer's key started it.
+  engineers (today each proxy process keeps its own state).
 
 ## Limits
 

@@ -63,6 +63,7 @@ ADAPTER = Adapter(
     command="command",
     config="config_text",
     format="config_format",
+    comment="commit_comment",
     dry_run="dry_run",
     timer="confirm_timeout_mins",
     timer_seconds=60,

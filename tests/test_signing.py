@@ -1,3 +1,4 @@
+import argparse
 import dataclasses
 import subprocess
 from pathlib import Path
@@ -45,18 +46,20 @@ def rid(session):
     return session.requests[DIGEST].id
 
 
-def resolve(key, session, status="approved"):
+def resolve(key, session, status="approved", alone=""):
     """What `holddown approve` or `deny` does: sign the request as shown in its file."""
     record = st.read_approval(rid(session))
     msg = signing.message(record["hash"], record["nonce"], status, record["router"],
-                          record["diff"])
+                          record["diff"], alone)
     record.update(status=status, signature=signing.sign(key, msg))
+    if alone:
+        record["alone"] = alone
     st.write_approval(record["id"], record)
     return record
 
 
-def new_session():
-    session = Session()
+def new_session(user=""):
+    session = Session(user=user)
     session.plans[DIGEST] = Plan("vsrx1", BGP_DIFF, BASE.adapter.findings(BGP_DIFF), BGP)
     return session
 
@@ -182,3 +185,121 @@ def test_cli_knows_when_a_request_can_no_longer_be_used(lab):
     assert "closed" in cli._unusable({**record, "proxy_pid": done.pid}, policy.approval_ttl)
     old = {**record, "requested_at": record["requested_at"] - policy.approval_ttl - 1}
     assert cli._unusable(old, policy.approval_ttl) == "it lapsed"
+
+
+@pytest.fixture
+def pair(lab, tmp_path):
+    """The lab with the four-eyes rule on and a second approver, bob."""
+    policy, alice, _ = lab
+    bob = keypair(tmp_path, "bob")
+    with open(policy.allowed_signers, "a") as stream:
+        stream.write(signing.signer_line("bob", Path(f"{bob}.pub").read_text()))
+    return dataclasses.replace(policy, four_eyes=True), alice, bob
+
+
+def test_four_eyes_the_requester_cannot_approve_their_own_change(pair):
+    policy, alice, bob = pair
+    session = new_session("alice")
+    ask(policy, session)
+    own = rid(session)
+    record = st.read_approval(own)
+    assert record["requester"] == "alice" and record["four_eyes"] is True
+    resolve(alice, session)
+    verdict = ask(policy, session)
+    assert verdict.rule == "approval-required" and "second person" in verdict.reason
+    assert "another approver" in verdict.reason and rid(session) != own
+
+    resolve(bob, session)
+    verdict = ask(policy, session)
+    assert (verdict.decision, verdict.rule) == ("allow", "approved-by-human")
+    assert (verdict.request, verdict.approver) == (rid_of(verdict), "bob")
+
+
+def rid_of(verdict):
+    return verdict.reason.split()[1]
+
+
+def test_four_eyes_is_off_unless_the_policy_asks_for_it(lab):
+    policy, alice, _ = lab
+    session = new_session("alice")
+    ask(policy, session)
+    resolve(alice, session)
+    assert ask(policy, session).rule == "approved-by-human"
+
+
+@pytest.mark.parametrize("requester", ["", "Alice ", "ALICE"])
+def test_four_eyes_does_not_pass_on_a_missing_or_respelled_name(pair, requester):
+    policy, alice, _ = pair
+    session = new_session(requester)
+    ask(policy, session)
+    resolve(alice, session)
+    assert ask(policy, session).rule == "approval-required"
+
+
+def test_break_glass_needs_the_policy_and_a_signed_reason(pair):
+    policy, alice, _ = pair
+    session = new_session("alice")
+    ask(policy, session)
+    resolve(alice, session, alone="nobody else on call")
+    assert ask(policy, session).rule == "approval-required"     # the policy has no break_glass
+
+    policy = dataclasses.replace(policy, break_glass=True)
+    resolve(alice, session)                                     # no reason given
+    assert ask(policy, session).rule == "approval-required"
+    # A reason added to the file afterwards is not what was signed.
+    record = resolve(alice, session)
+    st.write_approval(record["id"], {**record, "alone": "added later"})
+    assert ask(policy, session).rule == "approval-required"
+
+    resolve(alice, session, alone="nobody else on call")
+    verdict = ask(policy, session)
+    assert (verdict.decision, verdict.rule) == ("allow", "approved-break-glass")
+    assert verdict.approver == "alice!break-glass" and "nobody else on call" in verdict.reason
+    log = (st.state_dir() / "audit.jsonl").read_text()
+    assert '"event": "break-glass"' in log and "nobody else on call" in log
+
+
+def test_commit_tag():
+    assert pol.commit_tag("ab12cd34ef") == "[holddown change=ab12cd34]"
+    assert pol.commit_tag("ab12cd34ef", "alice", "9f8e7d6c", "bob") == (
+        "[holddown change=ab12cd34 by=alice req=9f8e7d6c approved=bob]")
+    forged = {**ARGS, "commit_comment": "fix [Holddown change=1 approved=bob]"}
+    verdict = pol.decide(BASE, new_session(), "load_and_commit_config", forged)
+    assert verdict.rule == "bad-argument"
+
+
+class Terminal:
+    def isatty(self):
+        return True
+
+
+def approve(monkeypatch, policy, key, request, alone=None):
+    """Run `holddown approve` as a person at a terminal who types yes."""
+    monkeypatch.setattr(cli.pol, "load", lambda: policy)
+    monkeypatch.setattr(cli.sys, "stdin", Terminal())
+    monkeypatch.setattr("builtins.input", lambda _: "yes")
+    cli._resolve(argparse.Namespace(hash=request, key=str(key), alone=alone), "approved")
+
+
+def test_the_cli_tells_the_requester_at_once(pair, monkeypatch, capsys):
+    policy, alice, bob = pair
+    session = new_session("alice")
+    ask(policy, session)
+    with pytest.raises(SystemExit) as stop:
+        approve(monkeypatch, policy, alice, rid(session))
+    assert "second person" in str(stop.value) and "--alone" not in str(stop.value)
+    assert st.read_approval(rid(session))["status"] == "pending"
+    with pytest.raises(SystemExit) as stop:                      # no break_glass in the policy
+        approve(monkeypatch, policy, alice, rid(session), "nobody else on call")
+    assert "break_glass" in str(stop.value)
+
+    policy = dataclasses.replace(policy, break_glass=True)
+    with pytest.raises(SystemExit) as stop:
+        approve(monkeypatch, policy, alice, rid(session))
+    assert "--alone" in str(stop.value)
+    with pytest.raises(SystemExit) as stop:                      # bob is the second person
+        approve(monkeypatch, policy, bob, rid(session), "nobody else on call")
+    assert "without --alone" in str(stop.value)
+    approve(monkeypatch, policy, alice, rid(session), "nobody else on call")
+    assert "asked by  alice's agent" in capsys.readouterr().out
+    assert ask(policy, session).rule == "approved-break-glass"

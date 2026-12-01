@@ -72,7 +72,8 @@ def upstream_for(case, policy, calls):
     """A server with the adapter's tool names that answers as the real upstream would."""
     a, server = policy.adapter, Server("fake-upstream")
     names = [*policy.read, *policy.command, policy.commit, policy.confirm]
-    props = {name: {} for name in (a.router, a.command, a.config, a.dry_run, a.timer)}
+    props = {name: {} for name in (a.router, a.command, a.config, a.dry_run, a.timer,
+                                   a.comment) if name}
 
     @server.list_tools()
     async def list_tools():
@@ -93,9 +94,9 @@ def upstream_for(case, policy, calls):
     return server
 
 
-def run(case, steps):
+def run(case, steps, user=""):
     """Send `steps` through the proxy; return the session, upstream calls and results."""
-    policy, session, calls = pol.load(case["policy"]), Session(), []
+    policy, session, calls = pol.load(case["policy"]), Session(user=user), []
 
     async def main():
         async with connect(upstream_for(case, policy, calls)) as upstream:
@@ -179,6 +180,28 @@ def test_a_refused_command_and_an_undeclared_argument_never_reach_the_upstream(n
     _, _, calls, _, results = run(case, steps)
     assert all(r.isError for r in results) and calls == []
     assert "(unknown-argument)" in results[1].content[0].text
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_commit_carries_holddowns_tag_where_the_upstream_takes_a_comment(name):
+    case = CASES[name]
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]})]
+
+    policy, _, calls, _, results = run(case, steps, user="alice")
+    a = policy.adapter
+    assert not any(r.isError for r in results)
+    dry, real = calls[0][1], calls[1][1]
+    digest = pol.change_hash(a, case["prod"], real)
+    if a.comment:
+        assert a.comment not in dry
+        assert real[a.comment] == f"[holddown change={digest[:8]} by=alice]"
+    else:
+        assert set(real) == {a.router, a.config, a.timer}
 
 
 def test_structured_output_is_passed_through():

@@ -45,6 +45,7 @@ class Session:
     pending: dict = field(default_factory=dict)    # router -> Pending
     requests: dict = field(default_factory=dict)   # change hash -> Request
     used: set = field(default_factory=set)         # change hashes whose plan a commit used
+    user: str = ""                                 # who the agent works for (proxy --user)
 
     def expire(self, now=None):
         """Drop commits whose confirm timer has run out; return their routers."""
@@ -55,8 +56,11 @@ class Session:
         return gone
 
 
+context = {}        # fields for every audit line of this process, e.g. the proxy's user
+
+
 def audit(event, **fields):
-    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **fields}
+    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **context, **fields}
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
 

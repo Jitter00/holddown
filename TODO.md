@@ -2,27 +2,20 @@
 
 ## Requester and approver as separate people
 
-Not started. Build the first three together; the commit tag and the four-eyes rule both need
-the requester's name.
-
-- [ ] **Requester identity.** A `--user` argument on `holddown proxy`, set per agent key in
-      `authorized_keys` (`command="/usr/local/bin/holddown proxy --user alice"`), stored in the
-      session and written to every audit line and approval request.
-- [ ] **Four-eyes rule.** One policy setting for whether self-approval is allowed. When it is
-      not, the proxy refuses an approval whose signer is the requester, and `holddown approve`
-      says so before signing.
-- [ ] **Commit tag.** The proxy appends the request id, requester and approver to the commit
-      comment (for example `[holddown req=ab12cd34 by=alice approved=bob]`), so the router's
-      own commit log points back to the audit log.
+- [x] **Requester identity.** `holddown proxy --user NAME`, set per agent key in
+      `authorized_keys` by `deploy/add-agent.sh`, written to every audit line and approval
+      request.
+- [x] **Four-eyes rule.** `approvals.four_eyes`: the proxy refuses an approval signed by the
+      requester, and `holddown approve` says so. `approvals.break_glass` lets the requester
+      approve alone with a signed, logged reason (`--alone`).
+- [x] **Commit tag.** `[holddown change=... by=... req=... approved=...]` in the commit
+      comment, on Junos; the lab servers for the other vendors take no comment.
+- [ ] Take the requester and signer names from one place, so that one person cannot carry
+      two names. Today they are compared as text and `add-agent.sh` only warns.
+- [ ] A commit comment, or its nearest equivalent, on the other vendors.
+- [ ] Tell someone when break-glass is used (mail, chat), not only the audit log.
 - [ ] **Later: per-finding or per-router approver rules.** Needs a design for the policy
       format first.
-
-To settle before building:
-
-- How the requester names in `authorized_keys` and the approver names in `allowed_signers` are
-  kept in step; a mismatch silently defeats the rule.
-- What happens when no second person is available (break-glass).
-- Testing needs a second identity on the bastion: another account, agent key and signing key.
 
 ## Multi-user
 
