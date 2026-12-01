@@ -39,7 +39,16 @@
 - [ ] The look at the router after a timer dies with the proxy. It belongs with the
       unconfirmed commits kept on disk (Multi-user).
 - [ ] Run the look after a timer on IOS, IOS XE and IOS XR.
-- [ ] Post-checks that mean something: today any `show` command satisfies look-before-confirm.
+- [x] Post-checks that mean something, for BGP: the proxy reads the sessions before the
+      commit and before the confirm, and refuses the confirm until they are what the diff
+      means them to be. Run on srl1, vsrx1 and xr1 on 2026-12-01 (a neighbour shut down,
+      then brought back and confirmed too early). The item's first wording follows.
+- [ ] Run the BGP check on IOS and IOS XE; their parsers were written from the output
+      format and tested with examples.
+- [ ] The same for what else a change can mean: an interface up, an OSPF or IS-IS
+      adjacency, a route present.
+- [ ] BGP neighbours in a VRF, and address families besides IPv4 unicast on Cisco.
+- [x] Any `show` command satisfied look-before-confirm.
       In the bastion trial a single `show bgp summary` right after a restore still showed the
       peer in Active; a BGP change should need the session state the change was meant to
       produce before `confirm_commit` is accepted.

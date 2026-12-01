@@ -191,6 +191,19 @@ def build(upstream, policy, session, source=None):
                 f"Holddown could not tell whether {router} rolled it back ({note}). Tell "
                 f"the human, and look at {router} with a show command.")
 
+    async def bgp_sessions(router):
+        """{neighbour: Established} on a router, read with the adapter's own command; None
+        when that cannot be done."""
+        try:
+            reply = await upstream.call_tool(policy.raw["tools"]["command"][0],
+                                             {a.router: router, a.command: a.bgp_command})
+        except Exception:               # noqa: BLE001  the upstream is gone or answers badly
+            return None
+        text = _text(reply)
+        if reply.isError or text.lstrip().startswith(a.failure_prefixes):
+            return None
+        return a.bgp_states(text)
+
     async def expire():
         for router, pending in session.expire(a.rollback_grace).items():
             await rolled_back(router, pending)
@@ -245,6 +258,28 @@ def build(upstream, policy, session, source=None):
             tag = pol.commit_tag(verdict.change_hash, session.user, verdict.request,
                                  verdict.approver)
             args = {**args, a.comment: f"{args.get(a.comment) or ''} {tag}".strip()}
+        router = args.get(a.router, "")
+        watched = bool(a.bgp_command and policy.bgp_check and verdict.label == "production")
+        before = None
+        if watched and name == policy.commit and not args.get(a.dry_run):
+            before = await bgp_sessions(router)     # to see afterwards what the change cost
+        held = session.pending.get(router) if watched and name == policy.confirm else None
+        if held and (held.expect or any((held.bgp_before or {}).values())):
+            # A look by the agent says that it looked, not what it saw. Before a confirm
+            # the proxy reads the BGP sessions itself.
+            now = await bgp_sessions(router)
+            problems = pol.state_problems(held, now)
+            st.audit("state-checked", router=router, hash=held.change_hash[:8],
+                     before=held.bgp_before, now=now, expect=held.expect, problems=problems)
+            if problems:
+                left = max(0, int(held.deadline - time.time()))
+                raise Refused(
+                    f"Holddown refused this call (state-not-reached). The BGP sessions of "
+                    f"{router} are not what this change means them to be: "
+                    f"{'; '.join(problems)}. A session can take a minute to come up: look "
+                    f"again and call {policy.confirm} again. {router} rolls back by itself "
+                    f"in {left} seconds if the change is not confirmed by then; if the "
+                    f"sessions do not get there, let it, and tell the human.")
         result = await upstream.call_tool(name, args)
         text = _text(result)
         content = list(result.content)
@@ -272,9 +307,12 @@ def build(upstream, policy, session, source=None):
                 if timer:
                     again = {key: args[key] for key in (a.router, a.config, a.format)
                              if key and key in args}
+                    expect, wide = (a.bgp_expect(plan.diff) if watched and plan
+                                    else ({}, False))
                     pending = session.pending[router] = st.Pending(
                         digest, time.time() + a.timer_seconds * int(timer), differs=differs,
-                        args=again, diff=plan.diff if plan else None)
+                        args=again, diff=plan.diff if plan else None,
+                        bgp_before=before, expect=expect, wide=wide)
                     task = asyncio.create_task(watch(router, pending))
                     watchers.add(task)
                     task.add_done_callback(watchers.discard)

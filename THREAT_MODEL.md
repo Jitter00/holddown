@@ -126,7 +126,18 @@ production, an unknown tool is refused.
 - **Allowlisted changes need nobody.** By default that is interface descriptions. The text
   is the agent's, on a production router, with no approval; it can carry misleading text or
   instructions aimed at the next person or tool that reads it.
-- **The check before a confirm is nominal.** Any `show` command satisfies it.
+- **The check before a confirm covers BGP sessions and nothing else.** The agent's own
+  look is nominal: any `show` command satisfies it. Since 2026-12-01 the proxy also reads
+  the BGP sessions itself, before the commit and before the confirm, and refuses the
+  confirm (`state-not-reached`) until a neighbour the change shuts down or removes is
+  down, any other neighbour the change touches is Established, and no other session that
+  was Established has been lost. What the change means comes from the diff, read by a
+  short list of patterns per vendor; a wrong reading refuses a good change, which then
+  rolls back. Not covered: a group or the whole of BGP shut down or removed (then lost
+  sessions are not held against the change), neighbours in a VRF, address families other
+  than the one the summary command shows, and every other protocol. An interface,
+  OSPF or static route change is confirmed on the agent's look alone, unless it costs a
+  BGP session.
 
 ## What Holddown does not stop
 

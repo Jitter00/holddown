@@ -1,7 +1,8 @@
 """Nokia SR Linux, through the small MCP server in lab/srlinux/srlinux_mcp.py."""
+import json
 import re
 
-from . import Adapter
+from . import Adapter, expectations
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -57,6 +58,47 @@ def findings(diff, mgmt=None):
     return tuple(sorted(found))
 
 
+NEIGHBOR = re.compile(r"^network-instance \S+ protocols bgp neighbor (\S+)(?: (.*))?$")
+# A network instance, BGP as a whole or a group, removed or disabled: sessions go down that
+# the diff does not name.
+WIDE = re.compile(r"^network-instance(?: \S+(?: protocols(?: bgp(?: group \S+)?)?)?)?"
+                  r"(?P<off> admin-state disable)?$")
+
+
+def bgp_expect(diff):
+    touches, wide = [], False
+    for line in diff.splitlines():
+        verb, _, path = line.strip().partition(" / ")
+        sign = "-" if verb == "delete" else "+"
+        neighbor = NEIGHBOR.match(path)
+        if neighbor:
+            rest = neighbor.group(2) or ""
+            if rest.startswith("admin-state"):
+                # Enabled is the default: only an inserted "disable" shuts the session.
+                shut = sign == "+" and rest.endswith("disable")
+                touches.append((neighbor.group(1), "+" if shut else "-", "shutdown"))
+            else:
+                touches.append((neighbor.group(1), sign, "other" if rest else "self"))
+            continue
+        whole = WIDE.match(path)
+        if whole and (sign == "-") != bool(whole.group("off")):
+            wide = True
+    return expectations(touches), wide
+
+
+def bgp_states(text):
+    """{neighbour: Established} from the state tree, as JSON."""
+    try:
+        instances = json.loads(text).get("network-instance") or []
+    except (ValueError, AttributeError):
+        return {} if not text.strip() else None
+    states = {}
+    for instance in instances:
+        for neighbor in ((instance.get("protocols") or {}).get("bgp") or {}).get("neighbor", []):
+            states[neighbor["peer-address"]] = neighbor.get("session-state") == "established"
+    return states
+
+
 def config_problem(text):
     for line in text.splitlines():
         if line.strip() and not CONFIG_LINE.match(line.strip()):
@@ -85,6 +127,10 @@ ADAPTER = Adapter(
     findings=findings,
     # > and >> write the output to a file on the router. A single quote is refused because
     # the router reads it as a quote and Holddown's reading of a command knows only ".
+    bgp_command=("info from state / network-instance * protocols bgp neighbor * "
+                 "session-state | as json"),
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
     command_banned=(">", "'"),
     # The router hands grep its options as they are, so only ones that cannot name a file.
     # Not jq or yq: both read any file the login can (jq --rawfile, yq 'load(...)'), and

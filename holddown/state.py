@@ -28,6 +28,12 @@ class Pending:
     differs: str = ""       # why what the router changed is not what the dry run showed
     args: dict = field(default_factory=dict)    # the change, to dry-run it again later
     diff: str | None = None                     # the diff of its dry run, if there was one
+    # BGP, for the look before a confirm: the sessions before the commit ({neighbour:
+    # Established}, None when they could not be read), what the change means for the
+    # neighbours it touches, and whether it takes down sessions it does not name.
+    bgp_before: dict | None = None
+    expect: dict = field(default_factory=dict)
+    wide: bool = False
 
 
 @dataclass

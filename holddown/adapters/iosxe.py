@@ -2,8 +2,8 @@
 import re
 import xml.etree.ElementTree as ET
 
-from . import Adapter
-from .ios import KEYWORDS
+from . import ADDRESS, Adapter, expectations
+from .ios import KEYWORDS, bgp_states
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 
@@ -81,6 +81,36 @@ def findings(diff, mgmt=None):
     return classify(diff, FINDING_PATTERNS, _mgmt(mgmt or DEFAULT_MGMT))
 
 
+def neighbor_touches(diff, pattern):
+    """(neighbour, sign, kind) for the lines of a change list under a BGP neighbour.
+    `pattern` finds the neighbour: what stands between `router bgp` and it (a VRF, an
+    address family), its address, and the rest of the line."""
+    touches = []
+    for line in diff.splitlines():
+        sign, _, path = line.strip().partition(" ")
+        found = pattern.match(path) if sign in ("+", "-") else None
+        if not found:
+            continue
+        between, peer, what = found.group(1), found.group(2), found.group(3) or ""
+        if between or not ADDRESS.match(peer):
+            kind = "any"                # one address family or VRF, or a peer group
+        else:
+            kind = ("shutdown" if what.startswith("shutdown") else
+                    "self" if what.startswith("remote-as") else "other")
+        touches.append((peer, sign, kind))
+    return touches
+
+
+NEIGHBOR = re.compile(r"^router bgp\[[^\]]*\] (.*?)neighbor\[([^\]]+)\](?: (.*))?$")
+
+
+def bgp_expect(diff):
+    touches = neighbor_touches(diff, NEIGHBOR)
+    # A peer group's lines take down sessions the change list does not name.
+    wide = any(not ADDRESS.match(peer) for peer, _, _ in touches)
+    return expectations(t for t in touches if ADDRESS.match(t[0])), wide
+
+
 def xml_problem(text, accepted, wanted):
     """Why this text is not a change the dry run would show in full, or "". `accepted` says
     whether a top-level element's tag is in the model the dry run compares."""
@@ -122,6 +152,9 @@ ADAPTER = Adapter(
     failure_prefixes=("Error",),
     diff_of=diff_of,
     findings=findings,
+    bgp_command="show ip bgp summary",
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
     command_banned=("|",),
     command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "

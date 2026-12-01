@@ -128,3 +128,17 @@ def test_the_same_text_is_a_different_change_per_adapter():
     junos = pol.load(Path(__file__).with_name("policy.yaml")).adapter
     args = commit("r1", "set / interface ethernet-1/1 description x")
     assert pol.change_hash(SRL, "r1", args) != pol.change_hash(junos, "r1", args)
+
+
+@pytest.mark.parametrize("diff,expect,wide", [
+    ('insert / network-instance default protocols bgp neighbor 10.0.1.2 admin-state disable', {'10.0.1.2': 'down'}, False),
+    ('insert / network-instance default protocols bgp neighbor 10.0.1.2 admin-state enable', {'10.0.1.2': 'up'}, False),
+    ('delete / network-instance default protocols bgp neighbor 10.0.1.2 admin-state', {'10.0.1.2': 'up'}, False),
+    ('delete / network-instance default protocols bgp neighbor 10.0.1.2', {'10.0.1.2': 'down'}, False),
+    ('insert / network-instance default protocols bgp neighbor 10.0.1.6 peer-as 65003', {'10.0.1.6': 'up'}, False),
+    ('insert / network-instance default protocols bgp group EBGP admin-state disable', {}, True),
+    ('delete / network-instance default protocols bgp', {}, True),
+    ('insert / network-instance default protocols bgp group EBGP export-policy [ X ]', {}, False),
+])
+def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
+    assert SRL.bgp_expect(diff) == (expect, wide)

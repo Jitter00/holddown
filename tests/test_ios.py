@@ -216,3 +216,20 @@ def test_the_server_reads_back_what_a_commit_changed(server):
         "- router bgp 65001 / neighbor 10.0.1.2 remote-as 65002",
         "+ interface Ethernet0/1 / description new"]
     assert server.changed(RUNNING, RUNNING) == []
+
+
+@pytest.mark.parametrize("diff,expect,wide", [
+    ('+ router bgp 65001 / neighbor 10.0.1.2 shutdown', {'10.0.1.2': 'down'}, False),
+    ('+ router bgp 65001 / nei 10.0.1.2 shut', {'10.0.1.2': 'down'}, False),
+    ('- router bgp 65001 / neighbor 10.0.1.2 shutdown', {'10.0.1.2': 'up'}, False),
+    ('+ router bgp 65001 / no neighbor 10.0.1.2 shutdown', {'10.0.1.2': 'up'}, False),
+    ('- router bgp 65001 / neighbor 10.0.1.2 remote-as 65002', {'10.0.1.2': 'down'}, False),
+    ('+ router bgp 65001 / neighbor 10.0.1.6 remote-as 65003', {'10.0.1.6': 'up'}, False),
+    ('+ router bgp 65001 / neighbor 10.0.1.2 password x', {'10.0.1.2': 'up'}, False),
+    ('- router bgp 65001 / address-family ipv4 / neighbor 10.0.1.2 activate', {'10.0.1.2': 'any'}, False),
+    ('+ router bgp 65001 / neighbor PEERS shutdown', {}, True),
+    ('- router bgp 65001', {}, True),
+    ('+ interface Ethernet0/1 / description x', {}, False),
+])
+def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
+    assert IOS.bgp_expect(diff) == (expect, wide)

@@ -1,7 +1,7 @@
 """Cisco IOS and IOS XE, through the small MCP server in lab/cml/ios_mcp.py."""
 import re
 
-from . import Adapter
+from . import ADDRESS, Adapter, expectations
 
 
 def kw(word, least):
@@ -111,6 +111,51 @@ def findings(diff, mgmt=None):
     return tuple(sorted(found))
 
 
+NEIGHBOR = re.compile(rf"^{kw('neighbor', 2)} (\S+)(?: (.*))?$", re.I)
+SHUTDOWN = re.compile(rf"^{kw('shutdown', 2)}(?: |$)", re.I)
+REMOTE_AS = re.compile(rf"^{kw('remote-as', 2)}(?: |$)", re.I)
+ACTIVATE = re.compile(rf"^{kw('activate', 2)}(?: |$)", re.I)
+BGP = re.compile(rf"^{kw('router', 3)} {kw('bgp', 2)}(?: |$)", re.I)
+
+
+def bgp_expect(diff):
+    """`remote-as` is what makes a neighbour one; a peer group's lines, or `router bgp`
+    removed as a whole, take down sessions the change list does not name."""
+    touches, wide = [], False
+    for line in diff.splitlines():
+        sign, _, rest = line.strip().partition(" ")
+        parts = [" ".join(part.split()) for part in rest.split(" / ")]
+        if sign not in ("+", "-") or not BGP.match(NEGATION.sub("", parts[0])):
+            continue
+        if NEGATION.match(parts[-1]):           # "+ no neighbor ..." is that line removed
+            sign, parts[-1] = "-", NEGATION.sub("", parts[-1])
+        neighbor = NEIGHBOR.match(parts[-1])
+        if not neighbor:
+            wide = wide or (len(parts) == 1 and sign == "-")
+            continue
+        peer, what = neighbor.group(1), neighbor.group(2) or ""
+        if not ADDRESS.match(peer):
+            wide = True
+        elif len(parts) > 2 or ACTIVATE.match(what):
+            touches.append((peer, sign, "any"))     # one address family of the session
+        else:
+            kind = ("shutdown" if SHUTDOWN.match(what) else
+                    "self" if REMOTE_AS.match(what) or not what else "other")
+            touches.append((peer, sign, kind))
+    return expectations(touches), wide
+
+
+def bgp_states(text):
+    """{neighbour: Established} from `show ip bgp summary`, or `show bgp summary` on
+    IOS XR: the last column holds a prefix count once the session is up, else a state."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 8 and ADDRESS.match(fields[0]):
+            states[fields[0]] = bool(re.fullmatch(r"\d+[!*]?", fields[-1]))
+    return states
+
+
 def config_problem(text):
     for line in text.splitlines():
         words = line.strip()
@@ -139,6 +184,9 @@ ADAPTER = Adapter(
     failure_prefixes=("Error",),
     diff_of=diff_of,
     predicted_diff=True,
+    bgp_command="show ip bgp summary",
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
     findings=findings,
     command_banned=("|",),
     command_keywords=KEYWORDS,

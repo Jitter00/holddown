@@ -243,3 +243,15 @@ def test_a_timed_commit_is_recorded_and_refuses_a_second(server, tmp_path, monke
     server._forget("xe1", token)
     assert server._record("xe1") is None
     assert "no confirmed commit is pending" in server.confirm_commit("xe1")
+
+
+@pytest.mark.parametrize("diff,expect,wide", [
+    ('+ router bgp[65001] neighbor[10.0.2.2] shutdown', {'10.0.2.2': 'down'}, False),
+    ('- router bgp[65001] neighbor[10.0.2.2] shutdown', {'10.0.2.2': 'up'}, False),
+    ('- router bgp[65001] neighbor[10.0.2.2] remote-as = 65002', {'10.0.2.2': 'down'}, False),
+    ('- router bgp[65001] neighbor[10.0.2.2] remote-as = 65002\n+ router bgp[65001] neighbor[10.0.2.2] remote-as = 65009', {'10.0.2.2': 'up'}, False),
+    ('+ router bgp[65001] address-family no-vrf ipv4[unicast] ipv4-unicast neighbor[10.0.2.2] activate', {'10.0.2.2': 'any'}, False),
+    ('+ router bgp[65001] neighbor[PEERS] shutdown', {}, True),
+])
+def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
+    assert XE.bgp_expect(diff) == (expect, wide)

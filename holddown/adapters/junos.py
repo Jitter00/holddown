@@ -1,7 +1,7 @@
 """Junos, through Juniper's junos-mcp-server."""
 import re
 
-from . import Adapter
+from . import ADDRESS, Adapter, expectations
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
 # Lockout is everything that decides who can reach and log in to the router: the management
@@ -45,11 +45,12 @@ MARKER = re.compile(r"^(?:(?:inactive|active|protect|unprotect): )+")
 GROUP = re.compile(r"^groups \S+ ")
 
 
-def findings(diff, mgmt=None):
-    """Classify every changed statement of a Junos `show | compare` diff. `mgmt` names
-    further management interfaces, besides fxp0."""
-    named = [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
-    found, path, stack = set(), "", []
+def _statements(diff):
+    """Every changed line of a `show | compare` diff as (sign, statement, block): the sign
+    is + or - (a statement switched off counts as removed, one switched on as added),
+    the statement is "<edit path> <nested blocks> <statement>", and block says that the
+    line opens a block. A line this parser does not know comes as (None, line, False)."""
+    path, stack = "", []
     for line in diff.splitlines():
         text = line.strip()
         if not text:
@@ -58,20 +59,37 @@ def findings(diff, mgmt=None):
             path, stack = text[5:].rstrip("]").strip(), []
             continue
         if text[0] not in "+-!":
-            found.add("other")          # a line this parser does not know is never ignored
+            yield None, text, False
             continue
-        body = MARKER.sub("", text[1:].strip())
-        if body.endswith("{"):
-            stack.append(body[:-1].strip())
-            continue
+        raw = text[1:].strip()
+        body = MARKER.sub("", raw)
         if body.startswith("}"):
             if stack:
                 stack.pop()
             continue
-        statement = " ".join([path, *stack, body.rstrip(";")]).strip()
+        sign = text[0]
+        if sign == "!":
+            sign = "-" if raw.startswith(("inactive:", "protect: inactive:")) else "+"
+        block = body.endswith("{")
+        name = body[:-1].strip() if block else body.rstrip(";")
         # A statement inside a group is judged as the statement it becomes where the group
         # is applied.
-        statement = GROUP.sub("", statement)
+        yield sign, GROUP.sub("", " ".join([path, *stack, name]).strip()), block
+        if block:
+            stack.append(name)
+
+
+def findings(diff, mgmt=None):
+    """Classify every changed statement of a Junos `show | compare` diff. `mgmt` names
+    further management interfaces, besides fxp0."""
+    named = [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
+    found = set()
+    for sign, statement, block in _statements(diff):
+        if sign is None:
+            found.add("other")          # a line this parser does not know is never ignored
+            continue
+        if block:
+            continue                    # judged by the statements inside it
         if any(pattern.search(statement) for pattern in named):
             found.add("lockout")
             continue
@@ -82,6 +100,39 @@ def findings(diff, mgmt=None):
         else:
             found.add("other")
     return tuple(sorted(found))
+
+
+NEIGHBOR = re.compile(r"^protocols bgp (?:group \S+ )?neighbor (\S+)(?: (.*))?$")
+# BGP as a whole or a group, removed or shut down: sessions go down that the diff does
+# not name.
+WIDE = re.compile(r"^protocols(?: bgp(?: group \S+)?(?: shutdown)?)?$")
+DOWN = ("Active", "Connect", "Idle", "OpenSent", "OpenConfirm")
+
+
+def bgp_expect(diff):
+    touches, wide = [], False
+    for sign, statement, _ in _statements(diff):
+        if sign is None:
+            continue
+        neighbor = NEIGHBOR.match(statement)
+        if neighbor:
+            rest = neighbor.group(2) or ""
+            kind = "self" if not rest else "shutdown" if rest == "shutdown" else "other"
+            touches.append((neighbor.group(1), sign, kind))
+        elif WIDE.match(statement) and (sign == "-") != statement.endswith(" shutdown"):
+            wide = True
+    return expectations(touches), wide
+
+
+def bgp_states(text):
+    """{neighbour: Established} from `show bgp summary`. The state column holds a state,
+    or route counts once the session is up."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 6 and ADDRESS.match(fields[0]):
+            states[fields[0]] = not any(field in DOWN for field in fields[1:])
+    return states
 
 
 ADAPTER = Adapter(
@@ -106,6 +157,9 @@ ADAPTER = Adapter(
     # lab vSRX.
     rollback_grace=75,
     no_change=("No configuration changes detected",),
+    bgp_command="show bgp summary",
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
     findings=findings,
     command_banned=(),
     # Not save, append or tee, which write a file on the router, nor request, which sends

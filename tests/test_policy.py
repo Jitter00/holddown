@@ -199,3 +199,19 @@ def test_a_lab_policy_uses_the_common_signers(tmp_path, monkeypatch):
     lab_policy = Path(__file__).parents[1] / "lab" / "cml" / "policy.yaml"
     if not lab_policy.with_name("allowed_signers").exists():
         assert pol.load(lab_policy).allowed_signers == tmp_path / "holddown" / "allowed_signers"
+
+
+@pytest.mark.parametrize("diff,expect,wide", [
+    ('[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      shutdown;', {'10.0.1.2': 'down'}, False),
+    ('[edit protocols bgp group EBGP neighbor 10.0.1.2]\n-      shutdown;', {'10.0.1.2': 'up'}, False),
+    ('[edit protocols bgp group EBGP]\n-     neighbor 10.0.1.2 {\n-         peer-as 65002;\n-     }', {'10.0.1.2': 'down'}, False),
+    ('[edit protocols bgp group EBGP]\n+     neighbor 10.0.1.6 {\n+         peer-as 65003;\n+     }', {'10.0.1.6': 'up'}, False),
+    ('[edit protocols bgp group EBGP neighbor 10.0.1.2]\n-      description a;\n+      description b;', {'10.0.1.2': 'up'}, False),
+    ('[edit protocols bgp group EBGP]\n!     inactive: neighbor 10.0.1.2 {\n!         peer-as 65002;\n!     }', {'10.0.1.2': 'down'}, False),
+    ('[edit protocols bgp group EBGP]\n+     shutdown;', {}, True),
+    ('[edit protocols bgp]\n-    group EBGP {\n-        type external;\n-        neighbor 10.0.1.2;\n-    }', {'10.0.1.2': 'down'}, True),
+    ('[edit protocols bgp group EBGP]\n+     import NEW;', {}, False),
+    ('[edit interfaces ge-0/0/0]\n+   description x;', {}, False),
+])
+def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
+    assert JUNOS.bgp_expect(diff) == (expect, wide)

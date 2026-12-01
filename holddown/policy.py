@@ -47,6 +47,7 @@ class Policy:
     four_eyes: bool = False       # the requester may not approve their own change
     break_glass: bool = False     # ... unless they say why, and that is logged
     max_timer: int = 900          # longest rollback timer on a production router, seconds
+    bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -112,6 +113,7 @@ def load(path=None):
         four_eyes=approvals.get("four_eyes") is True,
         break_glass=approvals.get("break_glass") is True,
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
+        bgp_check=prod.get("bgp_check") is not False,
         inventory=inv.load(raw.get("inventory")),
         raw=raw,
     )
@@ -209,6 +211,26 @@ def commit_differs(adapter, plan, committed, mgmt=()):
     if lines(committed) != lines(plan.diff):
         return "the change list of the commit is not the change list of the dry run"
     return ""
+
+
+def state_problems(pending, now):
+    """Why the BGP sessions are not what the change waiting to be confirmed means them to
+    be; empty when they are. `now` is {neighbour: Established}, or None when the sessions
+    could not be read."""
+    if now is None:
+        return ["the BGP sessions could not be read"]
+    problems = []
+    for peer, want in sorted(pending.expect.items()):
+        up = now.get(peer, False)
+        if want == "up" and not up:
+            problems.append(f"{peer} is not Established, and the change means it to be")
+        elif want == "down" and up:
+            problems.append(f"{peer} is still Established, and the change takes it down")
+    if not pending.wide:
+        for peer, was in sorted((pending.bgp_before or {}).items()):
+            if was and peer not in pending.expect and not now.get(peer, False):
+                problems.append(f"{peer} was Established before the change and is not now")
+    return problems
 
 
 def rollback_state(adapter, pending, text):

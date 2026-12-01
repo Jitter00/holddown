@@ -101,6 +101,10 @@ def upstream_for(case, policy, calls):
             text = case["commit_reply"]
         elif name == policy.confirm:
             text = case["confirm_reply"]
+        elif args.get(a.command) == a.bgp_command and case.get("bgp"):
+            # The proxy's own look at the BGP sessions: one reply per look, the last repeated.
+            looks = sum(1 for _, sent in calls if sent.get(a.command) == a.bgp_command)
+            text = case["bgp"][min(looks, len(case["bgp"])) - 1]
         else:
             text = "some output"
         return [types.TextContent(type="text", text=text)]
@@ -159,9 +163,11 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
     # The dry run comes back as the upstream gave it, followed by what the commit will meet.
     assert results[1].content[0].text == case["dry_run_reply"]
     assert "without an approval" in results[1].content[-1].text
-    # Only the allowed calls reached the upstream.
-    assert [c[0] for c in calls] == [policy.commit, policy.commit, case["command_tool"],
-                                     policy.confirm]
+    # Only the allowed calls reached the upstream, and before the commit the proxy's own
+    # look at the BGP sessions.
+    assert [c[0] for c in calls] == [policy.commit, case["command_tool"], policy.commit,
+                                     case["command_tool"], policy.confirm]
+    assert calls[1][1][policy.adapter.command] == policy.adapter.bgp_command
     assert not session.pending and not session.plans
     assert set(listed) == policy.read | policy.command | {policy.commit, policy.confirm}
 
@@ -209,7 +215,7 @@ def test_a_commit_carries_holddowns_tag_where_the_upstream_takes_a_comment(name)
     policy, _, calls, _, results = run(case, steps, user="alice")
     a = policy.adapter
     assert not any(r.isError for r in results)
-    dry, real = calls[0][1], calls[1][1]
+    dry, real = (sent for name, sent in calls if name == policy.commit)
     digest = pol.change_hash(a, case["prod"], real)
     if a.comment:
         assert a.comment not in dry
@@ -429,3 +435,107 @@ def test_the_approver_is_shown_the_timer_and_a_retry_cannot_lengthen_it():
     (request,) = session.requests.values()
     record = json.loads((state_dir() / "approvals" / f"{request.id}.json").read_text())
     assert record["timer_seconds"] == request.timer == 120
+
+
+# What each adapter's BGP command prints for one neighbour, Established or not.
+def bgp_output(name, peer, up):
+    if name == "junos":
+        return (f"Peer                     AS      InPkt     OutPkt    OutQ   Flaps Last Up/Dwn "
+                f"State|#Active/Received/Accepted/Damped...\n"
+                f"{peer}              65002       2696       2696       0      10    20:11:28 "
+                f"{'Establ' if up else 'Active'}\n  inet.0: 1/1/1/0\n")
+    if name == "srlinux":
+        return json.dumps({"network-instance": [{"name": "default", "protocols": {"bgp": {
+            "neighbor": [{"peer-address": peer,
+                          "session-state": "established" if up else "active"}]}}}]})
+    return (f"Neighbor        Spk    AS MsgRcvd MsgSent   TblVer  InQ OutQ  Up/Down  St/PfxRcd\n"
+            f"{peer}          0 65002     499     499        7    0    0 08:15:05 "
+            f"{'1' if up else 'Idle (Admin)' if name != 'iosxr' else 'Active'}\n")
+
+
+PEER = {"junos": "10.0.1.2", "srlinux": "10.0.1.2", "ios": "10.0.1.2", "iosxe": "10.0.2.2",
+        "iosxr": "10.0.3.2"}
+# A change that takes a shutdown off the neighbour: its config and the diff of its dry run.
+RESTORE = {
+    "junos": ("delete protocols bgp group EBGP neighbor 10.0.1.2 shutdown",
+              "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n-      shutdown;"),
+    "srlinux": (
+        "set / network-instance default protocols bgp neighbor 10.0.1.2 admin-state enable",
+        "insert / network-instance default protocols bgp neighbor 10.0.1.2 admin-state enable"),
+    "ios": ("router bgp 65001\n no neighbor 10.0.1.2 shutdown",
+            "- router bgp 65001 / neighbor 10.0.1.2 shutdown"),         # noqa: E131
+    "iosxe": (None, "- router bgp[65001] neighbor[10.0.2.2] shutdown"),
+    "iosxr": (None, "- router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"),
+}
+
+
+def confirm_with_sessions(name, monkeypatch, diff, looks, config=None):
+    """Commit a change whose dry run shows `diff` on a router where commits need no
+    approval for it, then look and try to confirm twice. `looks` is what the proxy's BGP
+    reads return, in order."""
+    case = CASES[name]
+    head = case["dry_run_reply"].split("Changes:")[0]
+    case = {**case, "config": config or case["config"], "bgp": looks,
+            "dry_run_reply": head + "Changes:\n" + diff,
+            "commit_reply": case["commit_reply"].split("Changes:")[0] + "Changes:\n" + diff}
+    real = pol.load
+
+    def load(path=None):
+        policy = real(path)
+        policy.allow_findings = {"description", "bgp", "other"}
+        return policy
+    monkeypatch.setattr(pol, "load", load)
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]}),
+                # The agent's own look is at something else, so that `looks` are the proxy's.
+                (case["command_tool"], {a.router: case["prod"], a.command: "show version"}),
+                (policy.confirm, {a.router: case["prod"]}),
+                (policy.confirm, {a.router: case["prod"]})]
+
+    _, session, calls, _, results = run(case, steps)
+    return session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_restored_neighbour_has_to_be_established_before_the_confirm(name, monkeypatch):
+    peer, (config, diff) = PEER[name], RESTORE[name]
+    down, up = bgp_output(name, peer, False), bgp_output(name, peer, True)
+    # Down before the commit, still down at the first confirm, up at the second.
+    session, calls, results = confirm_with_sessions(name, monkeypatch, diff, [down, down, up],
+                                                    config)
+    assert [r.isError for r in results] == [False, False, False, True, False]
+    assert "(state-not-reached)" in results[3].content[0].text
+    assert f"{peer} is not Established" in results[3].content[0].text
+    assert [e["problems"] != [] for e in audit_events("state-checked")] == [True, False]
+    assert not session.pending
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_session_the_change_did_not_touch_may_not_be_lost(name, monkeypatch):
+    peer = PEER[name]
+    lost = [bgp_output(name, peer, True), bgp_output(name, peer, False)]
+    # The case's own change, a description: the neighbour was up before it and is not after.
+    diff = CASES[name]["dry_run_reply"].split("Changes:\n")[1]
+    session, _, results = confirm_with_sessions(name, monkeypatch, diff, lost)
+    assert "(state-not-reached)" in results[3].content[0].text
+    assert f"{peer} was Established before the change" in results[3].content[0].text
+    assert CASES[name]["prod"] in session.pending
+
+
+def test_a_neighbour_the_change_shuts_down_has_to_be_down(monkeypatch):
+    up, down = bgp_output("junos", "10.0.1.2", True), bgp_output("junos", "10.0.1.2", False)
+    diff = "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      shutdown;"
+    _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [up, up, down])
+    assert "10.0.1.2 is still Established" in results[3].content[0].text
+    assert not results[4].isError
+
+
+def test_sessions_that_cannot_be_read_are_not_taken_for_good(monkeypatch):
+    up = bgp_output("junos", "10.0.1.2", True)
+    diff = CASES["junos"]["dry_run_reply"].split("Changes:\n")[1]
+    _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [up, "Error: no route"])
+    assert "could not be read" in results[3].content[0].text

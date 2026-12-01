@@ -234,7 +234,12 @@ adapter.
      runs out, and after a `show` command has run on the router;
   6. the timer may not be longer than `production.max_timer_minutes` (15 unless set), and
      the approver is shown it;
-  7. `confirm_commit` is refused when the change list in the commit's reply is not the one
+  7. `confirm_commit` is refused until the BGP sessions are what the change means them to
+     be (`state-not-reached`). The proxy reads them itself before the commit and before the
+     confirm: a neighbour the diff shuts down or removes has to be down, any other
+     neighbour the diff touches has to be Established, and no other session that was
+     Established may be lost. `production.bgp_check: false` turns this off;
+  8. `confirm_commit` is refused when the change list in the commit's reply is not the one
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
      upstream did something else. The router then rolls back when the timer runs out.
 
@@ -464,8 +469,9 @@ Still needed for more than one engineer:
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout is long (management interfaces, logins, management servers,
   every packet filter, VRFs) but is not every way to lose management access: a route towards
-  the management network only needs approval. Any `show` command satisfies the check before a
-  confirm.
+  the management network only needs approval. Before a confirm the proxy checks the BGP sessions
+  and nothing else; for any other kind of change, any `show` command by the agent satisfies
+  the check.
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
 - **Another user's commit confirms a pending change.** On Junos any commit confirms a pending

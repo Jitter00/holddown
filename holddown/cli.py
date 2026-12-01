@@ -45,6 +45,7 @@ production:
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`
   # max_timer_minutes: 15         # longest rollback timer a commit may ask for
+  # bgp_check: false              # do not hold a confirm until the BGP sessions are right
 
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE

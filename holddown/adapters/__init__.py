@@ -4,6 +4,7 @@ The rules in holddown.policy are the same for every vendor. An adapter supplies 
 the names of the upstream's arguments, how its replies read, how a device diff is classified,
 and the defaults `holddown init` writes. The policy picks one with `upstream.adapter`.
 """
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
@@ -66,9 +67,42 @@ class Adapter:
     # How a dry-run reply starts when the upstream found nothing to change, where that is
     # not a reply of the dry_run_ok kind with an empty diff.
     no_change: tuple = ()
+    # The BGP sessions of a router, read by the proxy before a commit and before a confirm.
+    # bgp_command is the show command, bgp_states turns its output into {neighbour: True
+    # when Established} (None when it cannot be read), and bgp_expect turns a diff into
+    # what the change does to each neighbour it touches (see expectations()) and whether
+    # it takes down sessions it does not name. No command: no such check.
+    bgp_command: str = ""
+    bgp_states: Callable[[str], dict | None] | None = None
+    bgp_expect: Callable[[str], tuple] | None = None
     # Keywords that make a show command write, clear or disturb something. Refused in full
     # and cut short.
     command_keywords: tuple = ()
+
+
+ADDRESS = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$")
+
+
+def expectations(touches):
+    """What a change means for each BGP neighbour it touches: "down", "up" or "any".
+
+    `touches` holds (neighbour, sign, kind) for every changed line under a neighbour: the
+    sign is + or -, and the kind is "self" (the neighbour as a whole, or what makes it one),
+    "shutdown", "any" (a line that says nothing about the session) or "other". A neighbour
+    that is removed or shut down is meant to go down. Any other change to it, taking a
+    shutdown away included, is meant to leave it Established.
+    """
+    seen = {}
+    for peer, sign, kind in touches:
+        seen.setdefault(peer, set()).add((sign, kind))
+    expect = {}
+    for peer, lines in seen.items():
+        gone = ("-", "self") in lines and ("+", "self") not in lines
+        if gone or ("+", "shutdown") in lines:
+            expect[peer] = "down"
+        else:
+            expect[peer] = "up" if any(kind != "any" for _, kind in lines) else "any"
+    return expect
 
 
 def get(name):

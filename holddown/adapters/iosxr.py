@@ -2,7 +2,7 @@
 import dataclasses
 import re
 
-from . import iosxe
+from . import expectations, iosxe
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 
@@ -44,6 +44,16 @@ def findings(diff, mgmt=None):
     return iosxe.classify(diff, FINDING_PATTERNS, management)
 
 
+NEIGHBOR = re.compile(
+    r"^router bgp as\[[^\]]*\] (.*?)neighbors neighbor\[([^\]]+)\](?: (.*))?$")
+
+
+def bgp_expect(diff):
+    """A neighbour in a VRF is not in `show bgp summary`, so nothing is expected of it."""
+    touches = iosxe.neighbor_touches(diff, NEIGHBOR)
+    return expectations(touches), False
+
+
 def config_problem(text):
     """IOS XR shows every setting in two model families. The dry run compares the unified
     (um) one, so a change has to be written in it."""
@@ -55,6 +65,8 @@ ADAPTER = dataclasses.replace(
     iosxe.ADAPTER,
     name="iosxr",
     findings=findings,
+    bgp_command="show bgp summary",
+    bgp_expect=bgp_expect,
     command_banned=("|",),
     command_refusal=("Only 'show' commands may be run, without a pipe ('| file' writes a "
                      "file on the router). Commands that change state (clear, configure, "
