@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/Jitter00/holddown/compare/v0.4.0...v0.5.0) (2026-12-01)
+
+
+### Features
+
+* requester identity, a four-eyes rule with break-glass, and a commit tag ([99cc53c](https://github.com/Jitter00/holddown/commit/99cc53c00c35db34136f962d88d753141778e39a))
+
+
+### Bug fixes
+
+* refuse Junos show commands whose pipe writes a file ([bd7af9f](https://github.com/Jitter00/holddown/commit/bd7af9f5ff31edddb0cba649b96c39e1c1bffe94))
+* undo an unconfirmed change on IOS XE when the router does not ([1c578d7](https://github.com/Jitter00/holddown/commit/1c578d7b816801eb4311c5b2975de412f63ea003))
+
 ## [0.4.0](https://github.com/Jitter00/holddown/compare/v0.3.0...v0.4.0) (2026-12-01)
 
 
