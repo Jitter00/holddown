@@ -97,7 +97,7 @@ To settle before building:
 - [x] Cisco IOS XR over NETCONF (`iosxr`, `lab/cml-iosxr/`), on the same lab server.
 - [ ] On IOS XR, show the router's own diff of the pending change (`get-cli-config-diff`)
       next to the server's comparison.
-- [ ] Approve a request end to end in the IOS and IOS XE labs; it was done in the IOS XR lab,
+- [x] Approve a request end to end in the IOS and IOS XE labs; it was done in the IOS XR lab,
       with a script standing in for the approver.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
@@ -108,7 +108,7 @@ To settle before building:
       that Holddown is not only guarding this repository's own lab server there.
 - [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with
       Junos but was only exercised there.
-- [ ] A commit and confirm on the vSRX lab with the adapter code; after the refactor only show
+- [x] A commit and confirm on the vSRX lab with the adapter code; after the refactor only show
       commands, refusals and dry runs were rerun on Junos.
 - [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
       tool list or schemas differ from what the adapter was written against.
@@ -120,7 +120,7 @@ To settle before building:
       netbox-mcp-server, instead of from the policy file and the adapters' assumptions.
 - [x] The same from Nautobot, over its GraphQL API (its own MCP server speaks HTTP only and
       is installed from a private package index).
-- [ ] Stop the source of truth while a proxy runs and see every router become production;
+- [x] Stop the source of truth while a proxy runs and see every router become production;
       so far only the tests cover that.
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
 - [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.

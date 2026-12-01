@@ -66,8 +66,12 @@ straight to the server (`mcp.direct.json`).
 Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
 and 6 through Holddown, a timed change left to run out, and 4 up to the approval request.
 Direct to the server: a timed commit left to run out, one confirmed, and values the router
-rejects. The approval itself (4 and 5) uses the same code as on Junos and has not been done
-in this lab.
+rejects.
+
+On 2026-12-01, on a bastion with a script standing in for
+the approver (a key registered for the test): a BGP change on xe1 was approved, committed
+with the timer, checked and confirmed, twice, and each approval could be used once only.
+Not done here: an approved change left to roll back (prompt 5).
 
 ## The server
 

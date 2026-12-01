@@ -282,8 +282,10 @@ Run on 2026-11-30 on a bastion in front of the IOS XR lab, against NetBox 4.7 th
 netbox-mcp-server 1.4 and against Nautobot 2.4, each with a view-only token. With the lab
 router tagged `env:lab` its commit went straight through; retagged `env:production` in the
 source of truth, the same commit was refused until dry-run. With a data interface flagged
-`mgmt_only`, a description change on it was denied as a lockout. Not run: the source of truth
-being unreachable, which is covered by the tests only.
+`mgmt_only`, a description change on it was denied as a lockout. On 2026-12-01 NetBox was
+stopped while a proxy was connected: at the next refresh the lab router was treated as
+production (`inventory-unavailable` in the audit log), and it was lab again at the first
+refresh after NetBox came back.
 
 ## Reference deployment: agent separate from the Holddown bastion
 
@@ -392,6 +394,8 @@ Trialled on 2026-11-30 with two VMs, one as the engineer's machine and one as th
 front of two vSRX routers. From the engineer's VM, with only the restricted agent key: no shell
 on the bastion, no port forwarding to a router, and the MCP tools worked over SSH, including
 a denial and an approval request that the approver could see from their own bastion account.
+On 2026-12-01, through the bastion: a description change on the production vSRX, dry-run,
+committed with the timer, checked and confirmed, then put back the same way.
 `deploy/install-bastion.sh` was written from that hand-built layout and has not yet been run
 on a fresh host.
 
