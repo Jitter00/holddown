@@ -190,6 +190,11 @@ second person:
   example `[holddown change=ab12cd34 by=alice req=9f8e7d6c approved=bob]`, so the router's
   own commit log points back to the audit log. An agent's comment may not contain that tag.
 
+Run on 2026-12-01 on the bastion in front of the vSRX lab, with a script standing in for the
+approvers: a request from one person's agent approved by another, with the tag in `show
+system commit`; a request approved by its own requester refused by `holddown approve`; and
+the same request approved with `--alone`, committed and logged as `break-glass`.
+
 Which key is used: `--key`, else `$HOLDDOWN_SIGNING_KEY`, else `~/.ssh/holddown_approver`, else
 `~/.ssh/holddown_approver.pub`, else the usual key in `~/.ssh`. A `.pub` path signs through
 ssh-agent, which is how to approve on a host that does not hold the private key:
