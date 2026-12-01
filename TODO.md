@@ -44,6 +44,17 @@
       example `system services`) passes its dry run without comment.
 - [x] Give `deny-finding` a next step, as the other refusals have: the change has to be made
       by a person, outside the agent.
+- [ ] An upper limit on the rollback timer, set in the policy; show the timer to the
+      approver. Today the agent picks any length.
+- [ ] After a commit, compare what the router changed with the diff of the dry run (all
+      adapters, not only `ios`), and take the change back when they differ.
+- [ ] Go through each vendor's command syntax for ways a `show` command can write or change
+      something. Junos `|save` passed the filter until 2026-12-01; the Cisco and SR Linux
+      filters were not re-examined.
+- [ ] Try to make each classifier misread a diff (a lockout that classifies as
+      `description`), instead of only testing it with examples.
+- [ ] Filter control characters out of the diff `holddown approve` prints.
+- [ ] Limit how many approval requests an agent can have open.
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.
 - [ ] Widen what counts as a lockout. Today it is `fxp0` and a few `system` paths; a firewall
@@ -134,5 +145,6 @@
 - [x] Cut the first release (0.1.0) by merging the release pull request.
 - [x] A lab anyone can run, on freely available images (`lab/srlinux/`).
 - [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
-- [ ] A written threat model: what Holddown stops, what it does not, and what it assumes.
+- [x] A written threat model: what Holddown stops, what it does not, and what it assumes
+      ([THREAT_MODEL.md](THREAT_MODEL.md)).
 - [ ] Setup notes for agents and harnesses other than Claude Code.

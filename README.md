@@ -470,7 +470,9 @@ Still needed for more than one engineer:
 - **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
   there, so `confirm_commit` fails without `patches/`.
 
-Reports of ways around the rules are welcome: see [SECURITY.md](SECURITY.md).
+What Holddown is meant to stop, what it relies on and where it falls short is set out in
+[THREAT_MODEL.md](THREAT_MODEL.md). Reports of ways around the rules are welcome: see
+[SECURITY.md](SECURITY.md).
 
 ## Development
 

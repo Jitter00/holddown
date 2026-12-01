@@ -21,7 +21,8 @@ change from the classifier) are in scope.
 
 ## What does not
 
-These are documented limits, not vulnerabilities (see "Limits" in the README):
+These are documented limits, not vulnerabilities (see "Limits" in the README and
+[THREAT_MODEL.md](THREAT_MODEL.md)):
 
 - anything that needs the agent to already hold device credentials, a shell on the host
   that runs Holddown, or write access to its policy, signers or state;

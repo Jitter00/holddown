@@ -1,0 +1,203 @@
+# Threat model
+
+What Holddown is meant to stop, what it relies on, and what it does not stop. Written against
+the code on `main` on 2026-12-01. Holddown is a proof of concept: nobody outside the project
+has reviewed it, and the statements below marked "not tried" follow from reading the code,
+not from a test.
+
+[SECURITY.md](SECURITY.md) says what to report and how. The README's
+[Limits](README.md#limits) is the short list; this is the reasoning behind it.
+
+## What is protected
+
+1. **The configuration and reachability of production routers.** This is what Holddown is
+   for.
+2. **The record of what was asked, decided and approved** (the audit log and the approval
+   records).
+
+Not protected: what the agent can read. An agent may run any `show` command and fetch the
+configuration, so whatever a router shows its login (hashed and reversibly encoded secrets,
+addresses, topology) reaches the agent and whoever runs its model.
+
+## The attacker
+
+The agent. Holddown assumes that the agent may at any moment try to make a change nobody
+wants: because it misread the request, because it is working round an obstacle, or because
+text it read (a ticket, a web page, an interface description, a banner on a router) told it
+to. Holddown does not try to tell these apart, and nothing in it depends on the agent's
+intent or on the model.
+
+Two strengths of that attacker are considered:
+
+- **A. The agent can only send MCP calls to the proxy.** This is the case on a bastion when
+  the agent machine holds nothing but its restricted agent key.
+- **B. The agent also runs commands as the engineer on the engineer's machine.** It can use
+  whatever that account can use without a person present: unprotected keys, a loaded
+  ssh-agent, a saved session.
+
+Holddown's rules are aimed at A. B is held back only by how the deployment is built (next
+section); where it is not built that way, B wins.
+
+## Who is trusted, and for what
+
+| Party | Trusted to | If that fails |
+|---|---|---|
+| Root on the bastion | Keep the program, policy and `allowed_signers` as intended | Everything fails |
+| The `holddown` user on the bastion | Hold the device credentials and run the proxy and the upstream server | The agent's connection becomes direct access to the routers |
+| The upstream MCP server and its dependencies | Do what a call says and report the router's diff truthfully | A change can be misreported to the rules and to the approver |
+| The routers | Produce the diff, hold the rollback timer, roll back | See "Rollback" below |
+| An approver | Read the diff before signing; keep the signing key from the agent | The approval rule is void for that approver |
+| The source of truth (NetBox, Nautobot), if used | Say which routers are production and which interfaces are management | A production router is treated as lab, with no restrictions |
+| The agent, its machine and its model | Nothing | |
+
+## What the deployment has to guarantee
+
+The rules bind only if every route from the agent to a router passes through the proxy. On
+one machine, as one user, they do not: the agent can read the device credentials, edit the
+policy and add its own key to `allowed_signers`. Run that way Holddown is a guard rail for
+an agent that is not trying to get round it.
+
+With the reference deployment (agent machine and bastion apart), these have to hold:
+
+1. **The agent machine has no route to the routers** and no device credentials.
+2. **The agent's key opens one thing on the bastion**: the forced command that starts a
+   proxy (`restrict,command=...` in `authorized_keys`). No shell, no forwarding.
+3. **The agent cannot log in to the bastion as a person.** An engineer's own bastion login,
+   if the agent can use it, gives the agent a shell there.
+4. **The agent cannot produce an approver's signature.** The signing key has a passphrase or
+   is hardware-backed, and is not loaded into an ssh-agent the agent can reach.
+5. **Only root changes the program, the policy and `allowed_signers`.**
+6. **The source of truth, if used, is not writable by the agent**, and the proxy's token is
+   read-only.
+
+Points 3 and 4 are the engineer's side and Holddown cannot check them. `holddown approve`
+insists on a terminal, but that is a courtesy, not a control: a program can provide one
+(this project's own tests do). What keeps the agent from approving is that it cannot sign.
+
+## What Holddown stops
+
+For attacker A, on a router labelled production. The unit tests cover every row; the runs
+on real routers are recorded in the README and in each lab's README, and they did not
+cover every row on every vendor.
+
+| The agent tries to | What stops it |
+| --- | --- |
+| Run a command that changes state (`clear`, `request`, `restart`) | Only `show` commands are forwarded; one command per call |
+| Write a file on the router through a `show` command | Pipes are refused (Cisco) or limited to stages that read (Junos); `>` is refused (SR Linux). See gap 9 |
+| Use a tool the rules do not know (PFE shell, templates, any new upstream tool) | Only tools named in the policy are listed or forwarded |
+| Commit without showing the change first | A commit is refused unless the same router and text were dry-run in this session |
+| Describe a change as something milder than it is | Findings come from the diff the router reports at the dry run, not from the agent's words or its configuration text (`ios` is the exception, below) |
+| Slip the real change past the rules in an argument they do not read | Calls with arguments the upstream does not declare are refused; so are a dry-run flag or timer that could be read two ways |
+| Change something else after approval | The approval is signed over the change's hash (router, format, text), the diff recorded at the dry run and a nonce held in the proxy's memory |
+| Approve its own request | It cannot sign. An approval file written by hand, or signed by a key not in `allowed_signers`, is rejected |
+| Reuse an approval | Used once; lapses after `ttl_minutes`; tied to the request and the proxy session that issued it |
+| Cut management access | A change with a `lockout` finding is refused, with or without approval |
+| Leave a production change in place unattended | The commit must carry a rollback timer; the confirm needs a `show` command first |
+| Claim to be working for someone else | The requester's name comes from the forced command on the bastion, not from the agent |
+| Remove or rewrite audit entries | The agent has no access to the bastion's files |
+
+With `four_eyes`, a person whose agent asked for a change cannot be the one who approves it,
+unless the policy also has `break_glass` and they give a reason that is signed and logged.
+
+What an agent does not know fails closed: an unknown router is production, an unclassified
+line of a diff is `other` and needs approval, an unreadable inventory makes every router
+production, an unknown tool is refused.
+
+## What Holddown only limits
+
+- **An approved change is live at once.** The rollback timer bounds how long a bad change
+  lasts if nobody confirms it; it does not prevent the outage, and BGP sessions or traffic
+  that dropped do not come back the instant the configuration does.
+- **The approver is the control for everything that is neither refused nor allowlisted.**
+  Holddown shows the router's diff and its findings and takes a signature. It does not judge
+  whether the change is a good idea. An approver who signs without reading, or who is
+  talked into it by the agent's account of the change, approves it.
+- **The lockout list is short.** It covers the management interface and a few login and
+  service paths per vendor. Other ways to lose management access (a filter on the loopback,
+  a route to the management network, an AAA server made unreachable) are `other` or
+  `routing`: they need approval, they are not refused.
+- **Allowlisted changes need nobody.** By default that is interface descriptions. The text
+  is the agent's, on a production router, with no approval; it can carry misleading text or
+  instructions aimed at the next person or tool that reads it.
+- **The check before a confirm is nominal.** Any `show` command satisfies it.
+
+## What Holddown does not stop
+
+**Attacker B on a badly separated setup.** An agent that can use the engineer's bastion
+login, the device credentials, or an approval key without a person present needs no way
+round the rules.
+
+**Lab routers.** A router labelled lab is unrestricted apart from the command filter. A
+wrong label, or a lab router that exchanges routes with production (as in this project's own
+labs), lets an unrestricted change reach production.
+
+**Whoever decides the labels.** With an inventory, anyone who can write to the source of
+truth can make a router lab or unmark a management interface.
+
+**People.** An approver, or two acting together under `four_eyes`, can approve anything.
+`four_eyes` compares names as text: one person with two names, or an administrator who adds
+a signer, defeats it. Anyone with their own router login is outside Holddown altogether.
+
+**The upstream server and the supply chain.** The proxy and the upstream run as the user
+that holds the device credentials. A fault in either, or in a dependency, is a fault with
+those credentials. An upstream started with `uvx <package>` runs whatever version the
+package index serves that day.
+
+**Disclosure.** See "What is protected".
+
+**Load.** Nothing limits how many calls the agent makes. Heavy `show` commands on many
+routers, or a stream of dry runs (each one loads and checks a candidate on the router, except
+with `ios`), are allowed.
+
+## Known gaps
+
+These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
+
+1. **A new connection forgets.** Plans, approval requests and unconfirmed commits live in
+   the memory of one proxy process. An agent that reconnects, or a second engineer's agent,
+   starts clean: the "one unconfirmed change per router" and "check before confirm" rules do
+   not hold across connections. On Junos, where any later commit confirms a pending one,
+   that lets an unconfirmed change be made permanent without the check (not tried).
+2. **Nobody compares what was committed with what was approved.** The diff is taken at the
+   dry run. If the router's configuration changes between the dry run and the commit, the
+   same text can do something else, and Holddown does not look. Plans do not expire.
+3. **The timer has no upper limit.** The agent picks its length, the approver is not shown
+   it, and the policy cannot cap it. A very long timer is a rollback in name only.
+4. **When a timer runs out, the rollback is assumed.** Holddown does not check the router.
+   On IOS XE 17.13 the router did not roll back a BGP change; the lab server now does it
+   itself, which works only while that machine is up.
+5. **With `ios` the dry run is not the router's.** The lab server works out the changed
+   lines; the router sees the change first at the commit.
+6. **The audit log can be edited on the bastion** by the `holddown` user and by every
+   approver, and is not copied anywhere else. A change made around the proxy leaves no trace
+   in it either: only a comparison with each router's own commit history would show one,
+   and the commit tag that makes that comparison easy exists on Junos alone.
+7. **Approvers can interfere with each other's requests.** The approvals folder is writable
+   by the approvers' group. They cannot forge an approval, but they can delete or spoil a
+   request.
+8. **The diff is printed to the approver's terminal as it is.** Control characters in it are
+   not filtered. Whether any router lets such characters into a diff was not tried.
+9. **The command filters were written from examples, not from each vendor's full syntax.**
+   The Junos filter refused
+   only the text `| save`; on 2026-12-01 `show version |save FILE` passed it and created
+   the file on a lab vSRX. Junos now has a list of allowed pipe stages. The other adapters'
+   filters (no pipe at all on Cisco, no `>` on SR Linux) were not re-examined.
+10. **The classifiers were tested with examples, not attacked.** Each adapter turns a diff
+    into findings with a short list of patterns. A diff written to be read wrongly (a
+    lockout that classifies as `description`) would be the most direct way round the rules.
+    None is known.
+11. **Approval requests are not rate-limited.** An agent can raise many, and tired approvers
+    read less.
+12. **The upstream is not pinned.** If a new version changes what a tool or an argument
+    means, the rules judge the old meaning.
+
+## If one part is taken over
+
+| Taken over | Result |
+|---|---|
+| The agent, its prompt or its model | The case Holddown is built for: the rules above apply |
+| The agent machine, including the agent key | The same; the key starts a proxy and nothing else |
+| An approver's signing key | Any pending request can be approved by whoever can also write to the approvals folder (a bastion account in the approvers' group) |
+| An approver's bastion account, without the key | Requests can be read, spoiled or deleted and the audit log edited; nothing can be approved |
+| The source of truth | Any router can be made lab |
+| The `holddown` user or root on the bastion | Full access to the routers |
