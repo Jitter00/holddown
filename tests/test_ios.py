@@ -59,6 +59,22 @@ def planned(router, text, diff):
     # Commands run later by the router itself are outside any diff.
     ("+ event manager applet X / action 1 cli command \"reload\"", ("lockout",)),
     ("+ kron occurrence X in 1 oneshot", ("lockout",)),
+    # Wider lockout: where an access list is applied, VRFs, control-plane class and policy maps, management servers, aliases.
+    ('+ interface Ethernet0/1 / ip access-group MGMT in', ('lockout', 'other')),
+    ('+ interface Ethernet0/1 / ipv6 traffic-filter MGMT6 in', ('lockout', 'other')),
+    ('+ interface Ethernet0/1 / vrf forwarding Mgmt-vrf', ('lockout', 'other')),
+    ('+ vrf definition Mgmt-vrf / address-family ipv4', ('lockout',)),
+    ('- ip vrf MGMT', ('lockout',)),
+    ('+ ipv6 access-list MGMT6 / deny ipv6 any any', ('lockout',)),
+    ('+ class-map match-all COPP-SSH / match access-group name MGMT', ('lockout',)),
+    ('+ policy-map COPP / class COPP-SSH / police 8000 conform-action drop', ('lockout',)),
+    ('- ip http secure-server', ('lockout',)),
+    ('+ ip tacacs source-interface Loopback0', ('lockout',)),
+    ('+ alias exec s show', ('lockout',)),
+    ('- netconf-yang', ('lockout',)),
+    ('- restconf', ('lockout',)),
+    ('+ ip route 10.9.0.0 255.255.0.0 10.0.1.2', ('routing',)),
+    ('+ ip name-server 192.0.2.53', ('other',)),
     # IOS runs a line in global mode when the mode above it does not know it.
     ("+ interface Ethernet0/1 / no username holddown", ("lockout", "other")),
     ("+ interface Ethernet0/1 / no router bgp 65001", ("bgp", "other")),

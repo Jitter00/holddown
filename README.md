@@ -457,8 +457,9 @@ Still needed for more than one engineer:
   `lab/cml-iosxe/README.md`). That depends on the machine running it staying up.
 - **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
-  changes treated as a lockout covers the management interface and a few `system` paths, not
-  every way to lose management access. Any `show` command satisfies the check before a
+  changes treated as a lockout is long (management interfaces, logins, management servers,
+  every packet filter, VRFs) but is not every way to lose management access: a route towards
+  the management network only needs approval. Any `show` command satisfies the check before a
   confirm.
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.

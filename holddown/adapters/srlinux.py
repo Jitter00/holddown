@@ -7,11 +7,14 @@ from . import Adapter
 # "/ ". A delete can name a whole container, so the containers that hold management access
 # count as lockout when they are named on their own.
 FINDING_PATTERNS = [
+    # Every ACL counts: the diff does not say which filter guards the control plane. So do
+    # the event handler, which runs scripts later, and the roles that say what a login may do.
     ("lockout", re.compile(
-        r"^(system|interface|network-instance|acl|acl acl-filter)$"
-        r"|^interface mgmt0\b|^network-instance mgmt\b|^acl acl-filter cpm\b"
+        r"^(system|interface|network-instance|acl)$"
+        r"|^interface mgmt0\b|^network-instance mgmt\b|^acl\b"
         r"|^system (aaa|ssh-server|json-rpc-server|grpc-server|gnmi-server|netconf-server"
-        r"|tls|control-plane-traffic|management)\b")),
+        r"|tls|control-plane-traffic|management|event-handler|configuration|ndk-server"
+        r"|boot)\b")),
     ("description", re.compile(r"^interface \S+( subinterface \d+)? description ")),
     ("bgp", re.compile(r"^network-instance \S+ protocols bgp\b")),
     ("routing", re.compile(

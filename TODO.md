@@ -65,9 +65,17 @@
 - [ ] Limit how many approval requests an agent can have open.
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.
-- [ ] Widen what counts as a lockout. Today it is `fxp0` and a few `system` paths; a firewall
-      filter on lo0, security-zone host-inbound settings or a route towards the management
-      network only need approval.
+- [x] Widen what counts as a lockout: the loopback and every firewall filter or access list,
+      security zones, VRFs and the management instance, control-plane policing, event
+      policies, on all five adapters. Junos statements inside a group or switched off
+      (`inactive:`) are now classified too.
+- [ ] A route towards the management network is still `routing`. Refusing it needs the
+      management prefixes of each router, from the inventory.
+- [ ] Run a dry run of one change per new lockout pattern on each lab router: the patterns
+      were written from the configuration syntax, and the path names in the IOS XE and
+      IOS XR change lists were not checked against a router.
+- [ ] Every firewall filter and access list is a lockout now. Decide whether that should be
+      a finding of its own (`filter`) that a policy can put under approval instead.
 
 ## Bastion
 

@@ -113,10 +113,16 @@ production, an unknown tool is refused.
   Holddown shows the router's diff and its findings and takes a signature. It does not judge
   whether the change is a good idea. An approver who signs without reading, or who is
   talked into it by the agent's account of the change, approves it.
-- **The lockout list is short.** It covers the management interface and a few login and
-  service paths per vendor. Other ways to lose management access (a filter on the loopback,
-  a route to the management network, an AAA server made unreachable) are `other` or
-  `routing`: they need approval, they are not refused.
+- **The lockout list is a list.** Since 2026-12-01 it covers, per vendor, the management
+  interface, logins and AAA, the management servers, every packet filter and where one is
+  applied, control-plane policing, security zones (Junos), VRFs and the management routing
+  instance, and what runs commands later. It is wider than it has to be in places: any
+  change to a firewall filter or access list is refused, whether or not that filter guards
+  management, because the diff does not say where a filter is applied. Still only
+  `routing` or `other`, so approved and not refused: a route towards the management
+  network, an address or shutdown on an in-band interface the inventory does not name as
+  management, and an AAA or DNS server made unreachable by a change elsewhere. The new
+  patterns were tested with written examples, not with diffs from the routers.
 - **Allowlisted changes need nobody.** By default that is interface descriptions. The text
   is the agent's, on a production router, with no approval; it can carry misleading text or
   instructions aimed at the next person or tool that reads it.

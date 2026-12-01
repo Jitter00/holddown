@@ -23,12 +23,24 @@ DEFAULT_MGMT = ("Ethernet0/0",)
 # trailing 'clear' resets the counters just shown ('show platform hardware qfp active
 # statistics drop clear'); 'show memory debug leaks' runs the leak detector.
 KEYWORDS = ("tech-support", "to-file", "extract-pcap", "clear", "leaks")
+# Lockout is everything that decides who can reach and log in to the router: lines, users,
+# AAA, keys, the management servers, every access list and where one is applied (the change
+# list does not say which interface carries the management traffic), control-plane policing
+# and its class and policy maps, VRFs (the management interface may sit in one), and what
+# runs commands later or changes what a command means (event manager, kron, alias).
 LOCKOUT = re.compile(
     rf"^(?:{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
     rf"|{kw('login', 3)}|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
     rf"|{kw('crypto', 2)}|{kw('archive', 2)}|{kw('access-list', 2)}"
     rf"|{kw('control-plane', 4)}|{kw('event', 2)}|{kw('kron', 2)}"
-    rf"|ip (?:{kw('ssh', 2)}|{kw('scp', 2)}|{kw('access-list', 2)}))(?: |$)", re.I)
+    rf"|{kw('alias', 2)}|{kw('parser', 3)}|{kw('vrf', 2)}|{kw('class-map', 2)}"
+    rf"|{kw('policy-map', 3)}|{kw('netconf-yang', 4)}\S*|{kw('restconf', 4)}"
+    rf"|{kw('scripting', 3)}|{kw('guestshell', 2)}|{kw('iox', 3)}"
+    rf"|ip (?:{kw('ssh', 2)}|{kw('scp', 2)}|{kw('access-list', 2)}|{kw('access-group', 8)}"
+    rf"|{kw('http', 2)}|{kw('vrf', 2)}|{kw('tacacs', 2)}|{kw('radius', 2)}|{kw('telnet', 3)}"
+    rf"|{kw('tftp', 3)}|{kw('ftp', 2)})"
+    rf"|ipv6 (?:{kw('access-list', 2)}|{kw('traffic-filter', 2)})"
+    rf"|{kw('access-class', 8)})(?: |$)", re.I)
 FINDING_PATTERNS = [
     ("lockout", LOCKOUT),
     # A description and nothing under it: a deeper line would run in interface mode.

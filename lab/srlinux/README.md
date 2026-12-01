@@ -107,8 +107,8 @@ Found on SR Linux 26.7.2 while building this:
 
 ## Limits
 
-- The lockout list covers `mgmt0`, the `mgmt` network instance, the `cpm` filters and the
-  `system` paths for login and management servers. It is not every way to lose access: an
+- The lockout list covers `mgmt0`, the `mgmt` network instance, every ACL, and the `system`
+  paths for login, roles, management servers and the event handler. It is not every way to lose access: an
   address change on the interface the session arrives on only needs approval.
 - `get_config` returns the configuration as the router prints it, including password hashes
   and keys. Holddown does not filter what a read returns.

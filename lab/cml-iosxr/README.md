@@ -129,7 +129,8 @@ Found on IOS XRv 9000, IOS XR 7.11.1, while building this:
 - **`MgmtEth...` interfaces are taken to be the management interfaces.** On routers managed
   in-band, a change to that interface only needs approval.
 - The lockout list covers the management interface, the SSH server, AAA and users, the
-  NETCONF agent, lines and access lists. It is not every way to lose access, and the router's
+  NETCONF agent, lines, access lists and where one is applied, LPTS, VRFs, the event
+  manager and the Linux side (`tpa`, `linux`). It is not every way to lose access, and the router's
   validation does not help: removing the SSH server passes it.
 - **The router's own diff is not used.** IOS XR can print the pending change as command lines
   (`get-cli-config-diff`); the dry run shows the server's comparison instead, as for IOS XE.

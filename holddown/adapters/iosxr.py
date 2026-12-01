@@ -12,10 +12,16 @@ UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 #   + router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown
 # First match wins.
 FINDING_PATTERNS = [
+    # Who can reach and log in to the router: the management servers, users and their task
+    # groups, every access list and where one is applied, the packets the router accepts
+    # for itself (lpts, control-plane), VRFs, the Linux side (tpa, linux), and what runs
+    # commands later (event manager).
     ("lockout", re.compile(
         r"^(?:ssh|aaa|netconf-yang|netconf|grpc|telnet|line|vty-pool|tacacs|tacacs-server"
         r"|radius|radius-server|control-plane|crypto|username|usergroup|taskgroup"
-        r"|(?:ipv4|ipv6) access-list)(?:[ \[]|$)")),
+        r"|lpts|vrf|vrfs|event|http|xml|tpa|linux|class-map|policy-map|alias"
+        r"|(?:ipv4|ipv6) access-list)(?:[ \[]|$)"
+        r"|^interfaces interface\[[^\]]+\] (?:(?:ipv4|ipv6) access-group|vrf)(?:[ \[]|$)")),
     ("description", re.compile(r"^interfaces interface\[[^\]]+\] description(?: = .*)?$")),
     ("bgp", re.compile(r"^router bgp(?:[ \[]|$)")),
     ("routing", re.compile(

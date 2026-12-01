@@ -136,8 +136,10 @@ Found on IOL, IOS XE 17.12.1, while building this:
 - **`Ethernet0/0` is taken to be the management interface**, as in this lab. On routers
   managed over another interface, a change to that interface only needs approval.
 - The lockout list covers the management interface, VTY and console lines, users, AAA,
-  `enable`, SSH, keys, access lists, the archive, and commands the router runs later by itself
-  (`event manager`, `kron`). It is not every way to lose access.
+  `enable`, SSH, keys, the HTTP, NETCONF and RESTCONF servers, access lists and where one is
+  applied, control-plane class and policy maps, VRFs, the archive, aliases, and commands the
+  router runs later by itself (`event manager`, `kron`). It is not every way to lose access:
+  a route towards the management network only needs approval.
 - `get_config` returns the configuration as the router prints it, including password hashes.
   Holddown does not filter what a read returns.
 - The login is sent over SSH, but the server does not check the routers' host keys.

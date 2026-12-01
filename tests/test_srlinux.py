@@ -38,6 +38,13 @@ def planned(router, text, diff):
     ("insert / interface mgmt0 description x", ("lockout",)),
     ("delete / network-instance mgmt interface mgmt0.0", ("lockout",)),
     ("insert / acl acl-filter cpm type ipv4 entry 5 action drop", ("lockout",)),
+    # Every ACL, the event handler and the roles are lockout.
+    ('insert / acl acl-filter edge type ipv4 entry 10 action drop', ('lockout',)),
+    ('insert / acl interface mgmt0.0 input acl-filter edge type ipv4', ('lockout',)),
+    ('delete / acl', ('lockout',)),
+    ('insert / system event-handler instance x admin-state enable', ('lockout',)),
+    ('insert / system configuration role viewer rule / action read', ('lockout',)),
+    ('insert / system snmp access-group x', ('other',)),
     ("delete / system control-plane-traffic input acl acl-filter cpm type ipv4", ("lockout",)),
     # A delete that names a whole container takes the management settings inside it too.
     ("delete / system", ("lockout",)),

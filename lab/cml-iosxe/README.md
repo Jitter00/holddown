@@ -158,8 +158,10 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
 - **`GigabitEthernet1` is taken to be the management interface**, as in this lab. On routers
   managed over another interface, a change to that interface only needs approval.
 - The lockout list covers the management interface, lines, users, AAA, `enable`, SSH, keys,
-  access lists and commands the router runs later by itself (`event manager`, `kron`). It is
-  not every way to lose access.
+  the HTTP, NETCONF and RESTCONF servers, access lists and where one is applied,
+  control-plane policing, VRFs, and commands the router runs later by itself
+  (`event manager`, `kron`). It is not every way to lose access: a route towards the
+  management network only needs approval.
 - **A change made on the command line during the timer** was not tested: whether the router
   refuses it, or undoes it with the rest.
 - `get_config` returns the configuration as the router holds it, including password hashes,

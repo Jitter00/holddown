@@ -4,10 +4,19 @@ import re
 from . import Adapter
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
+# Lockout is everything that decides who can reach and log in to the router: the management
+# port and the loopback (whose filter guards the routing engine), every firewall filter
+# (the diff does not say where a filter is applied), security zones (host-inbound-traffic
+# and which interface is in which zone), the management routing instance, authentication,
+# and what runs commands later (event policies, scripts).
 FINDING_PATTERNS = [
     ("lockout", re.compile(
-        r"^(interfaces fxp0\b|system services\b|system login\b|system root-authentication\b"
-        r"|system authentication-order\b|system radius-server\b|system tacplus-server\b)")),
+        r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|firewall\b|security zones\b"
+        r"|event-options\b|access\b"
+        r"|routing-instances mgmt_junos\b"
+        r"|system (services|login|root-authentication|authentication-order|radius-server"
+        r"|tacplus-server|radius-options|tacplus-options|accounting|management-instance"
+        r"|backup-router|inet6-backup-router|scripts|ports|password)\b)")),
     ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
     ("bgp", re.compile(r"^protocols bgp\b")),
     ("routing", re.compile(
@@ -19,6 +28,13 @@ FINDING_PATTERNS = [
 def diff_of(dry_run_text):
     """The device diff inside a successful dry-run reply."""
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
+
+
+# What `show | compare` writes in front of a statement that was switched off or on, or
+# protected, without its text changing.
+MARKER = re.compile(r"^(?:(?:inactive|active|protect|unprotect): )+")
+# A configuration group holds statements for any part of the configuration.
+GROUP = re.compile(r"^groups \S+ ")
 
 
 def findings(diff, mgmt=None):
@@ -33,9 +49,10 @@ def findings(diff, mgmt=None):
         if text.startswith("[edit"):
             path, stack = text[5:].rstrip("]").strip(), []
             continue
-        if text[0] not in "+-":
+        if text[0] not in "+-!":
+            found.add("other")          # a line this parser does not know is never ignored
             continue
-        body = text[1:].strip()
+        body = MARKER.sub("", text[1:].strip())
         if body.endswith("{"):
             stack.append(body[:-1].strip())
             continue
@@ -44,6 +61,9 @@ def findings(diff, mgmt=None):
                 stack.pop()
             continue
         statement = " ".join([path, *stack, body.rstrip(";")]).strip()
+        # A statement inside a group is judged as the statement it becomes where the group
+        # is applied.
+        statement = GROUP.sub("", statement)
         if any(pattern.search(statement) for pattern in named):
             found.add("lockout")
             continue

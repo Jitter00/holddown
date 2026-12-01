@@ -14,10 +14,17 @@ NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The router has parsed the change by then, so there are no abbreviations to allow for.
 # First match wins.
 FINDING_PATTERNS = [
+    # As for the ios adapter: who can reach and log in to the router, every access list and
+    # where one is applied, control-plane policing with its class and policy maps, VRFs,
+    # and what runs commands later or changes what a command means.
     ("lockout", re.compile(
-        r"^(?:line|username|aaa|enable|login|privilege|tacacs|radius|crypto|control-plane"
-        r"|event|kron|access-list"
-        r"|ip (?:ssh|scp|access-list|http))(?:[ \[]|$)")),
+        r"^(?:line|username|aaa|enable|login|privilege|tacacs|tacacs-server|radius"
+        r"|radius-server|crypto|control-plane|event|kron|access-list|archive|alias|parser"
+        r"|vrf|policy|class-map|policy-map|netconf-yang|restconf|scripting|guestshell|iox"
+        r"|ip (?:ssh|scp|access-list|http|vrf|tacacs|radius|telnet|tftp|ftp)"
+        r"|ipv6 access-list)(?:[ \[]|$)"
+        r"|^interface [\w-]+\[[^\]]+\] (?:ip access-group|ipv6 traffic-filter"
+        r"|vrf|ip vrf)(?:[ \[]|$)")),
     ("description", re.compile(r"^interface [\w-]+\[[^\]]+\] description(?: = .*)?$")),
     ("bgp", re.compile(r"^router bgp(?:[ \[]|$)")),
     ("routing", re.compile(
