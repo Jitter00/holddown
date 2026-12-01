@@ -171,7 +171,8 @@ def cmd_pending(_):
     for router, commit in st.list_pending():
         left = int(commit.deadline - time.time())
         when = (f"rolls back in {left}s unless confirmed" if left > 0 else
-                f"timer ran out {-left}s ago; the router has not been looked at yet")
+                f"timer ran out {-left}s ago; the router has not been looked at yet"
+                + (f" ({commit.looks} tries failed)" if commit.looks else ""))
         who = f"{commit.user}'s agent" if commit.user else "an agent"
         flags = "".join(f"; {flag}" for flag in (
             "" if commit.checked else "not looked at by the agent",
@@ -280,7 +281,7 @@ def cmd_sweep(_):
         print(f"nothing to look at ({waiting} unconfirmed commit(s) with time left)")
     # A change that is still there, or that could not be seen, fails the run, so that cron
     # or systemd shows it. The audit log and the notifications have it either way.
-    if any(state != "rolled-back" for state in states.values()):
+    if any(state not in ("rolled-back", "unseen") for state in states.values()):
         raise SystemExit(1)
 
 

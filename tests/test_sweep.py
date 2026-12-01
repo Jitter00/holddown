@@ -99,3 +99,31 @@ def test_the_notice_names_whose_commit_it_was_not_who_looked():
     _, text = notify.notice({"event": "timer-expired", "state": "still-in-place", "router": "r",
                              "hash": "abc", "user": "bob", "owner": "alice"})
     assert "alice's agent" in text and "bob" not in text
+
+
+def test_a_router_that_cannot_be_asked_is_asked_again_before_it_is_called_unclear(lab, monkeypatch):
+    lab.unlink(missing_ok=True)                  # the upstream fails every dry run
+    unconfirmed("srl1", ago=120)
+    clock = [time.time()]
+    monkeypatch.setattr(proxy.time, "time", lambda: clock[0])
+    for attempt in range(1, proxy.LOOKS):
+        assert asyncio.run(proxy.sweep()) == ({"srl1": "unseen"}, 1)
+        ((_, kept),) = list_pending()
+        assert kept.looks == attempt
+        # Not before a minute has passed, and the commit keeps its hold on the router.
+        assert asyncio.run(proxy.sweep()) == ({}, 1)
+        clock[0] += proxy.LOOK_AGAIN
+    assert asyncio.run(proxy.sweep()) == ({"srl1": "unclear"}, 0)
+    assert len(events("look-failed")) == proxy.LOOKS - 1
+    assert [r["state"] for r in events("timer-expired")] == ["unclear"]
+
+
+def test_a_look_that_works_at_the_second_try(lab, monkeypatch):
+    lab.unlink(missing_ok=True)
+    unconfirmed("srl1", ago=120)
+    clock = [time.time()]
+    monkeypatch.setattr(proxy.time, "time", lambda: clock[0])
+    assert asyncio.run(proxy.sweep()) == ({"srl1": "unseen"}, 1)
+    lab.write_text(DIFF)
+    clock[0] += proxy.LOOK_AGAIN
+    assert asyncio.run(proxy.sweep()) == ({"srl1": "rolled-back"}, 0)

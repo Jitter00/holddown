@@ -186,8 +186,9 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    first is on record. With no agent connected, `holddown sweep`
    looks at a router after a timer, where it is scheduled (the bastion installer does
    that). Left: all of this holds on one machine, between proxies that share a state
-   directory; and a look that could not be made (the upstream would not start) is
-   reported as unclear, once, and not tried again.
+   directory; and a look that cannot be made (the upstream does not start, the router does not
+   answer) is tried five times, a minute apart, with the router held meanwhile, and then
+   reported as unclear.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
    the reply to a commit carries the change list of that commit, and the proxy holds it
    against the diff of the dry run, which is what the rules and the approver judged. When

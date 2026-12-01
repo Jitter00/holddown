@@ -49,6 +49,8 @@ class Pending:
     expect: dict = field(default_factory=dict)
     wide: bool = False
     user: str = ""          # whose agent made the commit; only that person's can confirm it
+    looks: int = 0          # looks at the router after the timer that could not be made
+    look_at: float = 0      # when the next one may be tried
     token: str = field(default_factory=lambda: secrets.token_hex(8))    # this commit, not
                                                                         # a later one
 
@@ -253,7 +255,8 @@ class Session:
         them by router. Until then the commit stays pending: the router's rollback can
         come late, and nothing else should be committed on top of it."""
         now = now or time.time()
-        due = [r for r, p in list(self.pending.items()) if p.deadline + grace <= now]
+        due = [r for r, p in list(self.pending.items())
+               if p.deadline + grace <= now and p.look_at <= now]
         # pop() and not del: with the commits on disk, another proxy may take one first.
         taken = {router: self.pending.pop(router, None) for router in due}
         return {router: pending for router, pending in taken.items() if pending is not None}

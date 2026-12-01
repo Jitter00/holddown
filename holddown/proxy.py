@@ -131,9 +131,14 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
                   f"refusal. You cannot approve it yourself.")
 
 
+LOOKS = 5           # tries at looking at a router after a timer, before giving up
+LOOK_AGAIN = 60     # seconds between two tries
+
+
 async def rolled_back(upstream, policy, session, router, pending):
     """Ask the router, with a new dry run of the change, whether it rolled back an
-    unconfirmed change; returns "rolled-back", "still-in-place" or "unclear". Another commit
+    unconfirmed change; returns "rolled-back", "still-in-place", "unclear", or "unseen" when
+    the router could not be asked and it will be tried again. Another commit
     on a router can confirm a pending one, so the timer running out does not say that the
     change is gone."""
     a = policy.adapter
@@ -142,7 +147,16 @@ async def rolled_back(upstream, policy, session, router, pending):
             reply = await upstream.call_tool(policy.commit, {**pending.args, a.dry_run: True})
         state, note = pol.rollback_state(a, pending, _text(reply))
     except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
-        state, note = "unclear", f"the dry run could not be made: {error}"
+        state, note = "unseen", f"the dry run could not be made: {error}"
+    if state == "unseen" and pending.looks + 1 < LOOKS:
+        # Not looked at is not the same as not rolled back. The commit stays on record,
+        # which keeps other commits off the router, and the look is tried again.
+        pending.looks, pending.look_at = pending.looks + 1, time.time() + LOOK_AGAIN
+        session.pending[router] = pending
+        st.audit("look-failed", router=router, hash=pending.change_hash[:8],
+                 owner=pending.user, attempt=pending.looks, note=note)
+        return "unseen"
+    state = "unclear" if state == "unseen" else state
     session.notices.append(st.audit(
         "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
         owner=pending.user,
@@ -429,7 +443,8 @@ async def sweep():
     st.context["by"] = "sweep"
     session = st.Session(pending=st.DiskPending(policy.adapter.name))
     grace, now = policy.adapter.rollback_grace, time.time()
-    due = [router for router, held in session.pending.items() if held.deadline + grace <= now]
+    due = [router for router, held in session.pending.items()
+           if held.deadline + grace <= now and held.look_at <= now]
     if not due:
         return {}, len(session.pending)     # the usual case: the upstream is not started
     params, _ = upstream_command(policy)

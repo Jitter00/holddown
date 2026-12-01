@@ -33,13 +33,14 @@
       of that vendor. `holddown sweep` does it with no agent connected; the bastion
       installer schedules it once a minute with a systemd timer. The command was run on
       srl1 on 2026-12-01 (a change that rolled back, and one accepted behind the proxy).
-- [ ] The systemd timer was written and checked with `systemd-analyze verify`, not
-      installed: run the installer on the bastion and see a sweep in the journal.
-- [ ] A look that could not be made is reported as unclear and its record is gone. Keep
-      the record and try again a few times first.
-- [ ] Run the bastion installer again on the trial bastion and check the new `pending`
-      folder's owner and mode, and that the sticky bit on the state folder does not get
-      in an approver's way.
+- [x] The systemd timer: installed by the installer on the trial bastion on 2026-12-01,
+      enabled, and running once a minute (seen in the journal).
+- [x] A look that could not be made was reported as unclear and its record was gone. It is
+      now tried five times, a minute apart, with the commit kept on record meanwhile.
+- [x] The installer on the trial bastion made `pending` (holddown, group approvers, 2750)
+      and the state folder sticky (3770), seen on 2026-12-01.
+- [ ] Check on the bastion that the sticky bit on the state folder does not get in an
+      approver's way: approve a request there.
 - [ ] Send the audit log somewhere the bastion's users cannot edit (for example remote syslog).
 - [x] Keep dry-run plans and approval requests across a proxy restart or reconnect, per
       person. Run on srl1 on 2026-12-01: a dry run used from a later connection, and the

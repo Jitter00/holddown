@@ -240,7 +240,9 @@ def state_problems(pending, now):
 
 def rollback_state(adapter, pending, text):
     """What a new dry run of a change says about its rollback, after its timer ran out:
-    "rolled-back", "still-in-place" or "unclear", and a note for the last one.
+    "rolled-back", "still-in-place", "unclear" (the router answered, with something else)
+    or "unseen" (the dry run failed, so the router was not looked at), and a note for the
+    last two.
 
     A change that is still on the router has nothing left to change; one that was rolled
     back would change what it changed the first time.
@@ -251,7 +253,7 @@ def rollback_state(adapter, pending, text):
     if adapter.no_change and reply.startswith(adapter.no_change):
         return "still-in-place", ""
     if not reply.startswith(adapter.dry_run_ok):
-        return "unclear", f"the dry run failed: {reply[:200]}"
+        return "unseen", f"the dry run failed: {reply[:200]}"
     again = lines(adapter.diff_of(text))
     if not again:
         return "still-in-place", ""
