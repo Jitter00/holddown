@@ -212,6 +212,36 @@ The signature only separates duties if the AI agent cannot use the key or edit
 not load it into an ssh-agent the AI agent's shell can reach, and keep `allowed_signers`
 writable only by whoever administers Holddown.
 
+## Notifications
+
+The audit log records everything, and nobody reads it while it happens. For the few events
+where a rule was set aside, or the router did something else than was agreed, the proxy can
+tell a person:
+
+    notify:
+      webhook: https://hooks.example.com/...        # gets {"text": "..."} as JSON
+      command: [/usr/local/bin/holddown-notify]     # gets the event as JSON on stdin
+      events: [break-glass, commit-differs, not-rolled-back]
+
+| Event | When |
+|---|---|
+| `break-glass` | a requester approved their own agent's change alone, and it was committed |
+| `commit-differs` | what a commit changed is not what its dry run showed |
+| `not-rolled-back` | an unconfirmed change was still on the router after its timer, or Holddown could not tell |
+| `approval-requested` | a change waits for `holddown approve` (not sent unless listed) |
+
+Give a webhook, a command, or both. The webhook body is one `text` field, which Slack,
+Mattermost and Google Chat incoming webhooks take. The command is run without a shell, as
+the user the proxy runs as, and is the way to anything else: mail, a pager, a ticket. A
+message names the router, the change's short hash and who the agent works for. It carries
+no configuration and no diff.
+
+`holddown notify-test` sends a test message. Every message sent is in the audit log
+(`notified`), and so is one that could not be sent (`notify-failed`); a failure does not
+stop the change. The proxy has to be able to reach the webhook, and the address in the
+policy file is all it takes to post there, so keep that file from being read by everyone
+if the address is a secret.
+
 ## What the proxy enforces
 
 The tool and argument names below are junos-mcp-server's; the rules are the same for every

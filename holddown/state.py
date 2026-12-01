@@ -57,6 +57,7 @@ class Session:
     used: set = field(default_factory=set)         # change hashes whose plan a commit used
     user: str = ""                                 # who the agent works for (proxy --user)
     alerts: list = field(default_factory=list)     # what to tell the agent at its next call
+    notices: list = field(default_factory=list)    # audit records a person may have to hear of
 
     def expire(self, grace=0, now=None):
         """Drop commits whose confirm timer ran out `grace` seconds ago or longer; return
@@ -76,6 +77,7 @@ def audit(event, **fields):
     record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **context, **fields}
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
+    return record
 
 
 def _approval_path(request_id):

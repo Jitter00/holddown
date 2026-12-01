@@ -96,8 +96,9 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
                 record.update(status="used", used_at=now, approver=signer)
                 st.write_approval(request.id, record)
                 if solo:
-                    st.audit("break-glass", request=request.id, hash=change,
-                             router=plan.router, approver=signer, reason=alone)
+                    session.notices.append(st.audit(
+                        "break-glass", request=request.id, hash=change, router=plan.router,
+                        approver=signer, reason=alone))
                     return result("allow", "approved-break-glass",
                                   f"request {request.id} approved by {signer} alone: {alone}",
                                   request=request.id, approver=f"{signer}!break-glass")
@@ -119,7 +120,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
             "requester": session.user, "four_eyes": policy.four_eyes,
             "timer_seconds": timer,
             "diff": plan.diff, "config_text": plan.config_text})
-        st.audit("approval-requested", request=request.id, hash=change, router=plan.router)
+        session.notices.append(st.audit("approval-requested", request=request.id,
+                                        hash=change, router=plan.router))
     who = ("Ask the human to have another approver" if policy.four_eyes
            else "Ask the human to")
     return result("deny", "approval-required",
@@ -175,10 +177,10 @@ def build(upstream, policy, session, source=None):
             state, note = pol.rollback_state(a, pending, _text(reply))
         except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
             state, note = "unclear", f"the dry run could not be made: {error}"
-        st.audit("timer-expired", router=router, hash=pending.change_hash[:8], state=state,
-                 note=note or {"rolled-back": "a dry run of the change shows its diff again",
-                               "still-in-place": "a dry run of the change changes nothing"
-                               }[state])
+        session.notices.append(st.audit(
+            "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
+            note=note or {"rolled-back": "a dry run of the change shows its diff again",
+                          "still-in-place": "a dry run of the change changes nothing"}[state]))
         if state == "still-in-place":
             session.alerts.append(
                 f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
@@ -207,6 +209,19 @@ def build(upstream, policy, session, source=None):
     async def expire():
         for router, pending in session.expire(a.rollback_grace).items():
             await rolled_back(router, pending)
+        await tell()
+
+    async def tell():
+        """Send the notices that have come up to whoever the policy names. What was sent,
+        and what could not be, goes to the audit log."""
+        notices, session.notices[:] = list(session.notices), []
+        for record in notices if policy.notify else ():
+            sent = await policy.notify.send(record)
+            if sent:
+                name, errors = sent
+                st.audit("notify-failed" if errors else "notified", notice=name,
+                         router=record.get("router"), **({"note": "; ".join(errors)}
+                                                         if errors else {}))
 
     async def watch(router, pending):
         """Look at the router when the timer has run out, also if the agent has gone
@@ -225,7 +240,9 @@ def build(upstream, policy, session, source=None):
         try:
             content = await forward(name, args)
         except Refused as refusal:
+            await tell()
             raise Refused("\n\n".join([str(refusal), *(alert.text for alert in alerts)])) from None
+        await tell()
         if isinstance(content, tuple):
             return [*content[0], *alerts], content[1]
         return [*content, *alerts]
@@ -321,8 +338,9 @@ def build(upstream, policy, session, source=None):
                          **{a.timer: timer})
                 if differs:
                     # The rules and the approver judged the dry run's diff. This is not it.
-                    st.audit("commit-differs", router=router, hash=digest[:8], note=differs,
-                             planned=plan.diff, committed=a.committed_diff(text))
+                    session.notices.append(st.audit(
+                        "commit-differs", router=router, hash=digest[:8], note=differs,
+                        timer=timer, planned=plan.diff, committed=a.committed_diff(text)))
                     after = (f"Holddown will not confirm it, and {router} rolls back by "
                              f"itself when the timer runs out." if timer else
                              f"It was committed without a timer, so it stays on {router}.")

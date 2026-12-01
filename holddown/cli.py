@@ -4,6 +4,7 @@ For the MCP client:  holddown proxy
 For the human:       holddown init | allow-signer | pending | show | approve | deny | log
 """
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -46,6 +47,13 @@ production:
   # any other finding needs `holddown approve`
   # max_timer_minutes: 15         # longest rollback timer a commit may ask for
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
+
+# Tell a person when break-glass is used, when a commit changed something else than its
+# dry run, or when an unconfirmed change was not rolled back. Try it: holddown notify-test
+# notify:
+#   webhook: https://hooks.example.com/...      # gets {{"text": "..."}} as JSON
+#   command: [/usr/local/bin/holddown-notify]   # gets the event as JSON on stdin
+#   events: [break-glass, commit-differs, not-rolled-back]   # also: approval-requested
 
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
@@ -246,6 +254,22 @@ def cmd_log(args):
             print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
 
 
+def cmd_notify_test(args):
+    notifier = pol.load().notify
+    if notifier is None:
+        raise SystemExit("holddown: the policy has no notify section")
+    record = {"event": "break-glass", "router": "test-router", "approver": "nobody",
+              "request": "00000000", "hash": "00000000",
+              "reason": "this is a test of Holddown's notifications, nothing happened"}
+    notifier.events = ("break-glass",)
+    _, errors = asyncio.run(notifier.send(record))
+    for error in errors:
+        print(f"failed: {error}")
+    if errors:
+        raise SystemExit(1)
+    print("sent")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="holddown", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -279,6 +303,8 @@ def main():
     p.add_argument("name", help="approver name recorded in the audit log")
     p.add_argument("public_key", help="path to the approver's .pub file")
     p.set_defaults(fn=cmd_allow_signer)
+    sub.add_parser("notify-test", help="send a test message to where the policy's notify "
+                                       "section points").set_defaults(fn=cmd_notify_test)
     p = sub.add_parser("log", help="decision trail")
     p.add_argument("-n", type=int, default=40)
     p.set_defaults(fn=cmd_log)

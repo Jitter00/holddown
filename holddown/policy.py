@@ -15,6 +15,7 @@ import yaml
 
 from . import adapters
 from . import inventory as inv
+from . import notify as nt
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class Policy:
     max_timer: int = 900          # longest rollback timer on a production router, seconds
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
+    notify: nt.Notifier | None = None          # where a person is told of a few events
     raw: dict = field(default_factory=dict, repr=False)
 
     def label(self, router):
@@ -115,6 +117,7 @@ def load(path=None):
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
         bgp_check=prod.get("bgp_check") is not False,
         inventory=inv.load(raw.get("inventory")),
+        notify=nt.load(raw.get("notify")),
         raw=raw,
     )
 

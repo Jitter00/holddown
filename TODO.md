@@ -13,7 +13,8 @@
 - [ ] Take the requester and signer names from one place, so that one person cannot carry
       two names. Today they are compared as text and `add-agent.sh` only warns.
 - [ ] A commit comment, or its nearest equivalent, on the other vendors.
-- [ ] Tell someone when break-glass is used (mail, chat), not only the audit log.
+- [x] Tell someone when break-glass is used, not only the audit log: the policy's `notify`
+      section (a webhook, a command, or both).
 - [ ] **Later: per-finding or per-router approver rules.** Needs a design for the policy
       format first.
 
@@ -34,8 +35,15 @@
       another user's commit confirms a pending `commit confirmed`. The proxy dry-runs the
       change again and reports one that is still in place. Run on srl1 and vsrx1 on
       2026-12-01, both ways.
-- [ ] Tell a person, not only the agent and the audit log, when a change outlived its
-      timer or a commit differed from its dry run (the same channel as for break-glass).
+- [x] Tell a person, not only the agent and the audit log, when a change outlived its
+      timer or a commit differed from its dry run. Both were sent from srl1 to a local
+      webhook and a command on 2026-12-01; break-glass was sent by `notify-test` only.
+- [ ] A notification that cannot be sent is logged and the change goes on. Decide whether
+      break-glass should be refused when nobody can be told.
+- [ ] Send a break-glass notification from a real `holddown approve --alone`, and one to a
+      real chat service; so far the receiver was a local listener.
+- [ ] Notify when a production commit is refused as a lockout, and when a confirm was
+      refused until its timer ran out (`state-not-reached`).
 - [ ] The look at the router after a timer dies with the proxy. It belongs with the
       unconfirmed commits kept on disk (Multi-user).
 - [ ] Run the look after a timer on IOS, IOS XE and IOS XR.

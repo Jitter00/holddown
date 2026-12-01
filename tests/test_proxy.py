@@ -1,6 +1,7 @@
 """The proxy end to end, against a stand-in upstream that replays each adapter's replies."""
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,8 +9,8 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.shared.memory import create_connected_server_and_client_session as connect
 
+from holddown import notify, proxy
 from holddown import policy as pol
-from holddown import proxy
 from holddown.state import Session, state_dir
 
 HERE = Path(__file__).parent
@@ -539,3 +540,21 @@ def test_sessions_that_cannot_be_read_are_not_taken_for_good(monkeypatch):
     diff = CASES["junos"]["dry_run_reply"].split("Changes:\n")[1]
     _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [up, "Error: no route"])
     assert "could not be read" in results[3].content[0].text
+
+
+def test_a_commit_that_differs_is_told_to_a_person(tmp_path, monkeypatch):
+    out = tmp_path / "told.jsonl"
+    keep = f"import sys; open({str(out)!r}, 'a').write(sys.stdin.read() + chr(10))"
+    real = pol.load
+
+    def load(path=None):
+        policy = real(path)
+        policy.notify = notify.Notifier(command=(sys.executable, "-c", keep))
+        return policy
+    monkeypatch.setattr(pol, "load", load)
+    reply = CASES["srlinux"]["commit_reply"] + "\ndelete / system ssh-server mgmt"
+    commit_then_confirm("srlinux", reply)
+    (told,) = [json.loads(line) for line in out.read_text().splitlines()]
+    assert told["event"] == "commit-differs" and told["router"] == "srl1"
+    assert [e["notice"] for e in audit_events("notified")] == ["commit-differs"]
+    assert not audit_events("notify-failed")

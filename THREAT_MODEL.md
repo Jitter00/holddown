@@ -194,7 +194,7 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    the proxy dry-runs the change again: the first diff again means the router rolled back,
    an empty diff means the change is still there (another session's commit confirms a
    pending one on Junos). That is written to the audit log and said to the agent at its
-   next call, and nobody else is told. The look needs the proxy to be running: an agent
+   next call, and to a person where the policy has a `notify` section. The look needs the proxy to be running: an agent
    that disconnects before the timer takes it away. On IOS XE 17.13 the router did not
    roll back a BGP change; the lab server does it itself, which works only while that
    machine is up.
