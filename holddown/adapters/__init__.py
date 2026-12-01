@@ -50,8 +50,12 @@ class Adapter:
     # its own tag there, so the router's commit log points back to the audit log.
     comment: str | None = None
     # The words that may follow a | in a command, written in full. None: the upstream's
-    # commands have no pipe that this adapter lets through (see command_banned).
-    pipes: tuple | None = None
+    # commands have no pipe that this adapter lets through (see command_banned). A dict
+    # gives, for each of those words, the options (words starting with a dash) it may take.
+    pipes: tuple | dict | None = None
+    # Keywords that make a show command write, clear or disturb something. Refused in full
+    # and cut short.
+    command_keywords: tuple = ()
 
 
 def get(name):

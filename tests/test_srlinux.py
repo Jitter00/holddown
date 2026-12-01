@@ -66,6 +66,23 @@ def test_findings(diff, expected):
     # SR Linux writes a command's output to a file on the router with > and >>.
     ("execute_command", {"router_name": "srl1", "command": "show version > /tmp/x"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "srl1", "command": "info >> /etc/opt/srlinux/config.json"}, Session(), "deny", "command-not-allowed"),
+    # Found on srl2 (26.7.2): a carriage return ran bash, yq -s wrote a file, and jq and yq
+    # read files; grep takes any option of the real grep.
+    ("execute_command", {"router_name": "srl1", "command": 'show version\rbash touch /tmp/x'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | as yaml | yq -s \'"/tmp/x"\''}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | as yaml | yq .'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | as json | jq --rawfile x /etc/shadow "$x"'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep --file=/etc/hostname'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep "--file=/etc/hostname"'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep --recursive srl'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep -ri srl'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | tee /tmp/x'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version |'}, Session(), "deny", "command-not-allowed"),
+    # The router reads ' as a quote, which would hide the pipe from Holddown.
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep \'"\' | yq . | grep \'"\''}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep -i -E "host|chassis" | head --lines 2'}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | as json'}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "srl1", "command": 'info from state / system name | wc --lines'}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
     # lab
     (TOOL, commit("srl2", BGP), Session(), "allow", "lab"),

@@ -74,6 +74,12 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "xe1", "command": "show ip bgp summary"}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "xe1", "command": "clear ip bgp *"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "xe1", "command": "show version | redirect flash:x"}, Session(), "deny", "command-not-allowed"),
+    # On xe2 (17.13.1a) a carriage return ran a second command, to-file wrote a file in
+    # bootflash:, and the help lists extract-pcap, a trailing clear and the leak detector.
+    ("execute_command", {"router_name": "xe1", "command": 'show clock\rreload'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xe1", "command": "show logging process ios extract-pcap"}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xe1", "command": 'show logging process ios to-file bootflash:x'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xe1", "command": 'show tech'}, Session(), "deny", "command-not-allowed"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
     # lab
     (TOOL, commit("xe2", BGP), Session(), "allow", "lab"),

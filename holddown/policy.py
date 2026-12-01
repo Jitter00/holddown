@@ -155,18 +155,35 @@ def pipe_stages(text):
 
 
 def command_allowed(policy, command):
-    text = " ".join((command or "").split()).lower()
-    if not text or "\n" in (command or "") or ";" in text:
+    adapter = policy.adapter
+    command = command if isinstance(command, str) else ""
+    # One line of plain characters. A carriage return ends the command on the router and
+    # starts another one ("show version\rreload"), and a tab completes a word on its command line.
+    if not (command.isascii() and command.isprintable()) or ";" in command:
         return False
-    if any(banned in text for banned in policy.adapter.command_banned):
+    text = " ".join(command.split()).lower()
+    if not text or any(banned in text for banned in adapter.command_banned):
         return False
-    if policy.adapter.pipes is not None and "|" in text:
+    # Routers take a keyword cut short ("show tech" is show tech-support), so a word that
+    # one of these keywords starts with is refused too.
+    words = text.replace('"', " ").split()
+    if any(keyword.startswith(word) for word in words[1:]
+           for keyword in adapter.command_keywords):
+        return False
+    if adapter.pipes is not None and "|" in text:
         # A pipe can write a file on the router ("| save", or just "|s"), so each stage
-        # has to start with a word the adapter lists.
+        # has to start with a word the adapter lists. Where the adapter lists the options
+        # of a stage as well, no other word of the stage may start with a dash: the router
+        # hands those to a program that reads or writes files with them.
         stages = pipe_stages(text)
-        if stages is None or any((stage.split() or [""])[0] not in policy.adapter.pipes
-                                 for stage in stages):
-            return False
+        for stage in stages or [""]:
+            first, *rest = stage.split() or [""]
+            if first not in adapter.pipes:
+                return False
+            if isinstance(adapter.pipes, dict) and any(
+                    word.lstrip('"').startswith("-")
+                    and word.strip('"') not in adapter.pipes[first] for word in rest):
+                return False
     return any(text == p or text.startswith(p + " ") for p in policy.allow_prefixes)
 
 
@@ -239,7 +256,8 @@ def decide(policy, state, tool, args):
     if tool in policy.command:
         if command_allowed(policy, args.get(policy.adapter.command)):
             return Verdict("allow", "show-command")
-        return Verdict("deny", "command-not-allowed", policy.adapter.command_refusal)
+        return Verdict("deny", "command-not-allowed", policy.adapter.command_refusal
+                       + " A command is one line of plain ASCII text.")
     if tool == policy.confirm:
         return _confirm(policy, state, args)
     if tool == policy.commit:

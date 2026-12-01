@@ -48,9 +48,17 @@
       approver. Today the agent picks any length.
 - [ ] After a commit, compare what the router changed with the diff of the dry run (all
       adapters, not only `ios`), and take the change back when they differ.
-- [ ] Go through each vendor's command syntax for ways a `show` command can write or change
-      something. Junos `|save` passed the filter until 2026-12-01; the Cisco and SR Linux
-      filters were not re-examined.
+- [x] Go through each vendor's command syntax for ways a `show` command can write or change
+      something. Done on lab routers on 2026-12-01 for SR Linux, IOS XE and IOS XR: a
+      carriage return ran a second command on all three, and each had show commands or
+      pipe stages that write files (threat model, gap 9).
+- [ ] The same on plain IOS (the IOL lab was not started for it) and for the Junos commands
+      without a pipe.
+- [ ] On Cisco, replace the list of refused words with a list of the show commands that are
+      allowed, or ship a narrower `allow_prefixes` in the lab policies: the word list holds
+      only what was found.
+- [ ] The lab servers pass a command to the router as it comes. Refuse control characters
+      there too, for anyone who runs them without Holddown in front.
 - [ ] Try to make each classifier misread a diff (a lockout that classifies as
       `description`), instead of only testing it with examples.
 - [ ] Filter control characters out of the diff `holddown approve` prints.

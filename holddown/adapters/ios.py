@@ -17,6 +17,12 @@ def kw(word, least):
 # `default` on any part. First match wins.
 # The management interface, where no inventory names it: the lab's.
 DEFAULT_MGMT = ("Ethernet0/0",)
+# Words that turn a show command into something else, on IOS, IOS XE or IOS XR.
+# 'show tech-support' writes an archive to the disk on IOS XR and runs for minutes anywhere;
+# 'to-file' and 'extract-pcap' write what 'show logging process' found to a file; a
+# trailing 'clear' resets the counters just shown ('show platform hardware qfp active
+# statistics drop clear'); 'show memory debug leaks' runs the leak detector.
+KEYWORDS = ("tech-support", "to-file", "extract-pcap", "clear", "leaks")
 LOCKOUT = re.compile(
     rf"^(?:{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
     rf"|{kw('login', 3)}|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
@@ -122,9 +128,13 @@ ADAPTER = Adapter(
     diff_of=diff_of,
     findings=findings,
     command_banned=("|",),
+    command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
                      "'| tee' and '| append' write files). Commands that change state "
-                     "(clear, configure, reload, copy, ...) are not allowed."),
+                     "(clear, configure, reload, copy, ...) are not allowed, and neither "
+                     "is a show command with one of the words tech-support, to-file, "
+                     "extract-pcap, clear or leaks, in full or cut short: those write a "
+                     "file, reset counters or disturb the router."),
     example_check="show ip bgp summary",
     config_problem=config_problem,
     tools={

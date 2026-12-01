@@ -117,6 +117,12 @@ Found on IOS XRv 9000, IOS XR 7.11.1, while building this:
   `ssh server rate-limit 600`, and the server retries a failed connection.
 - **`| file` writes a command's output to a file on the router**, also for `show` commands.
   Holddown refuses commands that contain a pipe.
+- **`show tech-support` writes a file with no pipe at all.** Each run on xr2, also of one
+  area (`show tech-support eem`), left an archive in `harddisk:/showtech/`. Holddown refuses
+  a show command with the word `tech-support`, whole or cut short (`show tech`).
+- **A carriage return inside a command starts a second command** on the SSH command line:
+  `show clock<CR>show ...` ran both. Holddown refuses a command that holds anything but
+  printable ASCII.
 
 ## Limits
 

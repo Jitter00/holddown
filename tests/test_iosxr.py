@@ -71,6 +71,12 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "xr1", "command": "clear bgp *"}, Session(), "deny", "command-not-allowed"),
     # IOS XR writes a command's output to a file with | file.
     ("execute_command", {"router_name": "xr1", "command": "show clock | file harddisk:/x.txt"}, Session(), "deny", "command-not-allowed"),
+    # On xr2 (7.11.1) a carriage return ran a second command, and every show tech-support
+    # left an archive in harddisk:/showtech.
+    ("execute_command", {"router_name": "xr1", "command": 'show clock\rshow version'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xr1", "command": 'show tech-support eem'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xr1", "command": 'show tech eem file harddisk:x'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "xr1", "command": 'show bgp neighbors 10.0.1.2'}, Session(), "allow", "show-command"),
     (TOOL, commit("xr2", BGP), Session(), "allow", "lab"),
     (TOOL, commit("xr1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("xr1", BGP), Session(), "deny", "plan-first"),

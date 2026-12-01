@@ -87,6 +87,20 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "ios1", "command": "configure terminal"}, Session(), "deny", "command-not-allowed"),
     # IOS writes a command's output to a file with | redirect, | tee and | append.
     ("execute_command", {"router_name": "ios1", "command": "show version | redirect flash:x"}, Session(), "deny", "command-not-allowed"),
+    # A carriage return ends the command and starts another; a tab completes a word.
+    ("execute_command", {"router_name": "ios1", "command": 'show clock\rreload'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show clock\treload'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show clock\x1areload'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show clock\u2028reload'}, Session(), "deny", "command-not-allowed"),
+    # Show commands that write a file, reset counters or stall the router, also cut short.
+    ("execute_command", {"router_name": "ios1", "command": 'show tech-support'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show tech'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show logging process ios to-file bootflash:x'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show platform hardware qfp active statistics drop clear'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show platform hardware qfp active statistics drop c'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show memory debug leaks'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "ios1", "command": 'show ip route 10.0.1.0 255.255.255.0 longer-prefixes'}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "ios1", "command": 'show interfaces Ethernet0/1'}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
     # lab
     (TOOL, commit("ios2", BGP), Session(), "allow", "lab"),

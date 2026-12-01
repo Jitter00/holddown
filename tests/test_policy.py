@@ -56,6 +56,8 @@ def test_findings(diff, expected):
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version | match a\\\\" | save /var/tmp/x'}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version | match junos | save /var/tmp/x'}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version |'}, Session(), "deny", "command-not-allowed"),
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version\rrequest system reboot'}, Session(), "deny", "command-not-allowed"),
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version\x00'}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show bgp summary | match "Establ|Active" | count'}, Session(), "allow", "show-command"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show configuration protocols bgp | display set | no-more'}, Session(), "allow", "show-command"),
     ("execute_junos_command_batch", {"router_names": ["vsrx1", "vsrx2"], "command": "request system reboot"}, Session(), "deny", "command-not-allowed"),

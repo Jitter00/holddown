@@ -3,6 +3,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import Adapter
+from .ios import KEYWORDS
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 
@@ -115,9 +116,13 @@ ADAPTER = Adapter(
     diff_of=diff_of,
     findings=findings,
     command_banned=("|",),
+    command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
                      "'| tee' and '| append' write files). Commands that change state "
-                     "(clear, configure, reload, copy, ...) are not allowed."),
+                     "(clear, configure, reload, copy, ...) are not allowed, and neither "
+                     "is a show command with one of the words tech-support, to-file, "
+                     "extract-pcap, clear or leaks, in full or cut short: those write a "
+                     "file, reset counters or disturb the router."),
     example_check="show ip bgp summary",
     config_problem=config_problem,
     tools={

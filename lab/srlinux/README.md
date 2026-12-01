@@ -89,6 +89,18 @@ Found on SR Linux 26.7.2 while building this:
   of every session.
 - **`>` writes a command's output to a file on the router**, also for `show` and `info`
   commands. Holddown refuses commands that contain it.
+- **A carriage return inside a command starts a second command.** Sent over JSON-RPC as one
+  entry, `show version<CR>bash touch /tmp/x` printed the version and created the file: a
+  shell command on the router, behind a `show`. Holddown now refuses a command that holds
+  anything but printable ASCII, on every adapter.
+- **A pipe takes a fixed list of stages** (`as`, `filter`, `grep`, `head`, `jq`, `more`,
+  `no-more`, `tail`, `wc`, `yq`), not any Linux command. Three of them reach files all the
+  same: `yq -s` wrote a file in `/tmp`, `jq --rawfile` and `yq 'load("...")'` returned
+  files the login can read (the saved configuration among them), and `grep` is handed
+  options the CLI does not know as they are (`--file=`, `--recursive`). Holddown refuses
+  `jq` and `yq`, and lets `grep`, `head`, `tail` and `wc` take only the options it lists.
+- **A single quote quotes**, as a double quote does. Holddown reads only the double quote
+  when it looks for pipes, so it refuses a command with a single quote in it.
 - **`diff flat` names the full path of every change** on one line. Deleting `system` as a whole
   showed one line per configured subtree under it; Holddown also treats a delete that names
   `system`, `interface`, `network-instance` or `acl` on its own as a lockout.

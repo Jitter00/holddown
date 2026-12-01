@@ -83,7 +83,8 @@ cover every row on every vendor.
 | The agent tries to | What stops it |
 | --- | --- |
 | Run a command that changes state (`clear`, `request`, `restart`) | Only `show` commands are forwarded; one command per call |
-| Write a file on the router through a `show` command | Pipes are refused (Cisco) or limited to stages that read (Junos); `>` is refused (SR Linux). See gap 9 |
+| Write a file on the router through a `show` command | Pipes are refused (Cisco) or limited to stages that read (Junos, SR Linux); `>` is refused (SR Linux); show commands with a word known to write or clear are refused (Cisco). See gap 9 |
+| Run a second command behind a `show`, with a carriage return | A command has to be one line of printable ASCII |
 | Use a tool the rules do not know (PFE shell, templates, any new upstream tool) | Only tools named in the policy are listed or forwarded |
 | Commit without showing the change first | A commit is refused unless the same router and text were dry-run in this session |
 | Describe a change as something milder than it is | Findings come from the diff the router reports at the dry run, not from the agent's words or its configuration text (`ios` is the exception, below) |
@@ -177,11 +178,18 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    request.
 8. **The diff is printed to the approver's terminal as it is.** Control characters in it are
    not filtered. Whether any router lets such characters into a diff was not tried.
-9. **The command filters were written from examples, not from each vendor's full syntax.**
-   The Junos filter refused
-   only the text `| save`; on 2026-12-01 `show version |save FILE` passed it and created
-   the file on a lab vSRX. Junos now has a list of allowed pipe stages. The other adapters'
-   filters (no pipe at all on Cisco, no `>` on SR Linux) were not re-examined.
+9. **The command filters list what is known to write; a router can know more.** Each filter
+   was first written from examples. On 2026-12-01 all four were tried against lab routers
+   and each had let something through: `show version |save FILE` on Junos; a carriage
+   return that started a second command on SR Linux (it ran `bash`), IOS XE and IOS XR;
+   `yq -s`, `jq --rawfile` and `grep --file=` on SR Linux; `show tech-support` on IOS XR
+   and `show logging process ... to-file` on IOS XE, which write a file with no pipe. All
+   are refused now. What remains: on Cisco the refusal is a list of words
+   (`tech-support`, `to-file`, `extract-pcap`, `clear`, `leaks`) found by reading the help
+   of a few commands and the top level of `show ?`, not every command of every release,
+   and nothing was tried on plain IOS. A show command that writes under another word
+   would pass. Narrowing `commands.allow_prefixes` in the policy to the show commands an
+   agent needs (`show ip bgp`, `show interfaces`) closes that without knowing the word.
 10. **The classifiers were tested with examples, not attacked.** Each adapter turns a diff
     into findings with a short list of patterns. A diff written to be read wrongly (a
     lockout that classifies as `description`) would be the most direct way round the rules.

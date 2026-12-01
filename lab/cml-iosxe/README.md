@@ -136,6 +136,15 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
   IETF and OpenConfig models repeat parts. The dry run compares the native model only, so
   Holddown refuses a change written in any other: it would change the router without
   showing up in a way the rules know.
+- **Some `show` commands write, clear or probe, with no pipe.** On xe2,
+  `show logging process ios to-file bootflash:x` wrote the file. The router's help lists
+  `extract-pcap` next to it ("Extract pcap data to a file"), `clear` after
+  `show platform hardware qfp active statistics drop` ("Clear stats after reading") and
+  `show memory debug leaks` ("Run the leak detector"); those three were not run. Holddown
+  refuses a show command with one of these words or `tech-support`, whole or cut short.
+- **A carriage return inside a command starts a second command** on the SSH command line:
+  `show clock<CR>show ip interface brief` ran both. Holddown refuses a command that holds
+  anything but printable ASCII.
 
 ## Limits
 

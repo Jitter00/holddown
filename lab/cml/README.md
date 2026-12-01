@@ -116,6 +116,10 @@ Found on IOL, IOS XE 17.12.1, while building this:
   anything else changed on the router during the timer goes too.
 - **`| redirect`, `| tee` and `| append` write a command's output to a file** on the router,
   also for `show` commands. Holddown refuses commands that contain a pipe.
+- **The `iosxe` adapter's command rules apply here too** (no carriage return or other control
+  character, no `tech-support`, `to-file`, `extract-pcap`, `clear` or `leaks` in a show
+  command). They were found on a Catalyst 8000V and on IOS XR on 2026-12-01 and were not
+  tried on the IOL routers of this lab.
 - **Every timed change leaves a file in the archive** (`unix:rollback-<time>-<n>`); IOS keeps
   the last 10.
 
