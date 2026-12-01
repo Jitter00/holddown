@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/Jitter00/holddown/compare/v0.3.0...v0.4.0) (2026-12-01)
+
+
+### Features
+
+* say at the dry run what the commit will meet ([2fa4271](https://github.com/Jitter00/holddown/commit/2fa427174ace375a7ca51c271beaf43e852c413f))
+
+
+### Bug fixes
+
+* keep known management interfaces while the inventory is unreadable ([dec0dc9](https://github.com/Jitter00/holddown/commit/dec0dc97a46e493c6e21f95a5f20f879c0fb376e))
+
 ## [0.3.0](https://github.com/Jitter00/holddown/compare/v0.2.0...v0.3.0) (2026-11-30)
 
 
