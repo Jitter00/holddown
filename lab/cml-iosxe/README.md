@@ -79,7 +79,20 @@ the router during the timer. The router's log shows why: a change under `router 
 IOS XE's NETCONF service into "running configuration sync needed", and when the timer runs
 out the router synchronises its data store from the running configuration instead of
 restoring the old one. `cancel-commit` answers `ok` and leaves the change in place too. An
-interface description, which needs no such sync, was rolled back on 2026-11-30.
+interface description and a static route, which need no such sync, were rolled back. Cisco's
+configuration guide says a confirmed commit is rolled back when its timer runs out and lists
+no exception, and no public bug report was found; turning `netconf-yang feature
+side-effect-sync` off, or keeping the session open, changed nothing.
+
+**The lab server now undoes such a change itself.** Before a timed commit on IOS XE it keeps
+the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
+that outlives the server and the agent's connection. Fifteen seconds after the timer, if the
+change was not confirmed and is still there, the watchdog replaces the top-level parts of
+the configuration the change touched (for a BGP change, `router`) with what they held
+before, and saves. Run on 2026-12-01: the BGP change was restored about 30 seconds after
+its timer without the BGP session resetting, a static route the router had already undone
+was left alone, and a confirmed change was not touched. `watchdog.log`, in
+`netconf-rollback` under Holddown's state folder, records each case.
 
 ## The server
 
@@ -126,9 +139,11 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
 
 ## Limits
 
-- **The rollback timer cannot be relied on for every change** on IOS XE 17.13: see above. A
-  BGP change that is not confirmed stays. Holddown still wants the timer, the check and the
-  confirm, but on this platform they do not undo such a change; a person has to.
+- **On IOS XE 17.13 the router's own timer does not undo a BGP change**: see above. The lab
+  server's watchdog does, up to about half a minute later than the timer. It restores whole
+  top-level parts, so a change somebody else made to the same part during the timer is
+  undone with it. If the machine running the server goes down before the timer, nothing
+  undoes the change.
 - **XML is more work for the agent than command lines**, and the element names have to match
   the model exactly. Reading the part to change with `get_config` first avoids most errors.
 - **`GigabitEthernet1` is taken to be the management interface**, as in this lab. On routers

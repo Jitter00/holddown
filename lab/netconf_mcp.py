@@ -19,13 +19,25 @@ A change is XML for the router's own YANG model. The server loads it into the ca
 configuration, has the router validate it, and reports what differs from the running
 configuration. A timed commit is a NETCONF confirmed commit with a persist id, so that it
 outlives the session that made it. Show commands go over the SSH command line.
+
+IOS XE does not undo every unconfirmed change when the timer runs out (17.13 leaves a change
+under `router bgp` in place). For that platform the server keeps the configuration it read
+before a timed commit, and starts a watchdog of its own (this file run with --watch) that
+outlives the server: when the timer has run out and the change was not confirmed, it puts
+back the parts of the configuration the change touched, if the router has not.
 """
 import argparse
+import copy
 import json
 import logging
+import os
 import re
+import secrets
+import subprocess
+import sys
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from lxml import etree
 from mcp.server.fastmcp import FastMCP
@@ -38,6 +50,7 @@ mcp = FastMCP("netconf")
 # ncclient logs every message it sends and receives, configuration included.
 logging.getLogger("ncclient").setLevel(logging.WARNING)
 DEVICES = {}
+DEVICES_FILE = ""
 BASE = "urn:ietf:params:xml:ns:netconf:base:1.0"
 # The confirming commit comes from a later session and has to name the pending one.
 PERSIST = "holddown"
@@ -49,6 +62,8 @@ PERSIST = "holddown"
 #   filter  a subtree filter that fetches that model, where one element holds all of it.
 #   named   whether a change line starts with the top-level element's name.
 #   save    the call that saves the running configuration, where a commit does not.
+#   own_rollback   the router's timer does not undo every change, so the server's watchdog
+#           checks when it has run out and restores what the change touched.
 #   confirm_needs_check   IOS XR answers "ok" to a confirm when nothing is pending, for
 #           example after the timer has already undone the change. It refuses to validate
 #           while a confirmed commit is pending, which tells the two apart.
@@ -60,6 +75,7 @@ PLATFORMS = {
         "filter": "<native xmlns='http://cisco.com/ns/yang/Cisco-IOS-XE-native'/>",
         "named": False,
         "save": '<save-config xmlns="http://cisco.com/yang/cisco-ia"/>',
+        "own_rollback": True,
     },
     "iosxr": {
         "ncclient": "iosxr", "netmiko": "cisco_xr",
@@ -205,6 +221,131 @@ def _save(session, platform):
         session.dispatch(xml_.to_ele(platform["save"]))
 
 
+# --- The server's own rollback, for platforms whose timer cannot be relied on ---------------
+
+GRACE = 15          # seconds after the router's timer before the watchdog looks
+OPERATION = f"{{{BASE}}}operation"
+
+
+def _records():
+    path = Path(os.environ.get("HOLDDOWN_STATE", "~/.local/state/holddown")).expanduser()
+    path = path / "netconf-rollback"
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return path
+
+
+def _record(router):
+    """What is known about the unconfirmed timed commit on a router, or None."""
+    try:
+        return json.loads((_records() / f"{router}.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _forget(router, token=None):
+    """Drop the record, if it is still the one with this token."""
+    known = _record(router)
+    if known and (token is None or known.get("token") == token):
+        (_records() / f"{router}.json").unlink(missing_ok=True)
+
+
+def _model(reply_xml, platform):
+    """The element that holds the platform's model in a <get-config> reply."""
+    for top in parse(reply_xml, "the router's reply"):
+        if platform["tops"].match(top.tag):
+            return top
+    return None
+
+
+def _same(one, other):
+    return [etree.tostring(e, method="c14n") for e in one] == \
+           [etree.tostring(e, method="c14n") for e in other]
+
+
+def restore_config(before_xml, now_xml, touched, platform):
+    """A <config> that puts the touched parts of the model back as they were in before_xml,
+    or None when they already are. Each part is replaced whole; an entry that was not
+    there before is removed."""
+    old, new = _model(before_xml, platform), _model(now_xml, platform)
+    if old is None or new is None:
+        raise ValueError("the router's reply does not hold its configuration model")
+    top = etree.Element(old.tag)
+    for tag in touched:
+        was, now = old.findall(tag), new.findall(tag)
+        if _same(was, now):
+            continue
+        # A list's entries are told apart by their key; anything else is one container.
+        keyed = (len(was) > 1 or len(now) > 1
+                 or any(len(e) and KEY_LEAF.search(_name(e[0])) for e in was + now))
+        keys = {_key(element) for element in was} if keyed else ({None} if was else set())
+        for element in now:
+            key = _key(element) if keyed else None
+            if key not in keys:
+                gone = etree.SubElement(top, tag)
+                gone.set(OPERATION, "remove")
+                if key is not None:
+                    gone.append(copy.deepcopy(element[0]))
+        for element in was:
+            back = copy.deepcopy(element)
+            back.set(OPERATION, "replace")
+            top.append(back)
+    if not len(top):
+        return None
+    config = etree.Element(f"{{{BASE}}}config", nsmap={"nc": BASE})
+    config.append(top)
+    return config
+
+
+def _arm(router, config, before_xml, seconds):
+    """Record a timed commit that is about to be made and start its watchdog."""
+    token = secrets.token_hex(8)
+    touched = list(dict.fromkeys(child.tag for top in config for child in top))
+    path = _records() / f"{router}.json"
+    path.touch(mode=0o600)
+    path.write_text(json.dumps({"router": router, "token": token, "touched": touched,
+                                "deadline": time.time() + seconds, "before": before_xml}))
+    with open(_records() / "watchdog.log", "a") as log:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "-f", DEVICES_FILE,
+                          "--watch", router, token], stdin=subprocess.DEVNULL, stdout=log,
+                         stderr=log, start_new_session=True)
+    return token
+
+
+def watch(router, token):
+    """The watchdog: wait for the timer, then restore what an unconfirmed change touched."""
+    def say(text):
+        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {router} {token} {text}", flush=True)
+
+    record = _record(router)
+    if not record or record.get("token") != token:
+        return
+    _, platform = device(router)
+    time.sleep(max(0, record["deadline"] + GRACE - time.time()))
+    for attempt in range(8):
+        record = _record(router)
+        if not record or record.get("token") != token:
+            return say("confirmed, or replaced by a later commit: nothing to do")
+        try:
+            with netconf(router) as session:
+                now_xml = session.get_config("running", _filter(platform)).data_xml
+                config = restore_config(record["before"], now_xml, record["touched"], platform)
+                if config is None:
+                    _forget(router, token)
+                    return say("the router restored the configuration by itself"
+                               if attempt == 0 else "restored")
+                say("the change is still in place after its timer: restoring")
+                with session.locked("candidate"):
+                    session.discard_changes()
+                    session.edit_config(target="candidate", config=config,
+                                        error_option="rollback-on-error")
+                    session.commit()
+                _save(session, platform)
+        except Exception as error:  # noqa: BLE001  keep trying: nobody else will undo it
+            say(f"attempt {attempt + 1} failed: {_complaint(error)}")
+        time.sleep(10)
+    say("GAVE UP: the unconfirmed change may still be in place")
+
+
 def _complaint(error):
     if isinstance(error, RPCError):
         parts = [error.tag, error.message, error.path]
@@ -292,6 +433,11 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
     configuration by itself after that many seconds unless confirm_commit is called first."""
     _, platform = device(router_name)
     config = config_element(config_text, platform)
+    own = platform.get("own_rollback")
+    if own and _record(router_name):
+        return (f"Error on {router_name}: an unconfirmed change is waiting for its timer or "
+                f"is being undone. Confirm it, or try again when it is gone.")
+    token = None
     with netconf(router_name) as session:
         try:
             with session.locked("candidate"):
@@ -309,14 +455,20 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
                                 " The configuration already holds this: nothing would change.")
                         return (f"Dry run: validated by {router_name}.{note}\nChanges:\n{diff}")
                     if confirm_timeout_secs > 0:
+                        if own:
+                            before = session.get_config("running", _filter(platform)).data_xml
+                            token = _arm(router_name, config, before, confirm_timeout_secs)
                         session.commit(confirmed=True, timeout=str(confirm_timeout_secs),
                                        persist=PERSIST)
+                        token = None            # committed: the watchdog has work to do
                         return (f"Configuration committed on {router_name}. The router "
                                 f"restores the previous configuration by itself in "
                                 f"{confirm_timeout_secs} seconds unless confirm_commit is called.")
                     session.commit()
                 finally:
                     session.discard_changes()
+                    if token:                   # the commit did not happen
+                        _forget(router_name, token)
             _save(session, platform)
             return f"Configuration committed on {router_name}."
         except RPCError as error:
@@ -335,12 +487,18 @@ def _pending(session):
 def confirm_commit(router_name: str) -> str:
     """Make a pending confirmed commit permanent, stopping its rollback timer, and save it."""
     _, platform = device(router_name)
+    record = _record(router_name) if platform.get("own_rollback") else None
+    if platform.get("own_rollback") and (not record or time.time() >= record["deadline"]):
+        return (f"Error on {router_name}: no confirmed commit is pending. If its timer ran "
+                f"out, the previous configuration is restored.")
     with netconf(router_name) as session:
         try:
             if platform.get("confirm_needs_check") and not _pending(session):
                 return (f"Error on {router_name}: no confirmed commit is pending. If its "
                         f"timer ran out, the router has restored the previous configuration.")
             session.commit(persist_id=PERSIST)
+            if record:
+                _forget(router_name, record["token"])
             _save(session, platform)
         except RPCError as error:
             return f"Error on {router_name}: {_complaint(error)}"
@@ -350,6 +508,14 @@ def confirm_commit(router_name: str) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")
-    with open(parser.parse_args().devices, encoding="utf-8") as stream:
+    parser.add_argument("--watch", nargs=2, metavar=("ROUTER", "TOKEN"),
+                        help="run as the rollback watchdog of one timed commit (the server "
+                             "starts this itself)")
+    options = parser.parse_args()
+    DEVICES_FILE = os.path.abspath(options.devices)
+    with open(DEVICES_FILE, encoding="utf-8") as stream:
         DEVICES.update(json.load(stream))
-    mcp.run()
+    if options.watch:
+        watch(*options.watch)
+    else:
+        mcp.run()

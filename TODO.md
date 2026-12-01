@@ -92,10 +92,13 @@
       next to the server's comparison.
 - [x] Approve a request end to end in the IOS and IOS XE labs; it was done in the IOS XR lab,
       with a script standing in for the approver.
-- [ ] **IOS XE does not roll back an unconfirmed BGP change** (17.13, NETCONF confirmed
-      commit; found 2026-12-01, see `lab/cml-iosxe/README.md`). Find which changes are
-      affected, and give the `iosxe` lab server a rollback that works for them: its own
-      check when the timer runs out, restoring the configuration it read before the commit.
+- [x] **IOS XE does not roll back an unconfirmed BGP change** (17.13, NETCONF confirmed
+      commit; found 2026-12-01). The `iosxe` lab server now restores the configuration it
+      read before the commit, from a watchdog that outlives it.
+- [ ] Find which IOS XE changes besides `router bgp` the router's timer does not undo, and
+      whether later releases do; ask Cisco (no public bug report was found).
+- [ ] The IOS XE watchdog dies with its machine. A rollback the router itself holds (an
+      EEM applet or `configure replace` armed on the router) would not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
       dry run's change list, and take the change back when they differ.

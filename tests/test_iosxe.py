@@ -163,3 +163,67 @@ def test_the_server_refuses_what_the_adapter_refuses(server):
             server.config_element(text, platform)
     assert XE.config_problem(DESC) == ""
     assert len(server.config_element(DESC, platform)) == 1
+
+
+# The lab server's own rollback: IOS XE 17.13 leaves an unconfirmed BGP change in place.
+
+NS = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}"
+OP = "{urn:ietf:params:xml:ns:netconf:base:1.0}operation"
+
+
+def restore(server, now, touched):
+    return server.restore_config(RUNNING, now, [NS + t for t in touched],
+                                 server.PLATFORMS["iosxe"])
+
+
+def test_restore_is_nothing_when_the_router_rolled_back_itself(server):
+    assert restore(server, RUNNING, ["router", "interface", "username"]) is None
+
+
+def test_restore_replaces_the_touched_part_as_it_was(server):
+    now = RUNNING.replace("<remote-as>65002</remote-as>",
+                          "<remote-as>65002</remote-as><description>x</description>")
+    config = restore(server, now, ["router"])
+    (native,) = config
+    (router,) = native
+    assert router.tag == NS + "router" and router.get(OP) == "replace"
+    assert b"<description>" not in server.etree.tostring(router)
+    assert b"65002" in server.etree.tostring(router)
+
+
+def test_restore_leaves_alone_what_the_change_did_not_touch(server):
+    # Somebody else changed the hostname meanwhile; the unconfirmed change was to BGP.
+    now = RUNNING.replace("<hostname>xe1</hostname>", "<hostname>other</hostname>")
+    assert restore(server, now, ["router"]) is None
+    (native,) = restore(server, now, ["hostname"])
+    assert [(e.tag, e.text, e.get(OP)) for e in native] == [(NS + "hostname", "xe1", "replace")]
+
+
+def test_restore_removes_a_list_entry_that_was_not_there(server):
+    now = RUNNING.replace("<interface>", "<username><name>other</name></username><interface>")
+    (native,) = restore(server, now, ["username"])
+    gone, back = native
+    assert gone.get(OP) == "remove" and [e.text for e in gone] == ["other"]
+    assert back.get(OP) == "replace" and back[0].text == "holddown"
+
+
+def test_restore_removes_a_part_that_did_not_exist(server):
+    now = RUNNING.replace("<interface>", "<banner><motd>hi</motd></banner><interface>")
+    (native,) = restore(server, now, ["banner"])
+    assert [(e.tag, e.get(OP), len(e)) for e in native] == [(NS + "banner", "remove", 0)]
+
+
+def test_a_timed_commit_is_recorded_and_refuses_a_second(server, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setitem(server.DEVICES, "xe1", {"platform": "iosxe"})
+    config = server.config_element(BGP, server.PLATFORMS["iosxe"])
+    token = server._arm("xe1", config, RUNNING, 60)
+    record = server._record("xe1")
+    assert record["touched"] == [NS + "router"] and record["before"] == RUNNING
+    assert "unconfirmed change" in server.load_and_commit_config("xe1", BGP, dry_run=True)
+    server._forget("xe1", "another-token")
+    assert server._record("xe1") is not None
+    server._forget("xe1", token)
+    assert server._record("xe1") is None
+    assert "no confirmed commit is pending" in server.confirm_commit("xe1")
