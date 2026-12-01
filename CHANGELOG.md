@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/Jitter00/holddown/compare/v0.11.0...v0.11.1) (2026-12-01)
+
+
+### Bug fixes
+
+* try again when a router cannot be asked whether it rolled back ([d6cbd90](https://github.com/Jitter00/holddown/commit/d6cbd907b0f3f6c6ff795d90217e01aa7d03d3ed))
+
 ## [0.11.0](https://github.com/Jitter00/holddown/compare/v0.10.1...v0.11.0) (2026-12-01)
 
 
