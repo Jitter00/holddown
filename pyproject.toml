@@ -1,6 +1,6 @@
 [project]
 name = "holddown"
-version = "0.5.0"
+version = "0.6.0"
 description = "A change firewall between AI agents and network devices (proof of concept)"
 readme = "README.md"
 license = "MIT"
