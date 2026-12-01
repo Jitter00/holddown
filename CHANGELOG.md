@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/Jitter00/holddown/compare/v0.7.0...v0.8.0) (2026-12-01)
+
+
+### Features
+
+* hold a confirm until the BGP sessions are what the change means ([aa4549e](https://github.com/Jitter00/holddown/commit/aa4549e311ea6100143a72b89d1c6aa31eff09cb))
+
 ## [0.7.0](https://github.com/Jitter00/holddown/compare/v0.6.0...v0.7.0) (2026-12-01)
 
 
