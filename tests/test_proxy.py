@@ -130,13 +130,20 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
             look,                                                       # 5
             (policy.confirm, {a.router: case["prod"]}),                 # 6
             (policy.confirm, {a.router: case["prod"]}),                 # 7 nothing left
+            (policy.commit, {**change, **case["timer"]}),               # 8 the dry run is spent
         ]
 
     policy, session, calls, listed, results = run(case, steps)
-    assert [r.isError for r in results] == [True, False, True, False, True, False, False, True]
+    assert [r.isError for r in results] == [True, False, True, False, True, False,
+                                             False, True, True]
     for index, rule in ((0, "plan-first"), (2, "rollback-not-armed"),
                         (4, "check-before-confirm"), (7, "nothing-to-confirm")):
         assert f"({rule})" in results[index].content[0].text
+    assert "used up" not in results[0].content[0].text
+    assert "(plan-first)" in results[8].content[0].text and "used up" in results[8].content[0].text
+    # The dry run comes back as the upstream gave it, followed by what the commit will meet.
+    assert results[1].content[0].text == case["dry_run_reply"]
+    assert "without an approval" in results[1].content[-1].text
     # Only the allowed calls reached the upstream.
     assert [c[0] for c in calls] == [policy.commit, policy.commit, case["command_tool"],
                                      policy.confirm]

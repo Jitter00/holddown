@@ -43,13 +43,13 @@ To settle before building:
       In the bastion trial a single `show bgp summary` right after a restore still showed the
       peer in Active; a BGP change should need the session state the change was meant to
       produce before `confirm_commit` is accepted.
-- [ ] Say in the `plan-first` refusal that a dry run serves one commit, when the plan was
+- [x] Say in the `plan-first` refusal that a dry run serves one commit, when the plan was
       used up and not missing.
-- [ ] Say at the dry run what will happen at the commit. The proxy knows the findings as soon
+- [x] Say at the dry run what will happen at the commit. The proxy knows the findings as soon
       as the dry run returns, so its result can carry "this will be denied", "this will need
       approval" or "this can be committed". Today a change that can never go through (for
       example `system services`) passes its dry run without comment.
-- [ ] Give `deny-finding` a next step, as the other refusals have: the change has to be made
+- [x] Give `deny-finding` a next step, as the other refusals have: the change has to be made
       by a person, outside the agent.
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.

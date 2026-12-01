@@ -160,6 +160,30 @@ def undeclared(schema, args):
     return sorted(set(args) - set(schema.get("properties") or {}))
 
 
+NEXT_DENIED = ("a person has to make it, on the router. Do not retry it, reword it or split "
+               "it into smaller changes; tell the human what you wanted to change and why.")
+
+
+def forecast(policy, router, findings):
+    """What a commit of a change with these findings will meet, said at its dry run."""
+    a, label = policy.adapter, policy.label(router)
+    if label != "production":
+        return f"Holddown: {router} is {label}, so this change can be committed as it is."
+    what = ", ".join(findings) or "no change found"
+    denied = sorted(set(findings) & policy.deny_findings)
+    if denied:
+        return (f"Holddown: a commit of this change will be refused. It could cut management "
+                f"access to {router} ({', '.join(denied)}): {NEXT_DENIED}")
+    steps = (f"commit the identical change with {a.timer} (for example {a.timer_example}), "
+             f"check the result with a show command, then call {policy.confirm}")
+    if set(findings) <= policy.allow_findings:
+        return (f"Holddown: this change ({what}) can be committed on {router} without an "
+                f"approval. Next: {steps}.")
+    return (f"Holddown: a commit of this change ({what}) on {router} will need a human "
+            f"approval. Next: commit the identical change with {a.timer} (for example "
+            f"{a.timer_example}); the refusal will carry the request id to give the human.")
+
+
 def decide(policy, state, tool, args):
     """Verdict for one tool call. `state` is a holddown.state.Session."""
     if tool in policy.hidden:
@@ -217,6 +241,14 @@ def _commit(policy, state, args):
         return Verdict("allow", "lab", label=label, change_hash=digest)
 
     plan = state.plans.get(digest)
+    if plan is None and digest in state.used:
+        return Verdict("deny", "plan-first",
+                       f"{router} is production, and the dry run of this change was used up "
+                       f"by an earlier commit of it: a dry run serves one commit. Check with a "
+                       f"show command whether that commit is still in place; to make the "
+                       f"change again, dry-run it again (same {a.router} and {a.config} with "
+                       f"{a.dry_run}=true), then commit.",
+                       label, digest)
     if plan is None:
         return Verdict("deny", "plan-first",
                        f"{router} is production. Dry-run this exact change first "
@@ -227,7 +259,8 @@ def _commit(policy, state, args):
     if denied:
         return Verdict("deny", "deny-finding",
                        f"This change could cut management access to {router} "
-                       f"({', '.join(denied)}). It is not allowed through the agent.",
+                       f"({', '.join(denied)}). It is not allowed through the agent, with or "
+                       f"without approval: {NEXT_DENIED}",
                        label, digest, found)
     if not args.get(a.timer):
         return Verdict("deny", "rollback-not-armed",

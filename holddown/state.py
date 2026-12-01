@@ -44,6 +44,7 @@ class Session:
     plans: dict = field(default_factory=dict)      # change hash -> Plan
     pending: dict = field(default_factory=dict)    # router -> Pending
     requests: dict = field(default_factory=dict)   # change hash -> Request
+    used: set = field(default_factory=set)         # change hashes whose plan a commit used
 
     def expire(self, now=None):
         """Drop commits whose confirm timer has run out; return their routers."""

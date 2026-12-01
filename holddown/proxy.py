@@ -11,7 +11,7 @@ import secrets
 import time
 from pathlib import Path
 
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
@@ -165,6 +165,7 @@ def build(upstream, policy, session, source=None):
 
         result = await upstream.call_tool(name, args)
         text = _text(result)
+        content = list(result.content)
         failed = bool(result.isError) or text.lstrip().startswith(a.failure_prefixes)
 
         if name == policy.commit:
@@ -176,8 +177,12 @@ def build(upstream, policy, session, source=None):
                 session.plans[digest] = plan
                 st.audit("plan-recorded", router=router, hash=digest[:8],
                          findings=list(plan.findings))
+                # The findings are known now, so say now what the commit will meet.
+                content.append(types.TextContent(
+                    type="text", text=pol.forecast(policy, router, plan.findings)))
             elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
-                session.plans.pop(digest, None)
+                if session.plans.pop(digest, None) is not None:
+                    session.used.add(digest)
                 timer = args.get(a.timer)
                 if timer:
                     session.pending[router] = st.Pending(
@@ -199,8 +204,8 @@ def build(upstream, policy, session, source=None):
         # An upstream that declares an output schema also returns structured content, and
         # the agent's client checks the reply against that schema.
         if result.structuredContent is not None:
-            return result.content, result.structuredContent
-        return result.content
+            return content, result.structuredContent
+        return content
 
     return server
 

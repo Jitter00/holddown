@@ -87,6 +87,48 @@ def test_timer_expiry_clears_pending_and_blocks_a_late_confirm():
     assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx2"}).decision == "allow"
 
 
+@pytest.mark.parametrize("router,findings,expected", [
+    ("vsrx2", ("bgp",), "vsrx2 is lab, so this change can be committed as it is."),
+    ("vsrx1", ("description",), "can be committed on vsrx1 without an approval"),
+    ("vsrx1", (), "can be committed on vsrx1 without an approval"),
+    ("vsrx1", ("bgp",), "will need a human approval"),
+    ("vsrx1", ("bgp", "description"), "will need a human approval"),
+    ("vsrx1", ("bgp", "lockout"), "will be refused"),
+    ("unknown-router", ("lockout",), "a person has to make it"),
+])
+def test_the_dry_run_says_what_the_commit_will_meet(router, findings, expected):
+    text = pol.forecast(POLICY, router, findings)
+    assert text.startswith("Holddown: ") and expected in text
+
+
+def test_the_forecast_agrees_with_the_verdict_at_the_commit():
+    for text, diff, rule in ((DESC, DESC_DIFF, "allowlisted-change"),
+                             (BGP, BGP_DIFF, "approval-required"),
+                             ("delete system services ssh", SSH_DIFF, "deny-finding")):
+        session = planned("vsrx1", text, diff)
+        said = pol.forecast(POLICY, "vsrx1", JUNOS.findings(diff))
+        verdict = pol.decide(POLICY, session, "load_and_commit_config",
+                             commit("vsrx1", text, confirm_timeout_mins=5))
+        assert verdict.rule == rule
+        assert ("without an approval" in said) == (rule == "allowlisted-change")
+        assert ("human approval" in said) == (rule == "approval-required")
+        assert ("will be refused" in said) == (rule == "deny-finding")
+
+
+def test_refusals_say_what_to_do_next():
+    session = planned("vsrx1", "delete system services ssh", SSH_DIFF)
+    denied = pol.decide(POLICY, session, "load_and_commit_config",
+                        commit("vsrx1", "delete system services ssh", confirm_timeout_mins=5))
+    assert "a person has to make it" in denied.reason and "tell the human" in denied.reason
+    # A plan that a commit used up is told apart from one that was never made.
+    args = commit("vsrx1", DESC, confirm_timeout_mins=5)
+    never = pol.decide(POLICY, Session(), "load_and_commit_config", args)
+    spent = pol.decide(POLICY, Session(used={pol.change_hash(JUNOS, "vsrx1", args)}),
+                       "load_and_commit_config", args)
+    assert never.rule == spent.rule == "plan-first"
+    assert "used up" in spent.reason and "used up" not in never.reason
+
+
 COMMIT_SCHEMA = {"type": "object", "required": ["router_name", "config_text"],
                  "properties": {"router_name": {}, "config_text": {}, "config_format": {},
                                 "commit_comment": {}, "dry_run": {}, "confirm_timeout_mins": {},

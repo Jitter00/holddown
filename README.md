@@ -25,7 +25,8 @@ connected.
 On a router labelled production, a change goes through like this:
 
 1. **Dry run.** The agent must first dry-run the exact change. Holddown classifies the diff
-   the router reports, not what the agent says it is doing.
+   the router reports, not what the agent says it is doing, and adds to the dry run's result
+   what a commit will meet: it can go ahead, it needs an approval, or it will be refused.
 2. **Approval.** Anything beyond an allowlisted kind of change (an interface description, by
    default) needs a person to approve that diff, signed with their SSH key.
 3. **Rollback timer.** The commit must be a `commit confirmed`, so the router undoes it by
