@@ -104,6 +104,8 @@ def upstream_for(case, policy, calls):
     @server.call_tool(validate_input=False)
     async def call_tool(name, args):
         calls.append((name, args))
+        if name == policy.commit and case.get("delay"):
+            await asyncio.sleep(case["delay"])      # a router takes its time over a commit
         if name == policy.commit and args.get(a.dry_run):
             committed = any(n == policy.commit and not c.get(a.dry_run) for n, c in calls[:-1])
             text = case.get("later_dry_run_reply") if committed else None
@@ -668,3 +670,54 @@ def test_a_dry_run_serves_a_commit_from_a_later_connection_of_the_same_person(na
     # And it served one commit: a third connection has to dry-run again.
     _, _, third = connection(name, "alice", "commit")
     assert "(plan-first)" in third[0].content[0].text
+
+
+def two_agents_commit_at_once(name, delay):
+    """Alice's and Bob's agents, each through a proxy of its own, dry-run the case's change
+    and then commit it in the same instant. Returns the upstream calls and both results."""
+    case = {**CASES[name], "delay": delay}
+    policy, calls = pol.load(case["policy"]), []
+    a = policy.adapter
+    change = {a.router: case["prod"], a.config: case["config"]}
+
+    def session(user):
+        mine = (a.name, user)
+        return Session(user=user, pending=DiskPending(a.name),
+                       plans=DiskRecords("plans", mine, Plan, policy.plan_ttl),
+                       requests=DiskRecords("requests", mine, Request, policy.approval_ttl))
+
+    async def main():
+        async with (connect(upstream_for(case, policy, calls)) as first,
+                    connect(upstream_for(case, policy, calls)) as second,
+                    connect(proxy.build(first, policy, session("alice"))) as alice,
+                    connect(proxy.build(second, policy, session("bob"))) as bob):
+            for agent in (alice, bob):
+                await agent.call_tool(policy.commit, {**change, a.dry_run: True})
+            return await asyncio.gather(*(
+                agent.call_tool(policy.commit, {**change, **case["timer"]})
+                for agent in (alice, bob)))
+
+    return policy, calls, asyncio.run(main())
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_of_two_commits_in_the_same_instant_one_reaches_the_router(name):
+    policy, calls, results = two_agents_commit_at_once(name, delay=0.1)
+    a = policy.adapter
+    assert sorted(r.isError for r in results) == [False, True]
+    (refused,) = [r for r in results if r.isError]
+    assert "(unconfirmed-change-pending)" in refused.content[0].text
+    commits = [sent for tool, sent in calls if tool == policy.commit and not sent.get(a.dry_run)]
+    assert len(commits) == 1 and len(list_pending()) == 1
+
+
+def test_a_router_that_stays_reserved_is_reported_as_busy(monkeypatch):
+    monkeypatch.setattr(proxy.st, "RESERVE_WAIT", 0.2)
+    policy, calls, results = two_agents_commit_at_once("srlinux", delay=0.8)
+    (refused,) = [r for r in results if r.isError]
+    text = refused.content[0].text
+    assert "(router-busy)" in text and "Nothing was sent" in text
+    assert len([sent for tool, sent in calls
+                if tool == policy.commit and not sent.get("dry_run")]) == 1
+    denied = [e["rule"] for e in audit_events("decision") if e["verdict"] == "deny"]
+    assert denied == ["router-busy"]

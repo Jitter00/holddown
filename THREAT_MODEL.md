@@ -181,9 +181,11 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    `production.plan_ttl_minutes` (60 unless set). The copy of a request that a signature is
    checked against used to be in the proxy's memory and is now a file that only the
    proxy's user can write; whoever becomes that user could always forward calls
-   unchecked. Left: two commits on one router at the same instant both pass (the record
-   is written when the commit returns), and with no agent of that vendor connected nobody
-   looks at a router after a timer until one connects.
+   unchecked. Calls of the commit tool are
+   taken one at a time per router, across proxies, so a second commit is judged after the
+   first is on record. Left: with no agent of that vendor connected nobody looks at a
+   router after a timer until one connects; and all of this holds on one machine, between
+   proxies that share a state directory.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
    the reply to a commit carries the change list of that commit, and the proxy holds it
    against the diff of the dry run, which is what the rules and the approver judged. When

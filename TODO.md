@@ -23,8 +23,12 @@
 - [x] Unconfirmed commits recorded on disk, one file per router, so that one unconfirmed change
       per router holds across engineers. Only the agent of the person who committed can
       confirm. Run on srl1 on 2026-12-01 with separate proxy processes for two users.
-- [ ] Two commits on one router at the same instant both pass: the record is written when
-      the commit returns. Reserve the router before the commit is forwarded.
+- [x] Two commits on one router at the same instant both passed: the record was written
+      when the commit returned. Every call of the commit tool now holds a lock on its
+      router, across proxies. Run on srl1 on 2026-12-01: two proxy processes committed
+      within the same millisecond, one commit reached the router.
+- [ ] The lock and the records are files on one machine. Two bastions in front of the
+      same routers do not see each other's.
 - [ ] With commits on disk, a look after a timer still waits for the next call of an agent
       of that vendor. A timer unit or a `holddown sweep` run from cron would not.
 - [ ] Run the bastion installer again on the trial bastion and check the new `pending`

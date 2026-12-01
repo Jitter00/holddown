@@ -173,7 +173,9 @@ def build(upstream, policy, session, source=None):
         unconfirmed change. Another commit on a router can confirm a pending one, so the
         timer running out does not say that the change is gone."""
         try:
-            reply = await upstream.call_tool(policy.commit, {**pending.args, a.dry_run: True})
+            async with st.reserved(session.pending, router):    # not into an agent's commit
+                reply = await upstream.call_tool(policy.commit,
+                                                 {**pending.args, a.dry_run: True})
             state, note = pol.rollback_state(a, pending, _text(reply))
         except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
             state, note = "unclear", f"the dry run could not be made: {error}"
@@ -249,7 +251,25 @@ def build(upstream, policy, session, source=None):
         return [*content, *alerts]
 
     async def forward(name, args):
+        if name != policy.commit:
+            return await judged(name, args)
+        # One call of the commit tool per router at a time, from any proxy: the call is
+        # judged against the unconfirmed commits on record, and the one before it has to
+        # have written its own first.
+        router = str(args.get(a.router, ""))
+        try:
+            async with st.reserved(session.pending, router):
+                return await judged(name, args)
+        except st.Busy:
+            reason = (f"Another commit or dry run is being made on {router} right now, and "
+                      f"it has not finished within {st.RESERVE_WAIT} seconds. Nothing was "
+                      f"sent to {router}. Try the identical call again in a moment.")
+            st.audit("decision", tool=name, routers=[router], label=policy.label(router),
+                     verdict="deny", rule="router-busy", reason=reason, hash="", findings=[],
+                     command=None, dry_run=bool(args.get(a.dry_run)))
+            raise Refused(f"Holddown refused this call (router-busy). {reason}") from None
 
+    async def judged(name, args):
         verdict = pol.decide(policy, session, name, args)
         if not schemas:
             await upstream_tools()

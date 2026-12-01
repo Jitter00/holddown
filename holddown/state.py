@@ -1,4 +1,5 @@
 """Session state (in memory) and the approval and audit files (on disk)."""
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -8,6 +9,11 @@ import time
 from collections.abc import MutableMapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:         # not on Windows: no lock between proxies there
+    fcntl = None
 
 
 def state_dir():
@@ -261,6 +267,43 @@ def audit(event, **fields):
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
     return record
+
+
+class Busy(Exception):
+    """Another commit or dry run is being made on the router right now."""
+
+
+RESERVE_WAIT = 15   # seconds to wait for a router that another call has reserved
+
+
+@contextlib.asynccontextmanager
+async def reserved(pending, router):
+    """Hold a router for one call of the commit tool, across every proxy of its adapter.
+
+    A commit is judged, forwarded and then put on record as unconfirmed. Without this, a
+    second commit that arrives while the first is on its way to the router is judged
+    before that record exists, and both go through; on Junos the second confirms the first.
+    The lock is on a file next to the router's record, taken before the call is judged and
+    let go after the record is written. It goes when its process does. With the commits in
+    memory there is one connection and nothing to hold.
+    """
+    if fcntl is None or not isinstance(pending, DiskPending):
+        yield
+        return
+    lock = os.open(pending._path(router).with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o640)
+    try:
+        give_up = time.monotonic() + RESERVE_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= give_up:
+                    raise Busy(router) from None
+                await asyncio.sleep(0.2)
+        yield
+    finally:
+        os.close(lock)                  # which lets go of the lock
 
 
 def _approval_path(request_id):
