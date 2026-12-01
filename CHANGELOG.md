@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/Jitter00/holddown/compare/v0.10.1...v0.11.0) (2026-12-01)
+
+
+### Features
+
+* holddown sweep, to look at routers after a timer with no agent connected ([f88c6e5](https://github.com/Jitter00/holddown/commit/f88c6e58c340c34952050fbd4555e2ad43f7e89e))
+
 ## [0.10.1](https://github.com/Jitter00/holddown/compare/v0.10.0...v0.10.1) (2026-12-01)
 
 
