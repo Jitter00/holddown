@@ -111,7 +111,10 @@ def test_confirm_needs_a_look_first():
 
 def test_timer_expiry_clears_pending_and_blocks_a_late_confirm():
     session = Session(pending={"vsrx1": Pending("abc", time.time() - 1, checked=True)})
-    assert session.expire() == ["vsrx1"] and not session.pending
+    assert session.expire(grace=30) == {} and "vsrx1" in session.pending
+    late = pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx1"})
+    assert (late.decision, late.rule) == ("deny", "timer-ran-out")
+    assert list(session.expire()) == ["vsrx1"] and not session.pending
     assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx1"}).rule == "nothing-to-confirm"
     assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx2"}).decision == "allow"
 

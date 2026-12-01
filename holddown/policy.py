@@ -1,12 +1,13 @@
 """Policy: facts from policy.yaml, and decide().
 
-decide() is a pure function of the call, the policy and the session state. It never
+decide() is a pure function of the call, the policy, the session state and the clock. It never
 talks to a router or to a model. What differs per upstream server (argument names, reply
 texts, the diff classifier) comes from the policy's adapter: see holddown.adapters.
 """
 import hashlib
 import json
 import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +46,7 @@ class Policy:
     approval_ttl: int = 900       # seconds an approval request stays open
     four_eyes: bool = False       # the requester may not approve their own change
     break_glass: bool = False     # ... unless they say why, and that is logged
+    max_timer: int = 900          # longest rollback timer on a production router, seconds
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     raw: dict = field(default_factory=dict, repr=False)
 
@@ -109,6 +111,7 @@ def load(path=None):
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         four_eyes=approvals.get("four_eyes") is True,
         break_glass=approvals.get("break_glass") is True,
+        max_timer=60 * int(prod.get("max_timer_minutes", 15)),
         inventory=inv.load(raw.get("inventory")),
         raw=raw,
     )
@@ -208,6 +211,28 @@ def commit_differs(adapter, plan, committed, mgmt=()):
     return ""
 
 
+def rollback_state(adapter, pending, text):
+    """What a new dry run of a change says about its rollback, after its timer ran out:
+    "rolled-back", "still-in-place" or "unclear", and a note for the last one.
+
+    A change that is still on the router has nothing left to change; one that was rolled
+    back would change what it changed the first time.
+    """
+    def lines(diff):
+        return sorted(" ".join(line.split()) for line in diff.splitlines() if line.strip())
+    reply = text.lstrip()
+    if adapter.no_change and reply.startswith(adapter.no_change):
+        return "still-in-place", ""
+    if not reply.startswith(adapter.dry_run_ok):
+        return "unclear", f"the dry run failed: {reply[:200]}"
+    again = lines(adapter.diff_of(text))
+    if not again:
+        return "still-in-place", ""
+    if pending.diff is None or again == lines(pending.diff):
+        return "rolled-back", ""
+    return "unclear", "a dry run of the change now shows another diff than the first time"
+
+
 def routers_of(adapter, args):
     names = args.get(adapter.routers) if adapter.routers else None
     if isinstance(names, list):
@@ -298,6 +323,13 @@ def _confirm(policy, state, args):
                        f"Holddown has no change waiting to be confirmed on {router}. If a "
                        f"confirm timer ran out, the router should have rolled the change back: "
                        f"check with a show command and start again with a dry run.", label)
+    if time.time() >= pending.deadline:
+        return Verdict("deny", "timer-ran-out",
+                       f"The timer of the change on {router} has run out, so there is "
+                       f"nothing to confirm: {router} should be rolling it back. Holddown "
+                       f"will ask {router} whether it did and say so at a later call. To "
+                       f"make the change again, start with a dry run once that is known.",
+                       label, pending.change_hash)
     if pending.differs:
         return Verdict("deny", "commit-differs",
                        f"What {router} changed at the commit is not what the dry run showed "
@@ -362,6 +394,12 @@ def _commit(policy, state, args):
                        f"{a.timer_example}) so the router rolls back by itself if the change is "
                        f"not confirmed.",
                        label, digest, found)
+    if a.timer_seconds * args[a.timer] > policy.max_timer:
+        longest = policy.max_timer // a.timer_seconds
+        return Verdict("deny", "timer-too-long",
+                       f"{router} is production, where a change may stay unconfirmed for "
+                       f"{policy.max_timer // 60} minutes at most. Commit with {a.timer} of "
+                       f"{longest} or less.", label, digest, found)
     if set(found) <= policy.allow_findings:
         return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,
                        findings=found)

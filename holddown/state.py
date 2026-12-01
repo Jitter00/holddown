@@ -26,6 +26,8 @@ class Pending:
     deadline: float
     checked: bool = False
     differs: str = ""       # why what the router changed is not what the dry run showed
+    args: dict = field(default_factory=dict)    # the change, to dry-run it again later
+    diff: str | None = None                     # the diff of its dry run, if there was one
 
 
 @dataclass
@@ -33,6 +35,7 @@ class Request:
     """An approval request this proxy issued. Kept in memory so it cannot be edited on disk."""
     nonce: str
     requested_at: float
+    timer: int = 0          # seconds of the rollback timer the approver was shown
 
     @property
     def id(self):
@@ -47,11 +50,14 @@ class Session:
     requests: dict = field(default_factory=dict)   # change hash -> Request
     used: set = field(default_factory=set)         # change hashes whose plan a commit used
     user: str = ""                                 # who the agent works for (proxy --user)
+    alerts: list = field(default_factory=list)     # what to tell the agent at its next call
 
-    def expire(self, now=None):
-        """Drop commits whose confirm timer has run out; return their routers."""
+    def expire(self, grace=0, now=None):
+        """Drop commits whose confirm timer ran out `grace` seconds ago or longer; return
+        them by router. Until then the commit stays pending: the router's rollback can
+        come late, and nothing else should be committed on top of it."""
         now = now or time.time()
-        gone = [r for r, p in self.pending.items() if p.deadline <= now]
+        gone = {r: p for r, p in self.pending.items() if p.deadline + grace <= now}
         for router in gone:
             del self.pending[router]
         return gone

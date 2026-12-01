@@ -30,7 +30,7 @@ def _text(result):
     return "\n".join(c.text for c in result.content if getattr(c, "text", None))
 
 
-def _approval_gate(verdict, plan, session, policy):
+def _approval_gate(verdict, plan, session, policy, timer=0):
     """Turn an `ask` verdict into allow (signed approval, used once) or a refusal.
 
     The request's nonce, router and diff come from this proxy's memory, never from the
@@ -50,6 +50,12 @@ def _approval_gate(verdict, plan, session, policy):
     if request and now - request.requested_at > policy.approval_ttl:
         note = f"Request {request.id} lapsed without being used. "
         request = None
+    if request and timer > request.timer:
+        # The approver was shown how long the change can stay unconfirmed.
+        return result("deny", "timer-differs",
+                      f"Request {request.id} was made with a rollback timer of "
+                      f"{request.timer} seconds, and that is what the approver is shown. "
+                      f"Retry the identical call, with that timer or a shorter one.")
     if request:
         try:
             record = st.read_approval(request.id) or {}
@@ -104,13 +110,14 @@ def _approval_gate(verdict, plan, session, policy):
                               f"Do not retry it.")
 
     if request is None:
-        request = st.Request(secrets.token_hex(16), now)
+        request = st.Request(secrets.token_hex(16), now, timer)
         session.requests[digest] = request
         st.write_approval(request.id, {
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
             "label": verdict.label, "findings": list(verdict.findings),
             "requester": session.user, "four_eyes": policy.four_eyes,
+            "timer_seconds": timer,
             "diff": plan.diff, "config_text": plan.config_text})
         st.audit("approval-requested", request=request.id, hash=change, router=plan.router)
     who = ("Ask the human to have another approver" if policy.four_eyes
@@ -157,13 +164,60 @@ def build(upstream, policy, session, source=None):
         return [t for t in await upstream_tools()
                 if t.name in known and t.name not in policy.hidden]
 
+    watchers = set()    # tasks that wait for a timer to run out
+
+    async def rolled_back(router, pending):
+        """Ask the router, with a new dry run of the change, whether it rolled back an
+        unconfirmed change. Another commit on a router can confirm a pending one, so the
+        timer running out does not say that the change is gone."""
+        try:
+            reply = await upstream.call_tool(policy.commit, {**pending.args, a.dry_run: True})
+            state, note = pol.rollback_state(a, pending, _text(reply))
+        except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
+            state, note = "unclear", f"the dry run could not be made: {error}"
+        st.audit("timer-expired", router=router, hash=pending.change_hash[:8], state=state,
+                 note=note or {"rolled-back": "a dry run of the change shows its diff again",
+                               "still-in-place": "a dry run of the change changes nothing"
+                               }[state])
+        if state == "still-in-place":
+            session.alerts.append(
+                f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
+                f"{router} still holds the change: it was not rolled back. Something else "
+                f"made it permanent, without the check and the confirm. Tell the human "
+                f"now.")
+        elif state == "unclear":
+            session.alerts.append(
+                f"Holddown: the timer of the unconfirmed change on {router} ran out, and "
+                f"Holddown could not tell whether {router} rolled it back ({note}). Tell "
+                f"the human, and look at {router} with a show command.")
+
+    async def expire():
+        for router, pending in session.expire(a.rollback_grace).items():
+            await rolled_back(router, pending)
+
+    async def watch(router, pending):
+        """Look at the router when the timer has run out, also if the agent has gone
+        quiet by then."""
+        await asyncio.sleep(max(0, pending.deadline + a.rollback_grace - time.time()) + 1)
+        if session.pending.get(router) is pending:
+            await expire()
+
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         args = arguments or {}
         await refresh_inventory(policy, source)
-        for router in session.expire():
-            st.audit("timer-expired", router=router,
-                     note="unconfirmed change; the router was left to roll back by itself")
+        await expire()
+        alerts = [types.TextContent(type="text", text=alert) for alert in session.alerts]
+        session.alerts.clear()
+        try:
+            content = await forward(name, args)
+        except Refused as refusal:
+            raise Refused("\n\n".join([str(refusal), *(alert.text for alert in alerts)])) from None
+        if isinstance(content, tuple):
+            return [*content[0], *alerts], content[1]
+        return [*content, *alerts]
+
+    async def forward(name, args):
 
         verdict = pol.decide(policy, session, name, args)
         if not schemas:
@@ -178,7 +232,7 @@ def build(upstream, policy, session, source=None):
                 verdict.label, verdict.change_hash)
         if verdict.decision == "ask":
             verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
-                                     policy)
+                                     policy, a.timer_seconds * int(args.get(a.timer) or 0))
         routers = pol.routers_of(a, args)
         st.audit("decision", tool=name, routers=routers, label=verdict.label,
                  verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
@@ -216,8 +270,14 @@ def build(upstream, policy, session, source=None):
                                                  policy.mgmt(router))
                 timer = args.get(a.timer)
                 if timer:
-                    session.pending[router] = st.Pending(
-                        digest, time.time() + a.timer_seconds * int(timer), differs=differs)
+                    again = {key: args[key] for key in (a.router, a.config, a.format)
+                             if key and key in args}
+                    pending = session.pending[router] = st.Pending(
+                        digest, time.time() + a.timer_seconds * int(timer), differs=differs,
+                        args=again, diff=plan.diff if plan else None)
+                    task = asyncio.create_task(watch(router, pending))
+                    watchers.add(task)
+                    task.add_done_callback(watchers.discard)
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
                          request=verdict.request, approver=verdict.approver,
                          **{a.timer: timer})

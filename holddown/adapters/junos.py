@@ -102,6 +102,10 @@ ADAPTER = Adapter(
     failure_prefixes=("Error", "Failed", "Connection error", "An error occurred", "Router "),
     diff_of=diff_of,
     committed_diff=committed_diff,
+    # A 1-minute `commit confirmed` rolled back up to 109 seconds after the commit on a
+    # lab vSRX.
+    rollback_grace=75,
+    no_change=("No configuration changes detected",),
     findings=findings,
     command_banned=(),
     # Not save, append or tee, which write a file on the router, nor request, which sends

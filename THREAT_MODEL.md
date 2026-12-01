@@ -170,16 +170,23 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    against the diff of the dry run, which is what the rules and the approver judged. When
    they differ, or the reply has no list, `confirm_commit` is refused (`commit-differs`)
    and the router rolls back when its timer runs out. Until then the other change is on
-   the router, and the timer has no upper limit (gap 3). Both lists come from the
+   the router: at most the policy's `max_timer_minutes` (gap 3). Both lists come from the
    upstream, so this does not catch an upstream that lies twice. On `ios` the dry run's
    list is the server's forecast, so only the findings are compared: the commit may not
    hold a kind of change the dry run did not. On a lab router, or without a timer, a
    difference is logged and reported and nothing is undone. Plans do not expire.
-3. **The timer has no upper limit.** The agent picks its length, the approver is not shown
-   it, and the policy cannot cap it. A very long timer is a rollback in name only.
-4. **When a timer runs out, the rollback is assumed.** Holddown does not check the router.
-   On IOS XE 17.13 the router did not roll back a BGP change; the lab server now does it
-   itself, which works only while that machine is up.
+3. **The timer is the agent's choice, up to a limit.** Since 2026-12-01 the policy caps it
+   on production routers (`production.max_timer_minutes`, 15 unless set), the approver is
+   shown it, and a retry after the approval cannot use a longer one. The timer shown is
+   not part of what the approver signs.
+4. **A change that outlives its timer is reported, not undone.** When a timer has run out
+   the proxy dry-runs the change again: the first diff again means the router rolled back,
+   an empty diff means the change is still there (another session's commit confirms a
+   pending one on Junos). That is written to the audit log and said to the agent at its
+   next call, and nobody else is told. The look needs the proxy to be running: an agent
+   that disconnects before the timer takes it away. On IOS XE 17.13 the router did not
+   roll back a BGP change; the lab server does it itself, which works only while that
+   machine is up.
 5. **With `ios` the dry run is not the router's.** The lab server works out the changed
    lines; the router sees the change first at the commit.
 6. **The audit log can be edited on the bastion** by the `holddown` user and by every

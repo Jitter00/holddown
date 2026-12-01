@@ -30,8 +30,15 @@
 - [x] Reject unknown argument names (upstream accepts `config` as an alias for `config_text`,
       which Holddown does not hash).
 - [ ] Expire dry-run plans, as approval requests now do.
-- [ ] When a confirm timer runs out, check the router instead of assuming it rolled back:
-      another user's commit confirms a pending `commit confirmed`.
+- [x] When a confirm timer runs out, check the router instead of assuming it rolled back:
+      another user's commit confirms a pending `commit confirmed`. The proxy dry-runs the
+      change again and reports one that is still in place. Run on srl1 and vsrx1 on
+      2026-12-01, both ways.
+- [ ] Tell a person, not only the agent and the audit log, when a change outlived its
+      timer or a commit differed from its dry run (the same channel as for break-glass).
+- [ ] The look at the router after a timer dies with the proxy. It belongs with the
+      unconfirmed commits kept on disk (Multi-user).
+- [ ] Run the look after a timer on IOS, IOS XE and IOS XR.
 - [ ] Post-checks that mean something: today any `show` command satisfies look-before-confirm.
       In the bastion trial a single `show bgp summary` right after a restore still showed the
       peer in Active; a BGP change should need the session state the change was meant to
@@ -44,8 +51,10 @@
       example `system services`) passes its dry run without comment.
 - [x] Give `deny-finding` a next step, as the other refusals have: the change has to be made
       by a person, outside the agent.
-- [ ] An upper limit on the rollback timer, set in the policy; show the timer to the
-      approver. Today the agent picks any length.
+- [x] An upper limit on the rollback timer, set in the policy
+      (`production.max_timer_minutes`, 15 by default); the approver is shown the timer and
+      a retry cannot lengthen it.
+- [ ] Make the timer part of what the approver signs.
 - [x] After a commit, compare what the router changed with the diff of the dry run, on all
       adapters, and refuse to confirm when they differ, so that the router's timer takes
       the change back. Run on srl1 (a match, a difference and a reply without a list),

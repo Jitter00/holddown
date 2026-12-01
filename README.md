@@ -232,7 +232,9 @@ adapter.
   4. anything except an interface description needs `holddown approve`;
   5. `confirm_commit` is accepted only for a change the proxy saw committed, before its timer
      runs out, and after a `show` command has run on the router;
-  6. `confirm_commit` is refused when the change list in the commit's reply is not the one
+  6. the timer may not be longer than `production.max_timer_minutes` (15 unless set), and
+     the approver is shown it;
+  7. `confirm_commit` is refused when the change list in the commit's reply is not the one
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
      upstream did something else. The router then rolls back when the timer runs out.
 
@@ -467,8 +469,9 @@ Still needed for more than one engineer:
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
 - **Another user's commit confirms a pending change.** On Junos any commit confirms a pending
-  `commit confirmed`; Holddown does not detect that yet. SR Linux refuses other commits while
-  one is unconfirmed.
+  `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
+  change again, and reports a change that is still on the router to the agent and in the
+  audit log. SR Linux refuses other commits while one is unconfirmed.
 - **State is in memory.** Plans, approval requests and pending commits are lost when the proxy
   restarts, and are not shared between engineers.
 - **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed

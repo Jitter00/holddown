@@ -44,6 +44,7 @@ production:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`
+  # max_timer_minutes: 15         # longest rollback timer a commit may ask for
 
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
@@ -110,6 +111,9 @@ def _describe(record):
     if record.get("requester"):
         print(f"asked by  {record['requester']}'s agent"
               + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
+    if record.get("timer_seconds"):
+        print(f"timer     the router takes the change back after {record['timer_seconds']} "
+              f"seconds unless the agent confirms it")
     print("change the router reported in the dry run:\n")
     print("    " + record["diff"].replace("\n", "\n    ") + "\n")
 

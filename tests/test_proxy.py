@@ -1,5 +1,6 @@
 """The proxy end to end, against a stand-in upstream that replays each adapter's replies."""
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -92,8 +93,12 @@ def upstream_for(case, policy, calls):
     @server.call_tool(validate_input=False)
     async def call_tool(name, args):
         calls.append((name, args))
-        if name == policy.commit:
-            text = case["dry_run_reply"] if args.get(a.dry_run) else case["commit_reply"]
+        if name == policy.commit and args.get(a.dry_run):
+            committed = any(n == policy.commit and not c.get(a.dry_run) for n, c in calls[:-1])
+            text = case.get("later_dry_run_reply") if committed else None
+            text = text or case["dry_run_reply"]
+        elif name == policy.commit:
+            text = case["commit_reply"]
         elif name == policy.confirm:
             text = case["confirm_reply"]
         else:
@@ -308,3 +313,119 @@ def test_a_lab_router_is_told_but_nothing_is_held_back():
                                  "delete / system ssh-server mgmt"}, steps)
     assert not results[1].isError and not session.pending
     assert "committed without a timer" in results[1].content[-1].text
+
+
+def script(case, play, user=""):
+    """Like run(), for a test that has to do something between two calls: `play` is a
+    coroutine function that is given the agent's session and the policy."""
+    policy, session, calls = pol.load(case["policy"]), Session(user=user), []
+
+    async def main():
+        async with connect(upstream_for(case, policy, calls)) as upstream:
+            async with connect(proxy.build(upstream, policy, session)) as agent:
+                return await play(agent, policy)
+
+    return policy, session, calls, asyncio.run(main())
+
+
+def audit_events(event):
+    lines = (state_dir() / "audit.jsonl").read_text().splitlines()
+    return [record for record in map(json.loads, lines) if record["event"] == event]
+
+
+def until_the_timer_is_out(name, monkeypatch, later_dry_run_reply=None, wait=None):
+    """Dry-run and commit the case's change, let the timer run out, then run a show
+    command. Returns the session, the upstream calls and the results of the three calls."""
+    case = {**CASES[name], "later_dry_run_reply": later_dry_run_reply}
+    clock = [1000.0]
+    monkeypatch.setattr(proxy.time, "time", lambda: clock[0])
+
+    async def play(agent, policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        results = [await agent.call_tool(policy.commit, {**change, a.dry_run: True}),
+                   await agent.call_tool(policy.commit, {**change, **case["timer"]})]
+        clock[0] += case["seconds"] + (a.rollback_grace if wait is None else wait)
+        results.append(await agent.call_tool(
+            case["command_tool"], {a.router: case["prod"], a.command: case["show"]}))
+        results.append(await agent.call_tool(policy.confirm, {a.router: case["prod"]}))
+        return results
+
+    policy, session, calls, results = script(case, play)
+    return policy, session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_when_a_timer_runs_out_the_router_is_asked_whether_it_rolled_back(name, monkeypatch):
+    policy, session, calls, results = until_the_timer_is_out(name, monkeypatch)
+    a = policy.adapter
+    # The proxy made a second dry run of the change by itself; its diff was the first one's.
+    dry_runs = [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit]
+    assert dry_runs == [True, False, True]
+    assert [e["state"] for e in audit_events("timer-expired")] == ["rolled-back"]
+    assert not results[2].isError and len(results[2].content) == 1 and not session.pending
+    assert "(nothing-to-confirm)" in results[3].content[0].text
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_change_that_outlived_its_timer_is_reported(name, monkeypatch):
+    # A dry run of the change now finds nothing to change: the router still holds it.
+    nothing = ("No configuration changes detected" if name == "junos" else
+               CASES[name]["dry_run_reply"].split("Changes:")[0] + "Changes:\n")
+    _, session, _, results = until_the_timer_is_out(name, monkeypatch, nothing)
+    assert [e["state"] for e in audit_events("timer-expired")] == ["still-in-place"]
+    assert "was not rolled back" in results[2].content[-1].text
+    assert not results[2].isError and not session.pending and not session.alerts
+
+
+def test_a_rollback_that_cannot_be_seen_is_reported_as_unclear(monkeypatch):
+    other = CASES["srlinux"]["dry_run_reply"] + "\ninsert / interface ethernet-1/2 description x"
+    _, _, _, results = until_the_timer_is_out("srlinux", monkeypatch, other)
+    assert [e["state"] for e in audit_events("timer-expired")] == ["unclear"]
+    assert "could not tell" in results[2].content[-1].text
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_between_the_timer_and_the_look_nothing_is_confirmed_or_committed(name, monkeypatch):
+    # One second after the timer: the router may not have rolled back yet.
+    policy, session, calls, results = until_the_timer_is_out(name, monkeypatch, wait=1)
+    assert "(timer-ran-out)" in results[3].content[0].text
+    assert CASES[name]["prod"] in session.pending and not audit_events("timer-expired")
+    assert [c[0] for c in calls].count(policy.confirm) == 0
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_timer_longer_than_the_policy_allows_is_refused(name):
+    case = CASES[name]
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        long = {a.timer: policy.max_timer // a.timer_seconds + 1}
+        return [(policy.commit, {**change, a.dry_run: True}), (policy.commit, {**change, **long})]
+
+    _, session, calls, _, results = run(case, steps)
+    assert "(timer-too-long)" in results[1].content[0].text
+    assert len(calls) == 1 and not session.pending
+
+
+def test_the_approver_is_shown_the_timer_and_a_retry_cannot_lengthen_it():
+    bgp = "set protocols bgp group EBGP neighbor 10.0.1.2 shutdown"
+    case = {**CASES["junos"], "config": bgp,
+            "dry_run_reply": "Dry run: commit check passed on vsrx1.\nChanges:\n"
+                             "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      shutdown;"}
+
+    def steps(policy):
+        change = {"router_name": "vsrx1", "config_text": bgp}
+        return [(policy.commit, {**change, "dry_run": True}),
+                (policy.commit, {**change, "confirm_timeout_mins": 2}),
+                (policy.commit, {**change, "confirm_timeout_mins": 10}),
+                (policy.commit, {**change, "confirm_timeout_mins": 1})]
+
+    _, session, _, _, results = run(case, steps)
+    assert "(approval-required)" in results[1].content[0].text
+    assert "(timer-differs)" in results[2].content[0].text
+    assert "(approval-required)" in results[3].content[0].text
+    (request,) = session.requests.values()
+    record = json.loads((state_dir() / "approvals" / f"{request.id}.json").read_text())
+    assert record["timer_seconds"] == request.timer == 120

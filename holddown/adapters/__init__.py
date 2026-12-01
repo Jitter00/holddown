@@ -61,6 +61,11 @@ class Adapter:
     # the two lists can differ line by line for one and the same change. They are then
     # compared by their findings.
     predicted_diff: bool = False
+    # Seconds after a timer ran out before the router is asked whether it rolled back.
+    rollback_grace: int = 30
+    # How a dry-run reply starts when the upstream found nothing to change, where that is
+    # not a reply of the dry_run_ok kind with an empty diff.
+    no_change: tuple = ()
     # Keywords that make a show command write, clear or disturb something. Refused in full
     # and cut short.
     command_keywords: tuple = ()
