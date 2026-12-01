@@ -403,7 +403,16 @@ It creates the `holddown` user and the `holddown-approvers` group and lays the f
 | `/etc/holddown/allowed_signers` | approvers' signing keys | root |
 | `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`), the proxy's own record of dry runs and approval requests (`plans/`, `requests/`) | `holddown`, and approvers for approvals and the audit log |
 
-Running it again upgrades the program and leaves the policy, signers and state alone. Then:
+Running it again upgrades the program and leaves the policy, signers and state alone.
+
+It also schedules `holddown sweep` once a minute, as the `holddown` user, with a systemd
+timer (`holddown-sweep.timer`). When the timer of an unconfirmed commit has run out, a
+proxy asks the router at an agent's next call whether it rolled back; the sweep asks when
+no agent is connected. It starts an upstream server only when there is a router to look
+at, writes what it finds to the audit log, tells whoever the policy's `notify` section
+names, and exits with an error when a change was not rolled back, so that
+`systemctl --failed` shows it. Without systemd the installer says so: run
+`/usr/local/bin/holddown-sweep-all` from cron instead. Then:
 
 1. **Upstream server.** Install junos-mcp-server under the `holddown` user (apply
    `patches/` if the routers run Junos 20.4), with its device list and a router login key

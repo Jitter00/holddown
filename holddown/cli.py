@@ -271,6 +271,19 @@ def cmd_log(args):
             print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
 
 
+def cmd_sweep(_):
+    from . import proxy
+    states, waiting = asyncio.run(proxy.sweep())
+    for router, state in sorted(states.items()):
+        print(f"{router}: {state}")
+    if not states and sys.stdout.isatty():
+        print(f"nothing to look at ({waiting} unconfirmed commit(s) with time left)")
+    # A change that is still there, or that could not be seen, fails the run, so that cron
+    # or systemd shows it. The audit log and the notifications have it either way.
+    if any(state != "rolled-back" for state in states.values()):
+        raise SystemExit(1)
+
+
 def cmd_notify_test(args):
     notifier = pol.load().notify
     if notifier is None:
@@ -322,6 +335,9 @@ def main():
     p.set_defaults(fn=cmd_allow_signer)
     sub.add_parser("notify-test", help="send a test message to where the policy's notify "
                                        "section points").set_defaults(fn=cmd_notify_test)
+    sub.add_parser("sweep", help="look at the routers whose unconfirmed commits have outlived "
+                                 "their timers (for cron or a systemd timer)"
+                   ).set_defaults(fn=cmd_sweep)
     p = sub.add_parser("log", help="decision trail")
     p.add_argument("-n", type=int, default=40)
     p.set_defaults(fn=cmd_log)

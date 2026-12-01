@@ -32,7 +32,10 @@ def _plain(value, limit=200):
 def notice(record):
     """(name, text) for an audit record that a person should hear of, else None."""
     event, get = record.get("event"), lambda key: _plain(record.get(key, "?"))
-    whose = f" by {get('user')}'s agent" if record.get("user") else ""
+    # The commit's owner where the record names one: after a timer, the proxy that looks
+    # at the router is not always the one that made the commit.
+    owner = record.get("owner", record.get("user"))
+    whose = f" by {_plain(owner)}'s agent" if owner else ""
     if event == "break-glass":
         return "break-glass", (
             f"Holddown: break-glass on {get('router')}. {get('approver')} approved a change "

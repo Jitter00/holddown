@@ -29,8 +29,14 @@
       within the same millisecond, one commit reached the router.
 - [ ] The lock and the records are files on one machine. Two bastions in front of the
       same routers do not see each other's.
-- [ ] With commits on disk, a look after a timer still waits for the next call of an agent
-      of that vendor. A timer unit or a `holddown sweep` run from cron would not.
+- [x] With commits on disk, a look after a timer still waited for the next call of an agent
+      of that vendor. `holddown sweep` does it with no agent connected; the bastion
+      installer schedules it once a minute with a systemd timer. The command was run on
+      srl1 on 2026-12-01 (a change that rolled back, and one accepted behind the proxy).
+- [ ] The systemd timer was written and checked with `systemd-analyze verify`, not
+      installed: run the installer on the bastion and see a sweep in the journal.
+- [ ] A look that could not be made is reported as unclear and its record is gone. Keep
+      the record and try again a few times first.
 - [ ] Run the bastion installer again on the trial bastion and check the new `pending`
       folder's owner and mode, and that the sticky bit on the state folder does not get
       in an approver's way.

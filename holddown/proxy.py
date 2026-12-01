@@ -131,6 +131,60 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
                   f"refusal. You cannot approve it yourself.")
 
 
+async def rolled_back(upstream, policy, session, router, pending):
+    """Ask the router, with a new dry run of the change, whether it rolled back an
+    unconfirmed change; returns "rolled-back", "still-in-place" or "unclear". Another commit
+    on a router can confirm a pending one, so the timer running out does not say that the
+    change is gone."""
+    a = policy.adapter
+    try:
+        async with st.reserved(session.pending, router):    # not into an agent's commit
+            reply = await upstream.call_tool(policy.commit, {**pending.args, a.dry_run: True})
+        state, note = pol.rollback_state(a, pending, _text(reply))
+    except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
+        state, note = "unclear", f"the dry run could not be made: {error}"
+    session.notices.append(st.audit(
+        "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
+        owner=pending.user,
+        note=note or {"rolled-back": "a dry run of the change shows its diff again",
+                      "still-in-place": "a dry run of the change changes nothing"}[state]))
+    if state == "still-in-place":
+        session.alerts.append(
+            f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
+            f"{router} still holds the change: it was not rolled back. Something else "
+            f"made it permanent, without the check and the confirm. Tell the human "
+            f"now.")
+    elif state == "unclear":
+        session.alerts.append(
+            f"Holddown: the timer of the unconfirmed change on {router} ran out, and "
+            f"Holddown could not tell whether {router} rolled it back ({note}). Tell "
+            f"the human, and look at {router} with a show command.")
+    return state
+
+
+async def look_after_timers(upstream, policy, session):
+    """Look at every router whose unconfirmed commit has outlived its timer and the grace
+    period, tell who has to be told, and return {router: state}."""
+    states = {}
+    for router, pending in session.expire(policy.adapter.rollback_grace).items():
+        states[router] = await rolled_back(upstream, policy, session, router, pending)
+    await tell_people(policy, session)
+    return states
+
+
+async def tell_people(policy, session):
+    """Send the notices that have come up to whoever the policy names. What was sent, and
+    what could not be, goes to the audit log."""
+    notices, session.notices[:] = list(session.notices), []
+    for record in notices if policy.notify else ():
+        sent = await policy.notify.send(record)
+        if sent:
+            name, errors = sent
+            st.audit("notify-failed" if errors else "notified", notice=name,
+                     router=record.get("router"), **({"note": "; ".join(errors)}
+                                                     if errors else {}))
+
+
 async def refresh_inventory(policy, source):
     """Read the inventory again if it is due. A failure is logged and leaves every router
     production until a later read succeeds."""
@@ -168,33 +222,6 @@ def build(upstream, policy, session, source=None):
 
     watchers = set()    # tasks that wait for a timer to run out
 
-    async def rolled_back(router, pending):
-        """Ask the router, with a new dry run of the change, whether it rolled back an
-        unconfirmed change. Another commit on a router can confirm a pending one, so the
-        timer running out does not say that the change is gone."""
-        try:
-            async with st.reserved(session.pending, router):    # not into an agent's commit
-                reply = await upstream.call_tool(policy.commit,
-                                                 {**pending.args, a.dry_run: True})
-            state, note = pol.rollback_state(a, pending, _text(reply))
-        except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
-            state, note = "unclear", f"the dry run could not be made: {error}"
-        session.notices.append(st.audit(
-            "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
-            note=note or {"rolled-back": "a dry run of the change shows its diff again",
-                          "still-in-place": "a dry run of the change changes nothing"}[state]))
-        if state == "still-in-place":
-            session.alerts.append(
-                f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
-                f"{router} still holds the change: it was not rolled back. Something else "
-                f"made it permanent, without the check and the confirm. Tell the human "
-                f"now.")
-        elif state == "unclear":
-            session.alerts.append(
-                f"Holddown: the timer of the unconfirmed change on {router} ran out, and "
-                f"Holddown could not tell whether {router} rolled it back ({note}). Tell "
-                f"the human, and look at {router} with a show command.")
-
     async def bgp_sessions(router):
         """{neighbour: Established} on a router, read with the adapter's own command; None
         when that cannot be done."""
@@ -209,21 +236,10 @@ def build(upstream, policy, session, source=None):
         return a.bgp_states(text)
 
     async def expire():
-        for router, pending in session.expire(a.rollback_grace).items():
-            await rolled_back(router, pending)
-        await tell()
+        return await look_after_timers(upstream, policy, session)
 
     async def tell():
-        """Send the notices that have come up to whoever the policy names. What was sent,
-        and what could not be, goes to the audit log."""
-        notices, session.notices[:] = list(session.notices), []
-        for record in notices if policy.notify else ():
-            sent = await policy.notify.send(record)
-            if sent:
-                name, errors = sent
-                st.audit("notify-failed" if errors else "notified", notice=name,
-                         router=record.get("router"), **({"note": "; ".join(errors)}
-                                                         if errors else {}))
+        await tell_people(policy, session)
 
     async def watch(router, pending):
         """Look at the router when the timer has run out, also if the agent has gone
@@ -392,6 +408,40 @@ def build(upstream, policy, session, source=None):
     return server
 
 
+def upstream_command(policy):
+    """How to start the policy's upstream server, and the function that expands ~ in its
+    paths."""
+    up = policy.upstream
+    expand = lambda value: str(Path(value).expanduser()) if value.startswith("~") else value  # noqa: E731
+    params = StdioServerParameters(
+        command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
+        cwd=expand(up["cwd"]) if up.get("cwd") else None,
+        env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
+    return params, expand
+
+
+async def sweep():
+    """`holddown sweep`: look at the routers whose unconfirmed commits have outlived their
+    timers, with no agent connected. Meant for cron or a systemd timer, once a minute, as
+    the user the proxies run as. Returns (states, waiting): what was found per router, and
+    how many unconfirmed commits still have time."""
+    policy = pol.load()
+    st.context["by"] = "sweep"
+    session = st.Session(pending=st.DiskPending(policy.adapter.name))
+    grace, now = policy.adapter.rollback_grace, time.time()
+    due = [router for router, held in session.pending.items() if held.deadline + grace <= now]
+    if not due:
+        return {}, len(session.pending)     # the usual case: the upstream is not started
+    params, _ = upstream_command(policy)
+    async with contextlib.AsyncExitStack() as stack:
+        errlog = stack.enter_context(open(st.state_dir() / "upstream.log", "a"))
+        read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
+        upstream = await stack.enter_async_context(ClientSession(read, write))
+        await upstream.initialize()
+        states = await look_after_timers(upstream, policy, session)
+    return states, len(session.pending)
+
+
 USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 
 
@@ -404,12 +454,7 @@ async def run(user=""):
                          "who the agent works for: holddown proxy --user NAME")
     if user:
         st.context["user"] = user
-    up = policy.upstream
-    expand = lambda value: str(Path(value).expanduser()) if value.startswith("~") else value  # noqa: E731
-    params = StdioServerParameters(
-        command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
-        cwd=expand(up["cwd"]) if up.get("cwd") else None,
-        env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
+    params, expand = upstream_command(policy)
     async with contextlib.AsyncExitStack() as stack:
         errlog = stack.enter_context(open(st.state_dir() / "upstream.log", "a"))
         read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))

@@ -90,9 +90,53 @@ chmod +t /var/lib/holddown
 [ -e /var/lib/holddown/audit.jsonl ] \
     || install -o holddown -g holddown-approvers -m 660 /dev/null /var/lib/holddown/audit.jsonl
 
+# Sweep: once a minute, look at the routers whose unconfirmed commits have outlived their
+# timers. A proxy does that at an agent's next call; this does it when no agent is connected.
+cat > /usr/local/bin/holddown-sweep-all <<'EOF'
+#!/bin/sh
+# Run by holddown-sweep.timer as the holddown user: one sweep per policy.
+umask 007
+status=0
+for policy in /etc/holddown/*.yaml; do
+    HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
+        /opt/holddown/venv/bin/holddown sweep || status=1
+done
+exit $status
+EOF
+chmod 755 /usr/local/bin/holddown-sweep-all
+SWEEP="not scheduled: run /usr/local/bin/holddown-sweep-all once a minute as holddown (cron)"
+if [ -d /run/systemd/system ]; then
+    cat > /etc/systemd/system/holddown-sweep.service <<'EOF'
+[Unit]
+Description=Holddown: look at routers whose unconfirmed commits outlived their timers
+
+[Service]
+Type=oneshot
+User=holddown
+ExecStart=/usr/local/bin/holddown-sweep-all
+EOF
+    cat > /etc/systemd/system/holddown-sweep.timer <<'EOF'
+[Unit]
+Description=Holddown: sweep once a minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+EOF
+    systemctl daemon-reload
+    if systemctl enable --quiet --now holddown-sweep.timer; then
+        SWEEP="holddown-sweep.timer, once a minute (systemctl list-timers holddown-sweep.timer)"
+    fi
+fi
+
 echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: //p') installed."
 if [ "${NEW_POLICY:-0}" = 1 ]; then
     echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
 fi
 echo "Proxy commands for agent keys:$EXTRA"
+echo "Sweep: $SWEEP"
 echo "Next steps are in the README, under 'Bastion install'."

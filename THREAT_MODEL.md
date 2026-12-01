@@ -183,9 +183,11 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    proxy's user can write; whoever becomes that user could always forward calls
    unchecked. Calls of the commit tool are
    taken one at a time per router, across proxies, so a second commit is judged after the
-   first is on record. Left: with no agent of that vendor connected nobody looks at a
-   router after a timer until one connects; and all of this holds on one machine, between
-   proxies that share a state directory.
+   first is on record. With no agent connected, `holddown sweep`
+   looks at a router after a timer, where it is scheduled (the bastion installer does
+   that). Left: all of this holds on one machine, between proxies that share a state
+   directory; and a look that could not be made (the upstream would not start) is
+   reported as unclear, once, and not tried again.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
    the reply to a commit carries the change list of that commit, and the proxy holds it
    against the diff of the dry run, which is what the rules and the approver judged. When
