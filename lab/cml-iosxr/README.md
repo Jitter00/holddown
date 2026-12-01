@@ -124,6 +124,10 @@ Found on IOS XRv 9000, IOS XR 7.11.1, while building this:
   `show clock<CR>show ...` ran both. Holddown refuses a command that holds anything but
   printable ASCII.
 
+The reply to a commit ends with the change list of that commit, worked out under the same
+lock as the commit. Holddown holds it against the dry run's and refuses to confirm when
+they differ. Run on xr1 with matching lists only.
+
 ## Limits
 
 - **`MgmtEth...` interfaces are taken to be the management interfaces.** On routers managed

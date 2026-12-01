@@ -9,7 +9,7 @@ from mcp.shared.memory import create_connected_server_and_client_session as conn
 
 from holddown import policy as pol
 from holddown import proxy
-from holddown.state import Session
+from holddown.state import Session, state_dir
 
 HERE = Path(__file__).parent
 CASES = {
@@ -19,7 +19,10 @@ CASES = {
         config="set interfaces ge-0/0/0 description to-vsrx2",
         dry_run_reply="Dry run: commit check passed on vsrx1.\nChanges:\n"
                       "[edit interfaces ge-0/0/0]\n+   description to-vsrx2;",
-        commit_reply="Configuration successfully loaded and committed on vsrx1",
+        commit_reply="Configuration successfully loaded and committed on vsrx1. Changes:\n"
+                     "[edit interfaces ge-0/0/0]\n+   description to-vsrx2;\n\n\u23f3 Commit "
+                     "is pending confirmation: vsrx1 will automatically roll back in 1 "
+                     "minute(s) unless confirm_commit is called for it.",
         confirm_reply="Pending commit on vsrx1 confirmed"),
     "srlinux": dict(
         policy=HERE.parent / "lab" / "srlinux" / "policy.yaml", prod="srl1",
@@ -29,7 +32,8 @@ CASES = {
         dry_run_reply="Dry run: commit validate passed on srl1.\nChanges:\n"
                       'insert / interface ethernet-1/1 description "to srl2"',
         commit_reply="Configuration committed on srl1. It rolls back by itself in 90 seconds "
-                     "unless confirm_commit is called.",
+                     "unless confirm_commit is called.\nChanges:\n"
+                     'insert / interface ethernet-1/1 description "to srl2"',
         confirm_reply="Commit confirmed on srl1."),
     "ios": dict(
         policy=HERE.parent / "lab" / "cml" / "policy.yaml", prod="ios1",
@@ -39,7 +43,9 @@ CASES = {
         dry_run_reply="Dry run: changes worked out on ios1; the router has not checked the "
                       "syntax.\nChanges:\n+ interface Ethernet0/1 / description to ios2",
         commit_reply="Configuration committed on ios1. The router restores the previous "
-                     "configuration by itself in 2 minutes unless confirm_commit is called.",
+                     "configuration by itself in 2 minutes unless confirm_commit is called.\n"
+                     "Changes:\n- interface Ethernet0/1 / description old\n"
+                     "+ interface Ethernet0/1 / description to ios2",
         confirm_reply="Commit confirmed on ios1."),
     "iosxe": dict(
         policy=HERE.parent / "lab" / "cml-iosxe" / "policy.yaml", prod="xe1",
@@ -51,7 +57,8 @@ CASES = {
         dry_run_reply="Dry run: validated by xe1.\nChanges:\n"
                       "+ interface GigabitEthernet[2] description = to xe2",
         commit_reply="Configuration committed on xe1. The router restores the previous "
-                     "configuration by itself in 120 seconds unless confirm_commit is called.",
+                     "configuration by itself in 120 seconds unless confirm_commit is called.\n"
+                     "Changes:\n+ interface GigabitEthernet[2] description = to xe2",
         confirm_reply="Commit confirmed on xe1."),
     "iosxr": dict(
         policy=HERE.parent / "lab" / "cml-iosxr" / "policy.yaml", prod="xr1",
@@ -63,7 +70,9 @@ CASES = {
         dry_run_reply="Dry run: validated by xr1.\nChanges:\n"
                       "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2",
         commit_reply="Configuration committed on xr1. The router restores the previous "
-                     "configuration by itself in 120 seconds unless confirm_commit is called.",
+                     "configuration by itself in 120 seconds unless confirm_commit is called.\n"
+                     "Changes:\n"
+                     "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2",
         confirm_reply="Commit confirmed on xr1."),
 }
 
@@ -225,3 +234,77 @@ def test_structured_output_is_passed_through():
 
     result = asyncio.run(main())
     assert not result.isError and result.structuredContent == {"result": "srl1, srl2"}
+
+
+def commit_then_confirm(name, commit_reply):
+    """Dry-run the case's change, commit it with the upstream answering `commit_reply`, look,
+    and try to confirm."""
+    case = {**CASES[name], "commit_reply": commit_reply}
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]}),
+                (case["command_tool"], {a.router: case["prod"], a.command: case["show"]}),
+                (policy.confirm, {a.router: case["prod"]})]
+
+    _, session, calls, _, results = run(case, steps)
+    return case, session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_commit_that_changed_something_else_is_not_confirmed(name):
+    reply = CASES[name]["commit_reply"]
+    # The same reply, with a second change in its list that the dry run did not show.
+    extra = {"junos": "\n[edit system services]\n-    ssh;",
+             "srlinux": "\ndelete / system ssh-server mgmt",
+             "ios": "\n- ip ssh version 2",
+             "iosxe": "\n- ip ssh version = 2",
+             "iosxr": "\n- ssh server v2"}[name]
+    head, mark, tail = reply.partition("\n\n\u23f3")
+    case, session, calls, results = commit_then_confirm(name, head + extra + mark + tail)
+    assert [r.isError for r in results] == [False, False, False, True]
+    assert "not what the dry run showed" in results[1].content[-1].text
+    assert "(commit-differs)" in results[3].content[0].text
+    # The confirm never reached the upstream, and the change stays pending until its timer.
+    assert [c[0] for c in calls][-1] == case["command_tool"]
+    assert session.pending[case["prod"]].differs
+    log = (state_dir() / "audit.jsonl").read_text()
+    assert '"event": "commit-differs"' in log
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_commit_reply_without_a_change_list_is_not_confirmed(name):
+    reply = CASES[name]["commit_reply"].split("Changes:")[0]
+    _, session, _, results = commit_then_confirm(name, reply)
+    assert "(commit-differs)" in results[3].content[0].text
+    assert "does not say what changed" in results[3].content[0].text
+
+
+def test_on_ios_the_lists_may_differ_in_lines_but_not_in_findings():
+    # The dry run's list is the server's forecast; the commit's is read back from the router.
+    reply = CASES["ios"]["commit_reply"].split("Changes:")[0]
+    _, _, _, same = commit_then_confirm(
+        "ios", reply + "Changes:\n- interface Ethernet0/1 / description another\n"
+                       "+ interface Ethernet0/1 / description to ios2")
+    assert not same[3].isError
+    _, _, _, more = commit_then_confirm(
+        "ios", reply + "Changes:\n+ interface Ethernet0/1 / description to ios2\n"
+                       "+ interface Ethernet0/1 / shutdown")
+    assert "(commit-differs)" in more[3].content[0].text
+
+
+def test_a_lab_router_is_told_but_nothing_is_held_back():
+    case = CASES["srlinux"]
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: "srl2", a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}), (policy.commit, change)]
+
+    _, session, _, _, results = run(
+        {**case, "commit_reply": "Configuration committed on srl2.\nChanges:\n"
+                                 "delete / system ssh-server mgmt"}, steps)
+    assert not results[1].isError and not session.pending
+    assert "committed without a timer" in results[1].content[-1].text

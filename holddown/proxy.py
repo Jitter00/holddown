@@ -209,15 +209,29 @@ def build(upstream, policy, session, source=None):
                 content.append(types.TextContent(
                     type="text", text=pol.forecast(policy, router, plan.findings)))
             elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
-                if session.plans.pop(digest, None) is not None:
+                plan, differs = session.plans.pop(digest, None), ""
+                if plan is not None:
                     session.used.add(digest)
+                    differs = pol.commit_differs(a, plan, a.committed_diff(text),
+                                                 policy.mgmt(router))
                 timer = args.get(a.timer)
                 if timer:
                     session.pending[router] = st.Pending(
-                        digest, time.time() + a.timer_seconds * int(timer))
+                        digest, time.time() + a.timer_seconds * int(timer), differs=differs)
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
                          request=verdict.request, approver=verdict.approver,
                          **{a.timer: timer})
+                if differs:
+                    # The rules and the approver judged the dry run's diff. This is not it.
+                    st.audit("commit-differs", router=router, hash=digest[:8], note=differs,
+                             planned=plan.diff, committed=a.committed_diff(text))
+                    after = (f"Holddown will not confirm it, and {router} rolls back by "
+                             f"itself when the timer runs out." if timer else
+                             f"It was committed without a timer, so it stays on {router}.")
+                    content.append(types.TextContent(type="text", text=(
+                        f"Holddown: what {router} changed is not what the dry run showed "
+                        f"({differs}). {after} Tell the human; do not commit again before "
+                        f"they have looked.")))
         elif name in policy.command and not failed:
             for router in routers:
                 if router in session.pending and not session.pending[router].checked:

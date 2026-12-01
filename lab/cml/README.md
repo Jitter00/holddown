@@ -123,6 +123,12 @@ Found on IOL, IOS XE 17.12.1, while building this:
 - **Every timed change leaves a file in the archive** (`unix:rollback-<time>-<n>`); IOS keeps
   the last 10.
 
+The reply to a commit ends with what the router changed: the server reads the running
+configuration before the first line goes in and after the last, and lists what differs.
+The dry run's list is a forecast, so the two can differ line by line (a new description
+also removes the old one); Holddown compares their findings and refuses to confirm when
+the commit holds a kind of change the dry run did not. Run on ios1 with a match only.
+
 ## Limits
 
 - **The dry run cannot be trusted as far as on the other vendors.** It shows which lines are

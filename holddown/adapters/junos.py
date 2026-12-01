@@ -30,6 +30,14 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
+def committed_diff(commit_text):
+    """The diff inside the reply to a commit, without the reminder that follows it when
+    the commit has to be confirmed."""
+    if "Changes:" not in commit_text:
+        return None
+    return commit_text.split("Changes:", 1)[1].split("\n\n\u23f3", 1)[0].strip()
+
+
 # What `show | compare` writes in front of a statement that was switched off or on, or
 # protected, without its text changing.
 MARKER = re.compile(r"^(?:(?:inactive|active|protect|unprotect): )+")
@@ -93,6 +101,7 @@ ADAPTER = Adapter(
     confirm_ok="Pending commit on",
     failure_prefixes=("Error", "Failed", "Connection error", "An error occurred", "Router "),
     diff_of=diff_of,
+    committed_diff=committed_diff,
     findings=findings,
     command_banned=(),
     # Not save, append or tee, which write a file on the router, nor request, which sends

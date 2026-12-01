@@ -75,6 +75,12 @@ device's diff and a confirmed commit. It applies no rules: connected directly, i
 it is given. It sends the login over plain HTTP, which is how containerlab sets the routers up;
 set `"scheme": "https"` in `devices.json` for anything else.
 
+The reply to a commit ends with the `diff flat` taken in the committing session, right
+before the commit. Holddown holds it against the diff of the dry run and refuses to confirm
+when they differ. On srl1 a change of two descriptions, one of which was made by hand
+between the dry run and the commit, was committed, not confirmed, and rolled back by the
+router after its 30 seconds. `diff flat` does not show the value a setting had before.
+
 ## How SR Linux behaved
 
 Found on SR Linux 26.7.2 while building this:

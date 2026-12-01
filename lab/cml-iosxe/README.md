@@ -116,6 +116,10 @@ was left alone, and a confirmed change was not touched. `watchdog.log`, in
 The server applies no rules: connected directly, it commits what it is given. It does not
 check the routers' host keys.
 
+The reply to a commit ends with the change list of that commit, worked out under the same
+lock as the commit. Holddown holds it against the dry run's and refuses to confirm when
+they differ. This was run on IOS XR, not on IOS XE.
+
 ## How IOS XE behaved
 
 Found on Catalyst 8000V, IOS XE 17.13.1, while building this:

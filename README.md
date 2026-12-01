@@ -231,7 +231,10 @@ adapter.
   3. anything touching management access is denied;
   4. anything except an interface description needs `holddown approve`;
   5. `confirm_commit` is accepted only for a change the proxy saw committed, before its timer
-     runs out, and after a `show` command has run on the router.
+     runs out, and after a `show` command has run on the router;
+  6. `confirm_commit` is refused when the change list in the commit's reply is not the one
+     of the dry run (`commit-differs`): the router's configuration moved in between, or the
+     upstream did something else. The router then rolls back when the timer runs out.
 
 Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
 `allowed_signers` (see [Approval setup](#approval-setup)); state in

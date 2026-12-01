@@ -205,3 +205,14 @@ def test_the_server_refuses_what_the_adapter_refuses(server):
         assert IOS.config_problem(text)
         with pytest.raises(ValueError):
             server.changes(text, RUNNING)
+
+
+def test_the_server_reads_back_what_a_commit_changed(server):
+    after = RUNNING.replace(" description to ios2", " description new").replace(
+        " neighbor 10.0.1.2 remote-as 65002\n", "")
+    after = "Building configuration...\n\nCurrent configuration : 999 bytes\n" + after
+    assert server.changed(RUNNING, after) == [
+        "- interface Ethernet0/1 / description to ios2",
+        "- router bgp 65001 / neighbor 10.0.1.2 remote-as 65002",
+        "+ interface Ethernet0/1 / description new"]
+    assert server.changed(RUNNING, RUNNING) == []

@@ -113,6 +113,21 @@ def changes(config_text, running_text):
     return lines
 
 
+def changed(before_text, after_text):
+    """What differs between two copies of the running configuration, in the form of the
+    dry run's change list. Unlike that list, this is what the router did."""
+    before, after = tree(_settled(before_text)), tree(_settled(after_text))
+    old, new = set(before), set(after)
+    return (["- " + " / ".join(path) for path in before if path not in new]
+            + ["+ " + " / ".join(path) for path in after if path not in old])
+
+
+def _settled(running_text):
+    """The running configuration without the lines that change by themselves."""
+    return "\n".join(line for line in running_text.splitlines() if not line.startswith(
+        ("Building configuration", "Current configuration", "ntp clock-period")))
+
+
 @mcp.tool()
 def get_router_list() -> str:
     """List the names of the routers this server can reach."""
@@ -163,6 +178,7 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
             return (f"Dry run: changes worked out on {router_name}; the router has not "
                     f"checked the syntax.{note}\nChanges:\n{diff}")
         timed = confirm_timeout_mins > 0
+        before = router.run("show running-config")
         opened = router.run(
             f"configure terminal revert timer {confirm_timeout_mins if timed else SAFETY_MINS}",
             expect=ANY_PROMPT)
@@ -179,13 +195,16 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
                         f"{out.strip() or 'it left configuration mode'}. The whole change was "
                         f"taken back. {undo.strip()}")
         router.run("end")
+        # Read back, since IOS has no candidate to compare: what the router holds now
+        # against what it held before the first line went in.
+        diff = "\n".join(changed(before, router.run("show running-config")))
         if timed:
             return (f"Configuration committed on {router_name}. The router restores the "
                     f"previous configuration by itself in {confirm_timeout_mins} minutes "
-                    f"unless confirm_commit is called.")
+                    f"unless confirm_commit is called.\nChanges:\n{diff}")
         router.run("configure confirm")
         router.run("write memory")
-        return f"Configuration committed on {router_name}."
+        return f"Configuration committed on {router_name}.\nChanges:\n{diff}"
 
 
 @mcp.tool()

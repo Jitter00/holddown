@@ -76,6 +76,12 @@ def _config_lines(config_text):
     return lines
 
 
+def _diff(outputs):
+    """The lines of a `diff flat` among what a session printed."""
+    return "\n".join(line for line in "\n".join(outputs).splitlines()
+                     if line.startswith(("insert / ", "delete / ")))
+
+
 @mcp.tool()
 def get_router_list() -> str:
     """List the names of the routers this server can reach."""
@@ -114,20 +120,23 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
     lines = _config_lines(config_text)
     if dry_run:
         out = cli(router_name, [*OPEN, *lines, "commit validate", "diff flat", "discard now"])
-        diff = "\n".join(line for line in "\n".join(out).splitlines()
-                         if line.startswith(("insert / ", "delete / ")))
+        diff = _diff(out)
         note = "" if diff else " The configuration already holds this: nothing would change."
         return f"Dry run: commit validate passed on {router_name}.{note}\nChanges:\n{diff}"
+    # The diff is asked for in the session that commits, right before the commit: it is
+    # what this commit changes, which a caller can hold against the diff of its dry run.
     if confirm_timeout_secs > 0:
-        out = cli(router_name, [*OPEN, *lines, f"commit confirmed timeout {confirm_timeout_secs}"])
+        out = cli(router_name, [*OPEN, *lines, "diff flat",
+                                f"commit confirmed timeout {confirm_timeout_secs}"])
         if "Commit confirmed" not in "\n".join(out):
             return f"Nothing to commit on {router_name}: {' '.join(out).strip()}"
         return (f"Configuration committed on {router_name}. It rolls back by itself in "
-                f"{confirm_timeout_secs} seconds unless confirm_commit is called.")
-    out = cli(router_name, [*OPEN, *lines, "commit now"])
-    if "have been committed" not in "\n".join(out):
+                f"{confirm_timeout_secs} seconds unless confirm_commit is called.\n"
+                f"Changes:\n{_diff(out)}")
+    out = cli(router_name, [*OPEN, *lines, "diff flat", "commit now"])
+    if "have been committed" not in out[-1]:
         return f"Nothing to commit on {router_name}: {' '.join(out).strip()}"
-    return f"Configuration committed on {router_name}."
+    return f"Configuration committed on {router_name}.\nChanges:\n{_diff(out)}"
 
 
 @mcp.tool()

@@ -446,31 +446,33 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
                     session.edit_config(target="candidate", config=config,
                                         error_option="rollback-on-error")
                     session.validate(source="candidate")
+                    # Worked out under the lock for a commit as well: it is what this
+                    # commit changes, which a caller can hold against its dry run.
+                    before = session.get_config("running", _filter(platform)).data_xml
+                    diff = "\n".join(changes(
+                        before, session.get_config("candidate", _filter(platform)).data_xml,
+                        platform))
                     if dry_run:
-                        diff = "\n".join(changes(
-                            session.get_config("running", _filter(platform)).data_xml,
-                            session.get_config("candidate", _filter(platform)).data_xml,
-                            platform))
                         note = ("" if diff else
                                 " The configuration already holds this: nothing would change.")
                         return (f"Dry run: validated by {router_name}.{note}\nChanges:\n{diff}")
                     if confirm_timeout_secs > 0:
                         if own:
-                            before = session.get_config("running", _filter(platform)).data_xml
                             token = _arm(router_name, config, before, confirm_timeout_secs)
                         session.commit(confirmed=True, timeout=str(confirm_timeout_secs),
                                        persist=PERSIST)
                         token = None            # committed: the watchdog has work to do
                         return (f"Configuration committed on {router_name}. The router "
                                 f"restores the previous configuration by itself in "
-                                f"{confirm_timeout_secs} seconds unless confirm_commit is called.")
+                                f"{confirm_timeout_secs} seconds unless confirm_commit is called."
+                                f"\nChanges:\n{diff}")
                     session.commit()
                 finally:
                     session.discard_changes()
                     if token:                   # the commit did not happen
                         _forget(router_name, token)
             _save(session, platform)
-            return f"Configuration committed on {router_name}."
+            return f"Configuration committed on {router_name}.\nChanges:\n{diff}"
         except RPCError as error:
             return f"Error on {router_name}: {_complaint(error)}"
 

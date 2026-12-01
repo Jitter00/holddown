@@ -53,6 +53,14 @@ class Adapter:
     # commands have no pipe that this adapter lets through (see command_banned). A dict
     # gives, for each of those words, the options (words starting with a dash) it may take.
     pipes: tuple | dict | None = None
+    # The change list inside the reply to a commit, or None when the reply has none. The
+    # proxy compares it with the diff of the dry run.
+    committed_diff: Callable[[str], str | None] = lambda text: (
+        text.split("Changes:", 1)[1].strip() if "Changes:" in text else None)
+    # True where the dry run's diff is worked out by the upstream and not by the router, so
+    # the two lists can differ line by line for one and the same change. They are then
+    # compared by their findings.
+    predicted_diff: bool = False
     # Keywords that make a show command write, clear or disturb something. Refused in full
     # and cut short.
     command_keywords: tuple = ()

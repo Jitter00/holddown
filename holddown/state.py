@@ -25,6 +25,7 @@ class Pending:
     change_hash: str
     deadline: float
     checked: bool = False
+    differs: str = ""       # why what the router changed is not what the dry run showed
 
 
 @dataclass

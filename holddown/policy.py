@@ -187,6 +187,27 @@ def command_allowed(policy, command):
     return any(text == p or text.startswith(p + " ") for p in policy.allow_prefixes)
 
 
+def commit_differs(adapter, plan, committed, mgmt=()):
+    """Why the change a commit made is not the change its dry run showed, or "".
+
+    The router is asked twice what a change does: at the dry run, which is what the rules
+    and the approver judged, and at the commit. The configuration can move in between, and
+    an upstream can do something else than it said.
+    """
+    if committed is None:
+        return "the reply to the commit does not say what changed"
+    if adapter.predicted_diff:
+        extra = sorted(set(adapter.findings(committed, mgmt)) - set(plan.findings))
+        return f"the router's change holds what the dry run did not: {', '.join(extra)}" \
+            if extra else ""
+
+    def lines(diff):
+        return sorted(" ".join(line.split()) for line in diff.splitlines() if line.strip())
+    if lines(committed) != lines(plan.diff):
+        return "the change list of the commit is not the change list of the dry run"
+    return ""
+
+
 def routers_of(adapter, args):
     names = args.get(adapter.routers) if adapter.routers else None
     if isinstance(names, list):
@@ -277,6 +298,13 @@ def _confirm(policy, state, args):
                        f"Holddown has no change waiting to be confirmed on {router}. If a "
                        f"confirm timer ran out, the router should have rolled the change back: "
                        f"check with a show command and start again with a dry run.", label)
+    if pending.differs:
+        return Verdict("deny", "commit-differs",
+                       f"What {router} changed at the commit is not what the dry run showed "
+                       f"({pending.differs}), so Holddown will not confirm it. {router} "
+                       f"rolls back by itself when the timer runs out. Tell the human; do "
+                       f"not commit again before they have looked.",
+                       label, pending.change_hash)
     if not pending.checked:
         return Verdict("deny", "check-before-confirm",
                        f"Check the result first: run a show command on {router} (for example "

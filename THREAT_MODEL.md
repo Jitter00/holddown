@@ -165,9 +165,16 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    starts clean: the "one unconfirmed change per router" and "check before confirm" rules do
    not hold across connections. On Junos, where any later commit confirms a pending one,
    that lets an unconfirmed change be made permanent without the check (not tried).
-2. **Nobody compares what was committed with what was approved.** The diff is taken at the
-   dry run. If the router's configuration changes between the dry run and the commit, the
-   same text can do something else, and Holddown does not look. Plans do not expire.
+2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
+   the reply to a commit carries the change list of that commit, and the proxy holds it
+   against the diff of the dry run, which is what the rules and the approver judged. When
+   they differ, or the reply has no list, `confirm_commit` is refused (`commit-differs`)
+   and the router rolls back when its timer runs out. Until then the other change is on
+   the router, and the timer has no upper limit (gap 3). Both lists come from the
+   upstream, so this does not catch an upstream that lies twice. On `ios` the dry run's
+   list is the server's forecast, so only the findings are compared: the commit may not
+   hold a kind of change the dry run did not. On a lab router, or without a timer, a
+   difference is logged and reported and nothing is undone. Plans do not expire.
 3. **The timer has no upper limit.** The agent picks its length, the approver is not shown
    it, and the policy cannot cap it. A very long timer is a rollback in name only.
 4. **When a timer runs out, the rollback is assumed.** Holddown does not check the router.

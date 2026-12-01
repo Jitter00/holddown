@@ -138,6 +138,7 @@ ADAPTER = Adapter(
     confirm_ok="Commit confirmed on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
+    predicted_diff=True,
     findings=findings,
     command_banned=("|",),
     command_keywords=KEYWORDS,

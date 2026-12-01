@@ -46,8 +46,16 @@
       by a person, outside the agent.
 - [ ] An upper limit on the rollback timer, set in the policy; show the timer to the
       approver. Today the agent picks any length.
-- [ ] After a commit, compare what the router changed with the diff of the dry run (all
-      adapters, not only `ios`), and take the change back when they differ.
+- [x] After a commit, compare what the router changed with the diff of the dry run, on all
+      adapters, and refuse to confirm when they differ, so that the router's timer takes
+      the change back. Run on srl1 (a match, a difference and a reply without a list),
+      vsrx1, xr1 and ios1 (a match each) on 2026-12-01.
+- [ ] Undo a commit that differs at once, not at the end of its timer. Needs a way to roll
+      back through each upstream; junos-mcp-server has none.
+- [ ] Run the comparison on IOS XE, and a commit that differs on Junos, IOS and IOS XR; only
+      SR Linux saw a real difference.
+- [ ] The bastion's copies of the lab servers reply to a commit without a change list until
+      they are upgraded, and every confirm there is refused until then.
 - [x] Go through each vendor's command syntax for ways a `show` command can write or change
       something. Done on lab routers on 2026-12-01 for SR Linux, IOS XE and IOS XR: a
       carriage return ran a second command on all three, and each had show commands or
@@ -74,8 +82,6 @@
 - [ ] Run a dry run of one change per new lockout pattern on each lab router: the patterns
       were written from the configuration syntax, and the path names in the IOS XE and
       IOS XR change lists were not checked against a router.
-- [ ] Every firewall filter and access list is a lockout now. Decide whether that should be
-      a finding of its own (`filter`) that a policy can put under approval instead.
 
 ## Bastion
 
@@ -127,8 +133,9 @@
 - [ ] The IOS XE watchdog dies with its machine. A rollback the router itself holds (an
       EEM applet or `configure replace` armed on the router) would not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
-- [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
-      dry run's change list, and take the change back when they differ.
+- [x] On IOS, compare what the router changed with the dry run's change list. The server
+      reads the running configuration before and after a commit and replies with what
+      differs; the proxy compares the findings, since the dry run's list is a forecast.
 - [ ] Several upstreams behind one proxy; today a proxy guards one server, so two vendors
       means two proxies.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
