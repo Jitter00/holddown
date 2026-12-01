@@ -71,7 +71,15 @@ rejects.
 On 2026-12-01, on a bastion with a script standing in for
 the approver (a key registered for the test): a BGP change on xe1 was approved, committed
 with the timer, checked and confirmed, twice, and each approval could be used once only.
-Not done here: an approved change left to roll back (prompt 5).
+
+**Prompt 5 fails on this image for a BGP change.** On 2026-12-01 an approved BGP change
+(a neighbour description on xe1) was committed with a 60-second timer and left alone: after
+the timer it was still in the running configuration. It was reproduced with nothing sent to
+the router during the timer. The router's log shows why: a change under `router bgp` puts
+IOS XE's NETCONF service into "running configuration sync needed", and when the timer runs
+out the router synchronises its data store from the running configuration instead of
+restoring the old one. `cancel-commit` answers `ok` and leaves the change in place too. An
+interface description, which needs no such sync, was rolled back on 2026-11-30.
 
 ## The server
 
@@ -118,6 +126,9 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
 
 ## Limits
 
+- **The rollback timer cannot be relied on for every change** on IOS XE 17.13: see above. A
+  BGP change that is not confirmed stays. Holddown still wants the timer, the check and the
+  confirm, but on this platform they do not undo such a change; a person has to.
 - **XML is more work for the agent than command lines**, and the element names have to match
   the model exactly. Reading the part to change with `get_config` first avoids most errors.
 - **`GigabitEthernet1` is taken to be the management interface**, as in this lab. On routers

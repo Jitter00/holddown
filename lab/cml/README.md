@@ -69,7 +69,8 @@ left to run out, a timed commit with a confirm, and a line the router rejects.
 On 2026-12-01, on a bastion with a script standing in for
 the approver (a key registered for the test): a BGP change on ios1 was approved, committed
 with the timer, checked and confirmed, twice, and each approval could be used once only.
-Not done here: an approved change left to roll back (prompt 5).
+An approved change left alone (prompt 5), with a one-minute timer: ios1 took it back by itself
+and a late confirm was refused.
 
 ## The server
 

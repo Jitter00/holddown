@@ -99,6 +99,10 @@ To settle before building:
       next to the server's comparison.
 - [x] Approve a request end to end in the IOS and IOS XE labs; it was done in the IOS XR lab,
       with a script standing in for the approver.
+- [ ] **IOS XE does not roll back an unconfirmed BGP change** (17.13, NETCONF confirmed
+      commit; found 2026-12-01, see `lab/cml-iosxe/README.md`). Find which changes are
+      affected, and give the `iosxe` lab server a rollback that works for them: its own
+      check when the timer runs out, restoring the configuration it read before the commit.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] On IOS, compare what the router changed (the archive's diff after the commit) with the
       dry run's change list, and take the change back when they differ.
@@ -106,6 +110,8 @@ To settle before building:
       means two proxies.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
       that Holddown is not only guarding this repository's own lab server there.
+- [x] An approved change left to roll back in the IOS and IOS XE labs: undone on IOS,
+      not undone on IOS XE (the item above).
 - [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with
       Junos but was only exercised there.
 - [x] A commit and confirm on the vSRX lab with the adapter code; after the refactor only show

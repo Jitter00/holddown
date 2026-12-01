@@ -415,6 +415,9 @@ Still needed for more than one engineer:
   the lab server, the router does not check the syntax until the commit, and what the router
   then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not
   have this limit.
+- **With the `iosxe` adapter the rollback timer does not undo every change.** On IOS XE
+  17.13 an unconfirmed BGP change stayed after its timer ran out (see
+  `lab/cml-iosxe/README.md`). Holddown does not yet check the router when a timer runs out.
 - **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout covers the management interface and a few `system` paths, not
