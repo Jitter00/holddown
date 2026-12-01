@@ -94,7 +94,10 @@ def test_when_the_source_fails_every_router_is_production():
 
     assert asyncio.run(again()) is False
     assert "not answering" in inventory.error
-    assert inventory.label("xe2") == "production" and inventory.facts == {}
+    assert inventory.label("xe2") == "production" and inventory.label("xe1") == "production"
+    # The management interfaces last read still count: forgetting them would lift a protection.
+    assert inventory.mgmt("xe2") == ("GigabitEthernet1", "GigabitEthernet4")
+    assert inventory.mgmt("never-seen") is None
 
 
 def test_staleness():

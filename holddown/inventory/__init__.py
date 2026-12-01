@@ -72,14 +72,17 @@ class Inventory:
         return known.mgmt if known and known.mgmt else None
 
     async def refresh(self, client, now=None):
-        """Fetch the facts again. On failure the old ones are dropped, not kept: a router
-        that was moved to production while the source was unreachable must not stay lab."""
+        """Fetch the facts again. On failure every router becomes production, whatever it
+        was: one that was moved to production while the source was unreachable must not
+        stay lab. The management interfaces last read are kept, since forgetting them
+        would lift a protection."""
         self.fetched_at = now or time.time()
         try:
             self.facts = await self.source.fetch(client, self.settings, self.environment())
             self.error = ""
         except Exception as error:  # noqa: BLE001  any failure means "unknown", never "lab"
-            self.facts = {}
+            self.facts = {name: Facts("production", known.mgmt)
+                          for name, known in self.facts.items()}
             self.error = f"{type(error).__name__}: {error}"
         return not self.error
 

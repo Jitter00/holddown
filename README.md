@@ -266,8 +266,10 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
 - **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
   inventory does not know is production. So is one with no environment tag, or with two.
 - **If the inventory cannot be read, every router is production** until a later read
-  succeeds. Old answers are not kept: a router moved to production while the source was down
-  must not stay lab. The audit log records `inventory-loaded` and `inventory-unavailable`.
+  succeeds. Old labels are not kept: a router moved to production while the source was down
+  must not stay lab. The management interfaces last read are kept, because forgetting them
+  would lift a protection. The audit log records `inventory-loaded` and
+  `inventory-unavailable`.
 - **Named management interfaces replace the assumption** in the three Cisco adapters. On Junos
   and SR Linux they are added to `fxp0` and `mgmt0`.
 - **The agent cannot reach the inventory's server.** The proxy lists and forwards the
