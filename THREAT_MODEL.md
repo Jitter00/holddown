@@ -171,11 +171,15 @@ with `ios`), are allowed.
 
 These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
 
-1. **A new connection forgets.** Plans, approval requests and unconfirmed commits live in
-   the memory of one proxy process. An agent that reconnects, or a second engineer's agent,
-   starts clean: the "one unconfirmed change per router" and "check before confirm" rules do
-   not hold across connections. On Junos, where any later commit confirms a pending one,
-   that lets an unconfirmed change be made permanent without the check (not tried).
+1. **A new connection forgets plans and approval requests, not unconfirmed commits.** Since
+   2026-12-01 an unconfirmed commit is a file in the state directory, one per router. A
+   second engineer's agent cannot commit or dry-run on that router, only the agent of the
+   person who made the commit can confirm it, a reconnect still owes the look, and when
+   the timer has run out whichever proxy of that vendor gets a call next looks at the
+   router. Left: two commits on one router at the same instant both pass (the file is
+   written when the commit returns); with no agent of that vendor connected, nobody looks
+   until one connects; and dry-run plans and approval requests are still in the memory
+   of one proxy, so a dropped connection means a new dry run and a new approval.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01
    the reply to a commit carries the change list of that commit, and the proxy holds it
    against the diff of the dry run, which is what the rules and the approver judged. When

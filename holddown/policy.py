@@ -336,6 +336,10 @@ def decide(policy, state, tool, args):
     return Verdict("deny", "unknown-tool", f"{tool} is not in the Holddown catalogue.")
 
 
+def _whose(user):
+    return f"{user}'s agent" if user else "another agent connection"
+
+
 def _confirm(policy, state, args):
     a = policy.adapter
     router = args.get(a.router, "")
@@ -348,6 +352,13 @@ def _confirm(policy, state, args):
                        f"Holddown has no change waiting to be confirmed on {router}. If a "
                        f"confirm timer ran out, the router should have rolled the change back: "
                        f"check with a show command and start again with a dry run.", label)
+    if pending.user != state.user:
+        left = max(0, int(pending.deadline - time.time()))
+        return Verdict("deny", "not-yours",
+                       f"The unconfirmed change on {router} was made by "
+                       f"{_whose(pending.user)}, and only that agent can confirm it. "
+                       f"{router} rolls it back by itself in {left} seconds if it does not.",
+                       label, pending.change_hash)
     if time.time() >= pending.deadline:
         return Verdict("deny", "timer-ran-out",
                        f"The timer of the change on {router} has run out, so there is "
@@ -381,7 +392,14 @@ def _commit(policy, state, args):
         problem = f"{a.comment} may not contain '{TAG}': Holddown writes that tag itself."
     if problem:
         return Verdict("deny", "bad-argument", problem, label, digest)
-    if router in state.pending:
+    held = state.pending.get(router)
+    if held is not None and held.user != state.user:
+        return Verdict("deny", "unconfirmed-change-pending",
+                       f"{router} has an unconfirmed change, made by {_whose(held.user)}. "
+                       f"Nothing else is committed or dry-run on {router} until that change "
+                       f"is confirmed or rolled back and Holddown has looked at the router; "
+                       f"try again in a few minutes.", label, digest)
+    if held is not None:
         return Verdict("deny", "unconfirmed-change-pending",
                        f"{router} has an unconfirmed change. A new commit or dry run would "
                        f"confirm it. Check it and call {policy.confirm}, or wait for it to roll "

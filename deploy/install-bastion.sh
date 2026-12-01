@@ -82,6 +82,11 @@ fi
 
 # State: the proxy owns it; approvers may write approvals and append to the audit log
 install -d -o holddown -g holddown-approvers -m 2770 /var/lib/holddown /var/lib/holddown/approvals
+# Unconfirmed commits: approvers may read them (`holddown pending`), only the proxy writes.
+install -d -o holddown -g holddown-approvers -m 2750 /var/lib/holddown/pending
+# Sticky: an approver can add files to the state directory, not rename or remove the
+# proxy's (the audit log, the list of unconfirmed commits).
+chmod +t /var/lib/holddown
 [ -e /var/lib/holddown/audit.jsonl ] \
     || install -o holddown -g holddown-approvers -m 660 /dev/null /var/lib/holddown/audit.jsonl
 

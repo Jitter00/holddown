@@ -227,7 +227,8 @@ def build(upstream, policy, session, source=None):
         """Look at the router when the timer has run out, also if the agent has gone
         quiet by then."""
         await asyncio.sleep(max(0, pending.deadline + a.rollback_grace - time.time()) + 1)
-        if session.pending.get(router) is pending:
+        now = session.pending.get(router)
+        if now is not None and now.token == pending.token:
             await expire()
 
     @server.call_tool(validate_input=False)
@@ -329,7 +330,7 @@ def build(upstream, policy, session, source=None):
                     pending = session.pending[router] = st.Pending(
                         digest, time.time() + a.timer_seconds * int(timer), differs=differs,
                         args=again, diff=plan.diff if plan else None,
-                        bgp_before=before, expect=expect, wide=wide)
+                        bgp_before=before, expect=expect, wide=wide, user=session.user)
                     task = asyncio.create_task(watch(router, pending))
                     watchers.add(task)
                     task.add_done_callback(watchers.discard)
@@ -350,8 +351,10 @@ def build(upstream, policy, session, source=None):
                         f"they have looked.")))
         elif name in policy.command and not failed:
             for router in routers:
-                if router in session.pending and not session.pending[router].checked:
-                    session.pending[router].checked = True
+                waiting = session.pending.get(router)
+                if waiting and not waiting.checked and waiting.user == session.user:
+                    waiting.checked = True
+                    session.pending[router] = waiting      # written back: it may be on disk
                     st.audit("post-check", router=router, command=args.get(a.command))
         elif name == policy.confirm and text.startswith(a.confirm_ok):
             done = session.pending.pop(args.get(a.router, ""), None)
@@ -414,7 +417,9 @@ async def run(user=""):
                 st.audit("inventory-unavailable", source=settings.get("source"),
                          note=f"could not start its MCP server: {type(error).__name__}: {error}")
             await refresh_inventory(policy, source)
-        server = build(upstream, policy, st.Session(user=user), source)
+        # Unconfirmed commits are kept on disk, so that they hold across agent connections.
+        session = st.Session(user=user, pending=st.DiskPending(policy.adapter.name))
+        server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
         async with stdio_server() as (aread, awrite):
             await server.run(aread, awrite, server.create_initialization_options())

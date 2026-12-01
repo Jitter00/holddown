@@ -1,8 +1,11 @@
 """Session state (in memory) and the approval and audit files (on disk)."""
+import hashlib
 import json
 import os
+import secrets
 import time
-from dataclasses import dataclass, field
+from collections.abc import MutableMapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
@@ -34,6 +37,120 @@ class Pending:
     bgp_before: dict | None = None
     expect: dict = field(default_factory=dict)
     wide: bool = False
+    user: str = ""          # whose agent made the commit; only that person's can confirm it
+    token: str = field(default_factory=lambda: secrets.token_hex(8))    # this commit, not
+                                                                        # a later one
+
+
+class DiskPending(MutableMapping):
+    """The unconfirmed commits on one adapter's routers, kept on disk: one file per router
+    in the state directory, read again at every use.
+
+    In memory an unconfirmed commit is known to one agent connection. On disk it holds for
+    all of them: a second engineer's agent cannot commit on top of it, a reconnect does not
+    forget it, and when its timer runs out whichever proxy is running then looks at the
+    router. Proxies for other adapters share the directory and do not see these files.
+    """
+
+    def __init__(self, adapter):
+        self.adapter = adapter
+        self.dir = state_dir() / "pending"
+        # Readable by the approvers' group where there is one (`holddown pending` lists
+        # these), writable by the proxy's user alone.
+        self.dir.mkdir(mode=0o750, exist_ok=True)
+
+    def _path(self, router):
+        # A router name comes from an agent, so it is not used as a file name.
+        name = hashlib.sha256(str(router).encode()).hexdigest()[:32]
+        return self.dir / f"{self.adapter}-{name}.json"
+
+    def __getitem__(self, router):
+        return _read_pending(self._path(router))[1]
+
+    def __setitem__(self, router, pending):
+        path = self._path(router)
+        temp = path.with_suffix(f".{os.getpid()}.tmp")
+        record = {"router": router, "adapter": self.adapter, **asdict(pending)}
+        with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640), "w",
+                  encoding="utf-8") as stream:
+            stream.write(json.dumps(record))
+        os.replace(temp, path)
+
+    def __delitem__(self, router):
+        try:
+            self._path(router).unlink()
+        except FileNotFoundError:
+            raise KeyError(router) from None
+
+    def pop(self, router, *default):
+        """Take a commit off the list. Of two proxies that try, one gets it: the file can
+        be removed once."""
+        try:
+            pending = self[router]
+            del self[router]
+        except KeyError:
+            if default:
+                return default[0]
+            raise
+        return pending
+
+    def __iter__(self):
+        for path in sorted(self.dir.glob(f"{self.adapter}-*.json")):
+            try:
+                router = _read_pending(path)[0]
+            except KeyError:
+                continue                # removed in the meantime
+            if router is not None:      # unreadable: found by its router's name only
+                yield router
+
+    def __len__(self):
+        return sum(1 for _ in self)
+
+
+UNREADABLE = 1800   # seconds a record that cannot be read keeps its router held
+
+
+def _read_pending(path):
+    """(router, Pending) from a file of DiskPending. A file that cannot be read still
+    stands for an unconfirmed commit, with no router name: nothing is committed on the
+    router the file belongs to for half an hour."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        router = record.pop("router")
+        record.pop("adapter", None)
+        return router, Pending(**record)
+    except FileNotFoundError:
+        raise KeyError(path.name) from None
+    except (ValueError, TypeError, KeyError, OSError):
+        try:
+            written = path.stat().st_mtime
+        except FileNotFoundError:
+            raise KeyError(path.name) from None
+        if time.time() > written + UNREADABLE:
+            # Its router is not known from the file, so nobody can look at it. Let go of
+            # it, on the record.
+            path.unlink(missing_ok=True)
+            audit("pending-unreadable", file=path.name,
+                  note="the record of an unconfirmed commit could not be read and was "
+                       "dropped; its router was not looked at")
+            raise KeyError(path.name) from None
+        return None, Pending("", written + UNREADABLE,
+                             differs="its record on disk cannot be read")
+
+
+def list_pending():
+    """Every unconfirmed commit on record, whichever adapter's, as (router, Pending)."""
+    found = []
+    try:
+        for path in sorted((state_dir() / "pending").glob("*.json")):
+            try:
+                router, pending = _read_pending(path)
+            except KeyError:
+                continue
+            found.append((router or f"a router ({path.name})", pending))
+    except OSError:
+        pass                            # no such directory, or not ours to read
+    return found
 
 
 @dataclass
@@ -64,10 +181,10 @@ class Session:
         them by router. Until then the commit stays pending: the router's rollback can
         come late, and nothing else should be committed on top of it."""
         now = now or time.time()
-        gone = {r: p for r, p in self.pending.items() if p.deadline + grace <= now}
-        for router in gone:
-            del self.pending[router]
-        return gone
+        due = [r for r, p in list(self.pending.items()) if p.deadline + grace <= now]
+        # pop() and not del: with the commits on disk, another proxy may take one first.
+        taken = {router: self.pending.pop(router, None) for router in due}
+        return {router: pending for router, pending in taken.items() if pending is not None}
 
 
 context = {}        # fields for every audit line of this process, e.g. the proxy's user

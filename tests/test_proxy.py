@@ -1,6 +1,7 @@
 """The proxy end to end, against a stand-in upstream that replays each adapter's replies."""
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from mcp.shared.memory import create_connected_server_and_client_session as conn
 
 from holddown import notify, proxy
 from holddown import policy as pol
-from holddown.state import Session, state_dir
+from holddown.state import DiskPending, Pending, Session, list_pending, state_dir
 
 HERE = Path(__file__).parent
 CASES = {
@@ -113,9 +114,14 @@ def upstream_for(case, policy, calls):
     return server
 
 
-def run(case, steps, user=""):
-    """Send `steps` through the proxy; return the session, upstream calls and results."""
-    policy, session, calls = pol.load(case["policy"]), Session(user=user), []
+def run(case, steps, user="", disk=False):
+    """Send `steps` through the proxy; return the session, upstream calls and results.
+    With `disk`, unconfirmed commits are kept in the state directory, as `holddown proxy`
+    keeps them, so that a second run() is a second agent connection."""
+    policy, calls = pol.load(case["policy"]), []
+    session = Session(user=user)
+    if disk:
+        session.pending = DiskPending(policy.adapter.name)
 
     async def main():
         async with connect(upstream_for(case, policy, calls)) as upstream:
@@ -558,3 +564,82 @@ def test_a_commit_that_differs_is_told_to_a_person(tmp_path, monkeypatch):
     assert told["event"] == "commit-differs" and told["router"] == "srl1"
     assert [e["notice"] for e in audit_events("notified")] == ["commit-differs"]
     assert not audit_events("notify-failed")
+
+
+def connection(name, user, *calls_, timer=True):
+    """One agent connection of `user` that makes these calls on the case's production
+    router: "dry", "commit", "look" or "confirm"."""
+    case = CASES[name]
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [{"dry": (policy.commit, {**change, a.dry_run: True}),
+                 "commit": (policy.commit, {**change, **case["timer"]}),
+                 "look": (case["command_tool"], {a.router: case["prod"], a.command: case["show"]}),
+                 "confirm": (policy.confirm, {a.router: case["prod"]})}[call] for call in calls_]
+
+    _, session, calls, _, results = run(case, steps, user=user, disk=True)
+    return session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_an_unconfirmed_commit_outlives_the_connection_that_made_it(name):
+    connection(name, "alice", "dry", "commit")
+    ((router, kept),) = list_pending()
+    assert router == CASES[name]["prod"] and kept.user == "alice" and not kept.checked
+    # A new connection of the same person: the look is still owed, then the confirm goes.
+    _, calls, results = connection(name, "alice", "confirm", "look", "confirm")
+    assert "(check-before-confirm)" in results[0].content[0].text
+    assert not results[2].isError and list_pending() == []
+    assert [c[0] for c in calls][-1] == pol.load(CASES[name]["policy"]).confirm
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_another_persons_agent_can_neither_commit_on_top_nor_confirm(name):
+    connection(name, "alice", "dry", "commit")
+    _, calls, results = connection(name, "bob", "dry", "commit", "look", "confirm")
+    assert all("(unconfirmed-change-pending)" in r.content[0].text for r in results[:2])
+    assert "alice's agent" in results[0].content[0].text
+    assert "(not-yours)" in results[3].content[0].text
+    # Bob's look reached the router; nothing else of his did. And his look is not Alice's.
+    assert [c[0] for c in calls] == [CASES[name]["command_tool"]]
+    assert not list_pending()[0][1].checked
+
+
+def test_whichever_connection_is_there_looks_at_the_router_after_the_timer(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(proxy.time, "time", lambda: clock[0])
+    connection("junos", "alice", "dry", "commit")
+    clock[0] += 60 + 75
+    _, calls, results = connection("junos", "bob", "look")
+    assert [e["state"] for e in audit_events("timer-expired")] == ["rolled-back"]
+    assert list_pending() == [] and not results[0].isError
+    # Bob's proxy made the dry run that asks the router.
+    assert calls[0][0] == "load_and_commit_config" and calls[0][1]["dry_run"] is True
+
+
+def test_the_commits_on_disk_are_kept_per_adapter_and_per_router():
+    junos, srl = DiskPending("junos"), DiskPending("srlinux")
+    junos["r1"] = Pending("abc", 2000.0, user="alice", expect={"10.0.1.2": "up"})
+    junos["../../etc/passwd"] = Pending("def", 2000.0)
+    assert sorted(junos) == ["../../etc/passwd", "r1"] and len(srl) == 0 and "r1" not in srl
+    assert junos["r1"].expect == {"10.0.1.2": "up"} and junos["r1"].user == "alice"
+    assert all(path.parent.name == "pending" for path in (state_dir() / "pending").iterdir())
+    # Taken once: of two proxies that go for it, one gets it.
+    assert junos.pop("r1").change_hash == "abc" and junos.pop("r1", None) is None
+    assert DiskPending("junos").pop("../../etc/passwd").change_hash == "def"
+
+
+def test_a_record_that_cannot_be_read_still_holds_the_router():
+    store = DiskPending("junos")
+    store["vsrx1"] = Pending("abc", 2000.0)
+    store._path("vsrx1").write_text("{ not json")
+    assert "cannot be read" in store["vsrx1"].differs and len(list_pending()) == 1
+    verdict = pol.decide(pol.load(CASES["junos"]["policy"]), Session(pending=store),
+                         "load_and_commit_config",
+                         {"router_name": "vsrx1", "config_text": "x", "dry_run": True})
+    assert verdict.rule == "unconfirmed-change-pending" and list(store) == []
+    # Not for ever: after half an hour it is dropped, and the audit log says so.
+    os.utime(store._path("vsrx1"), (0, 0))
+    assert "vsrx1" not in store and audit_events("pending-unreadable")

@@ -161,6 +161,16 @@ def cmd_pending(_):
     if len(pending) > len(waiting):
         print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed, or their "
               f"agent connection has closed)")
+    for router, commit in st.list_pending():
+        left = int(commit.deadline - time.time())
+        when = (f"rolls back in {left}s unless confirmed" if left > 0 else
+                f"timer ran out {-left}s ago; the router has not been looked at yet")
+        who = f"{commit.user}'s agent" if commit.user else "an agent"
+        flags = "".join(f"; {flag}" for flag in (
+            "" if commit.checked else "not looked at by the agent",
+            f"will not be confirmed: {commit.differs}" if commit.differs else "") if flag)
+        print(f"unconfirmed change on {router}: {commit.change_hash[:8]} by {who}, "
+              f"{when}{flags}")
 
 
 def cmd_show(args):

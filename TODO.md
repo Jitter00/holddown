@@ -20,8 +20,16 @@
 
 ## Multi-user
 
-- [ ] Unconfirmed commits recorded on disk, one file per router, so that one unconfirmed change
-      per router holds across engineers.
+- [x] Unconfirmed commits recorded on disk, one file per router, so that one unconfirmed change
+      per router holds across engineers. Only the agent of the person who committed can
+      confirm. Run on srl1 on 2026-12-01 with separate proxy processes for two users.
+- [ ] Two commits on one router at the same instant both pass: the record is written when
+      the commit returns. Reserve the router before the commit is forwarded.
+- [ ] With commits on disk, a look after a timer still waits for the next call of an agent
+      of that vendor. A timer unit or a `holddown sweep` run from cron would not.
+- [ ] Run the bastion installer again on the trial bastion and check the new `pending`
+      folder's owner and mode, and that the sticky bit on the state folder does not get
+      in an approver's way.
 - [ ] Send the audit log somewhere the bastion's users cannot edit (for example remote syslog).
 - [ ] Keep dry-run plans and approval requests across a proxy restart or reconnect; today a
       dropped connection means a new dry run and a new approval.
@@ -44,8 +52,8 @@
       real chat service; so far the receiver was a local listener.
 - [ ] Notify when a production commit is refused as a lockout, and when a confirm was
       refused until its timer ran out (`state-not-reached`).
-- [ ] The look at the router after a timer dies with the proxy. It belongs with the
-      unconfirmed commits kept on disk (Multi-user).
+- [x] The look at the router after a timer died with the proxy. With the commits on disk,
+      the next proxy of that vendor to get a call does it.
 - [ ] Run the look after a timer on IOS, IOS XE and IOS XR.
 - [x] Post-checks that mean something, for BGP: the proxy reads the sessions before the
       commit and before the confirm, and refuses the confirm until they are what the diff
