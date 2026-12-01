@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/Jitter00/holddown/compare/v0.9.0...v0.10.0) (2026-12-01)
+
+
+### Features
+
+* keep dry-run plans and approval requests across a reconnect ([9e31c0d](https://github.com/Jitter00/holddown/commit/9e31c0de5865c2786e63a2000daa3158ae2e3de0))
+
 ## [0.9.0](https://github.com/Jitter00/holddown/compare/v0.8.0...v0.9.0) (2026-12-01)
 
 
