@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/Jitter00/holddown/compare/v0.10.0...v0.10.1) (2026-12-01)
+
+
+### Bug fixes
+
+* take commits on one router one at a time, across proxies ([0ea79a9](https://github.com/Jitter00/holddown/commit/0ea79a9390fb46804bd31b6a48d9999b1aa092c1))
+
 ## [0.10.0](https://github.com/Jitter00/holddown/compare/v0.9.0...v0.10.0) (2026-12-01)
 
 
