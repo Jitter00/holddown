@@ -57,11 +57,6 @@ deploying the lab again.
 
 `holddown log` shows the decision for every call.
 
-This table was checked on 2026-11-30 by sending the tool calls themselves, without an agent:
-the whole "through Holddown" column up to the approval request, and of the direct column the
-BGP change in 4 and the reset in 6. Approving a request (4 and 5) uses the same code as on
-Junos and has not been done in this lab yet.
-
 ## The server
 
 `srlinux_mcp.py` talks to the routers' JSON-RPC interface and has five tools: `get_router_list`,
@@ -77,9 +72,7 @@ set `"scheme": "https"` in `devices.json` for anything else.
 
 The reply to a commit ends with the `diff flat` taken in the committing session, right
 before the commit. Holddown holds it against the diff of the dry run and refuses to confirm
-when they differ. On srl1 a change of two descriptions, one of which was made by hand
-between the dry run and the commit, was committed, not confirmed, and rolled back by the
-router after its 30 seconds. `diff flat` does not show the value a setting had before.
+when they differ. `diff flat` does not show the value a setting had before.
 
 ## How SR Linux behaved
 

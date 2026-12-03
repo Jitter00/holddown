@@ -258,7 +258,7 @@ def cmd_deny(args):
 def cmd_log(args):
     try:
         lines = (st.state_dir() / "audit.jsonl").read_text().splitlines()
-    except OSError:
+    except FileNotFoundError:
         lines = []
     for line in lines[-args.n:]:
         r = json.loads(line)
@@ -343,7 +343,13 @@ def main():
     p.add_argument("-n", type=int, default=40)
     p.set_defaults(fn=cmd_log)
     args = parser.parse_args()
-    args.fn(args)
+    try:
+        args.fn(args)
+    except PermissionError as error:
+        # On a bastion the state folder belongs to the proxy's user and the approvers' group.
+        sys.exit(f"holddown: this account may not use {error.filename}.\n"
+                 f"On a bastion, `{args.cmd}` is for the members of the holddown-approvers "
+                 f"group; a new member has to log in again first.")
 
 
 if __name__ == "__main__":

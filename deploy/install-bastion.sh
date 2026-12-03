@@ -79,6 +79,17 @@ if [ ! -e "/etc/holddown/$first.yaml" ]; then
     ln -sf holddown "/usr/local/bin/holddown-$first"
     EXTRA=" holddown-$first$EXTRA"
 fi
+# A command left from a policy that is no longer there would start a proxy on nothing.
+REMOVED=
+for old in /usr/local/bin/holddown-*; do
+    name=${old#/usr/local/bin/holddown-}
+    [ -e "/etc/holddown/$name.yaml" ] && continue
+    [ "$name" = "$first" ] && continue
+    if [ -L "$old" ] || grep -qs '^# Holddown on the bastion, for the upstream server in ' "$old"; then
+        rm -f "$old"
+        REMOVED="$REMOVED holddown-$name"
+    fi
+done
 
 # State: the proxy owns it; approvers may write approvals and append to the audit log
 install -d -o holddown -g holddown-approvers -m 2770 /var/lib/holddown /var/lib/holddown/approvals
@@ -138,5 +149,8 @@ if [ "${NEW_POLICY:-0}" = 1 ]; then
     echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
 fi
 echo "Proxy commands for agent keys:$EXTRA"
+if [ -n "$REMOVED" ]; then
+    echo "Removed, their policies are gone:$REMOVED (agent keys tied to them: deploy/add-agent.sh -l)"
+fi
 echo "Sweep: $SWEEP"
 echo "Next steps are in the README, under 'Bastion install'."
