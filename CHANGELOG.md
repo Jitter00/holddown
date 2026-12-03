@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.4](https://github.com/Jitter00/holddown/compare/v0.11.3...v0.11.4) (2026-12-03)
+
+
+### Bug fixes
+
+* classify IOS XE and IOS XR changes by their path, with list keys from the router's YANG modules ([#19](https://github.com/Jitter00/holddown/issues/19)) ([87b554a](https://github.com/Jitter00/holddown/commit/87b554ab56e5a6d62290ccad303f9b3a4ee8f8d3))
+
 ## [0.11.3](https://github.com/Jitter00/holddown/compare/v0.11.2...v0.11.3) (2026-12-03)
 
 
