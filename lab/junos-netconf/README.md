@@ -65,6 +65,8 @@ once (see [Approval setup](../../README.md#approval-setup)), then:
 - **Show commands go over NETCONF too**, so there is one login and one port.
 - **The candidate is shared and is left alone.** If it already holds uncommitted changes,
   the server loads nothing and says so; it never discards somebody else's work.
+- **A commit that would change nothing is an error.** It would start no timer, and
+  Holddown would wait for a confirm the router knows nothing of.
 - **A commit while a confirmed commit is pending is refused.** On Junos any later commit
   makes the pending one permanent.
 
@@ -86,6 +88,9 @@ Found on vSRX, Junos 20.4R1, while building this:
   list of modules the router serves instead.
 - **`get-schema` answers in an element of Junos's own**, which ncclient does not read; the
   server reads the reply itself.
+- **A pipe in a command is dropped without a word.** Sent over NETCONF,
+  `show bgp summary | match Establ` returned the whole summary. Holddown refuses a
+  command with a pipe.
 - **Validation errors come without a tag or a path**, as text: "Referenced filter 'NOPE'
   is not defined".
 

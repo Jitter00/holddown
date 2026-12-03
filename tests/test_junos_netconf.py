@@ -94,8 +94,9 @@ def planned(router, text, diff):
     ("get_config", {"router_name": "vsrx1"}, None, "allow", "read"),
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary"}, None,
      "allow", "show-command"),
+    # Over NETCONF the router drops a pipe without a word, so none is let through.
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary | match Establ"},
-     None, "allow", "show-command"),
+     None, "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "vsrx1", "command": "show version | save /var/tmp/x"},
      None, "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "vsrx1", "command": "clear bgp neighbor all"}, None,
