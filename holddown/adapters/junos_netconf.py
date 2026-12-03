@@ -1,0 +1,143 @@
+"""Junos over NETCONF, through the small MCP server in lab/netconf_mcp.py.
+
+The `junos` adapter reads the text of `show | compare` from Juniper's junos-mcp-server.
+This one reads the lab server's change list, which compares the candidate and the
+committed configuration as XML and prints one line per leaf, as its path:
+    + interfaces interface[ge-0/0/0] description = to vsrx1
+    + protocols bgp group[EBGP] neighbor[10.0.1.1] shutdown
+    + system services ssh inactive
+The last is a statement that was switched off (`deactivate`).
+"""
+import dataclasses
+
+from . import expectations, iosxe, junos
+from .iosxe import END, matches, parse_line
+
+# The management port and the loopback, whose filter guards the routing engine.
+DEFAULT_MGMT = ("fxp0", "lo0", "em0", "me0", "vme")
+
+# Paths of element names, as for IOS XE; first match wins. Lockout is everything that
+# decides who can reach and log in to the router, as for the junos adapter: every firewall
+# filter, security zones, authentication, the management servers, and what runs commands
+# later (event policies, scripts). The management routing instance and the management
+# interfaces are told by their names, in findings().
+FINDING_RULES = [
+    ("lockout", (
+        (frozenset(("firewall", "event-options", "access")),),
+        ("security", "zones"),
+        ("interfaces", "interface-range"),
+        ("system", frozenset((
+            "services", "login", "root-authentication", "authentication-order",
+            "radius-server", "tacplus-server", "radius-options", "tacplus-options",
+            "accounting", "management-instance", "backup-router", "inet6-backup-router",
+            "scripts", "ports", "password"))),
+    )),
+    ("description", (("interfaces", "interface", "description", END),
+                     ("interfaces", "interface", "unit", "description", END))),
+    ("bgp", (("protocols", "bgp"),)),
+    ("routing", (
+        (frozenset(("routing-options", "policy-options", "routing-instances")),),
+        ("protocols", frozenset(("ospf", "ospf3", "isis", "mpls", "ldp", "rsvp", "static"))),
+    )),
+]
+_INTERFACE = ("interfaces", "interface")
+_INSTANCE = ("routing-instances", "instance")
+
+
+def _in_place(steps):
+    """A statement inside a configuration group is judged as the statement it becomes
+    where the group is applied."""
+    return steps[1:] if steps and steps[0][0] == "groups" else steps
+
+
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names further management
+    interfaces, besides fxp0 and the loopback."""
+    names = {*DEFAULT_MGMT, *(mgmt or ())}
+
+    def management(steps):
+        steps = _in_place(steps)
+        if len(steps) < 2 or steps[1][1] is None:
+            return False
+        place, key = (steps[0][0], steps[1][0]), steps[1][1]
+        if place == _INSTANCE:
+            return key == "mgmt_junos"
+        # A name in angle brackets is a wildcard in a group, which can take in the
+        # management port.
+        return place == _INTERFACE and (key in names or key.startswith("<"))
+
+    found = set()
+    for line in diff.splitlines():
+        if not line.strip():
+            continue
+        parsed = parse_line(line)
+        if parsed is None:
+            found.add("other")          # a line this parser does not know is never ignored
+            continue
+        steps = _in_place(parsed[1])
+        if management(parsed[1]):
+            found.add("lockout")
+            continue
+        path = tuple(name for name, _ in steps)
+        found.add(next((finding for finding, rules in FINDING_RULES
+                        if any(matches(path, rule) for rule in rules)), "other"))
+    return tuple(sorted(found))
+
+
+def bgp_expect(diff):
+    """What a change does to each BGP neighbour it touches, and whether it takes down
+    sessions it does not name: BGP as a whole or a group, removed, shut down or switched
+    off."""
+    touches, wide = [], False
+    for line in diff.splitlines():
+        parsed = parse_line(line)
+        if parsed is None:
+            continue
+        sign, steps, _ = parsed
+        names = [name for name, _ in steps]
+        if names[:1] != ["protocols"]:
+            continue
+        if names in (["protocols", "inactive"], ["protocols", "bgp", "inactive"],
+                     ["protocols", "bgp", "shutdown"],
+                     ["protocols", "bgp", "group", "inactive"],
+                     ["protocols", "bgp", "group", "shutdown"]):
+            wide = wide or sign == "+"
+            continue
+        if names == ["protocols", "bgp", "group", "name"]:
+            wide = wide or sign == "-"          # the group as a whole is removed
+            continue
+        if names[:2] != ["protocols", "bgp"]:
+            continue
+        at = 3 if names[2:3] == ["group"] else 2
+        if names[at:at + 1] != ["neighbor"] or steps[at][1] is None:
+            continue
+        what = names[at + 1] if len(names) > at + 1 else ""
+        # A neighbour that is switched off is gone, as one that is shut down.
+        kind = ("self" if what in ("", "name") else
+                "shutdown" if what in ("shutdown", "inactive") and len(names) == at + 2
+                else "other")
+        touches.append((steps[at][1], sign, kind))
+    return expectations(touches), wide
+
+
+ADAPTER = dataclasses.replace(
+    iosxe.ADAPTER,
+    name="junos_netconf",
+    comment="comment",
+    findings=findings,
+    # A 1-minute confirmed commit rolled back 64 seconds after the commit on a lab vSRX;
+    # the junos adapter saw up to 109.
+    rollback_grace=75,
+    bgp_command="show bgp summary",
+    bgp_states=junos.bgp_states,
+    bgp_expect=bgp_expect,
+    command_banned=junos.ADAPTER.command_banned,
+    command_keywords=(),
+    pipes=junos.ADAPTER.pipes,
+    command_refusal=junos.ADAPTER.command_refusal,
+    example_check="show bgp summary",
+    # The change list is worked out from the configuration itself, so a change reads the
+    # same whether it was written as XML or as set commands.
+    config_problem=lambda text: "",
+    upstream=("uv", "run", "lab/netconf_mcp.py", "-f", "lab/junos-netconf/devices.json"),
+)

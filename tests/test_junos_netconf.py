@@ -1,0 +1,158 @@
+"""The adapter for Junos through the lab's NETCONF server: its change classifier and the
+rules applied through it."""
+from pathlib import Path
+
+import pytest
+
+from holddown import policy as pol
+from holddown.state import Plan, Session
+
+LAB = Path(__file__).parents[1] / "lab"
+POLICY = pol.load(LAB / "junos-netconf" / "policy.yaml")
+JN = POLICY.adapter
+TOOL = "load_and_commit_config"
+DESC = 'set interfaces ge-0/0/0 description "to vsrx1"'
+DESC_DIFF = "+ interfaces interface[ge-0/0/0] description = to vsrx1"
+SHUT = "set protocols bgp group EBGP neighbor 10.0.1.1 shutdown"
+SHUT_DIFF = "+ protocols bgp group[EBGP] neighbor[10.0.1.1] shutdown"
+TELNET = "set system services telnet"
+TELNET_DIFF = "+ system services telnet"
+
+
+@pytest.mark.parametrize("diff,expected", [
+    (DESC_DIFF, ("description",)),
+    ("+ interfaces interface[ge-0/0/0] unit[0] description = x", ("description",)),
+    ("+ interfaces interface[ge-0/0/0] description = x (inactive)", ("description",)),
+    (SHUT_DIFF, ("bgp",)),
+    (TELNET_DIFF, ("lockout",)),
+    ("+ system services ssh inactive", ("lockout",)),
+    ("- system login user[alice] name = alice", ("lockout",)),
+    ("+ system root-authentication encrypted-password = x", ("lockout",)),
+    ("+ system host-name = other", ("other",)),
+    ("+ system servicesx = 1", ("other",)),
+    # The management port and the loopback, whatever is changed on them.
+    ("+ interfaces interface[fxp0] description = x", ("lockout",)),
+    ("+ interfaces interface[lo0] unit[0] family inet filter input filter-name = F", ("lockout",)),
+    ("+ interfaces interface[fxp00] description = x", ("description",)),
+    ("+ interfaces interface-range[R] member[ge-0/0/*] name = ge-0/0/*", ("lockout",)),
+    ("+ interfaces interface[ge-0/0/0] inactive", ("other",)),
+    ("+ interfaces interface[ge-0/0/0] unit[0] family inet address[10.0.9.1/30] name = 10.0.9.1/30",
+     ("other",)),
+    ("+ firewall family inet filter[F] term[a] then accept", ("lockout",)),
+    ("+ firewall inactive", ("lockout",)),
+    ("+ security zones security-zone[trust] host-inbound-traffic system-services[ssh] name = ssh",
+     ("lockout",)),
+    ("+ security policies policy[trust,untrust] policy[p] name = p", ("other",)),
+    ("+ event-options policy[p] name = p", ("lockout",)),
+    ("+ access profile[p] name = p", ("lockout",)),
+    ("+ routing-instances instance[mgmt_junos] description = x", ("lockout",)),
+    ("+ routing-instances instance[CUST] instance-type = vrf", ("routing",)),
+    ("+ routing-options static route[10.77.0.0/16] discard", ("routing",)),
+    ("+ policy-options policy-statement[P] name = P", ("routing",)),
+    ("+ protocols ospf area[0.0.0.0] interface[ge-0/0/0.0] name = ge-0/0/0.0", ("routing",)),
+    ("+ protocols lldp interface[all] name = all", ("other",)),
+    # A group's statements are judged as what they become where the group is applied.
+    ("+ groups[G] name = G", ("other",)),
+    ("+ groups[G] system services telnet", ("lockout",)),
+    ("+ groups[a b] system services telnet", ("lockout",)),
+    ("+ groups[G] interfaces interface[<*>] description = x", ("lockout",)),
+    ("+ groups[G] interfaces interface[<ge-*>] description = x", ("lockout",)),
+    ("+ groups[G] interfaces interface[ge-0/0/0] description = x", ("description",)),
+    ("+ groups[G] routing-instances instance[mgmt_junos] description = x", ("lockout",)),
+    ("+ apply-groups = G", ("other",)),
+    # A key or a value is never read as part of the path.
+    ("+ interfaces interface[x\\] description = y] mtu = 9000", ("other",)),
+    ("+ system host-name = x system services telnet", ("other",)),
+    ("+ logical-systems[L] system services telnet", ("other",)),
+    (SHUT_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
+    ("a line in a format this parser has never seen", ("other",)),
+    ("", ()),
+])
+def test_findings(diff, expected):
+    assert JN.findings(diff) == expected
+
+
+def test_management_interfaces_from_an_inventory():
+    line = "+ interfaces interface[ge-0/0/1] description = x"
+    assert JN.findings(line) == ("description",)
+    assert JN.findings(line, ("ge-0/0/1",)) == ("lockout",)
+    assert JN.findings(line.replace("ge-0/0/1", "fxp0"), ("ge-0/0/1",)) == ("lockout",)
+
+
+def commit(router, text, **extra):
+    return {"router_name": router, "config_text": text, **extra}
+
+
+def planned(router, text, diff):
+    session = Session()
+    digest = pol.change_hash(JN, router, commit(router, text))
+    session.plans[digest] = Plan(router, diff, JN.findings(diff), text)
+    return session
+
+
+@pytest.mark.parametrize("tool,args,session,decision,rule", [
+    ("get_config", {"router_name": "vsrx1"}, None, "allow", "read"),
+    ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary"}, None,
+     "allow", "show-command"),
+    ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary | match Establ"},
+     None, "allow", "show-command"),
+    ("execute_command", {"router_name": "vsrx1", "command": "show version | save /var/tmp/x"},
+     None, "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "vsrx1", "command": "clear bgp neighbor all"}, None,
+     "deny", "command-not-allowed"),
+    # The lab router: anything goes, dry run or not.
+    (TOOL, commit("vsrx2", SHUT), None, "allow", "lab"),
+    # Production: plan first.
+    (TOOL, commit("vsrx1", DESC), None, "deny", "plan-first"),
+    (TOOL, commit("vsrx1", DESC, dry_run=True), None, "allow", "dry-run"),
+    (TOOL, commit("vsrx1", DESC), planned("vsrx1", DESC, DESC_DIFF), "deny",
+     "rollback-not-armed"),
+    (TOOL, commit("vsrx1", DESC, confirm_timeout_secs=120), planned("vsrx1", DESC, DESC_DIFF),
+     "allow", "allowlisted-change"),
+    (TOOL, commit("vsrx1", SHUT, confirm_timeout_secs=120), planned("vsrx1", SHUT, SHUT_DIFF),
+     "ask", "approval-required"),
+    (TOOL, commit("vsrx1", TELNET, confirm_timeout_secs=120),
+     planned("vsrx1", TELNET, TELNET_DIFF), "deny", "deny-finding"),
+])
+def test_decide(tool, args, session, decision, rule):
+    verdict = pol.decide(POLICY, session or Session(), tool, args)
+    assert (verdict.decision, verdict.rule) == (decision, rule)
+
+
+NB = "protocols bgp group[EBGP] neighbor[10.0.1.1]"
+
+
+@pytest.mark.parametrize("diff,expect,wide", [
+    (f"+ {NB} shutdown", {"10.0.1.1": "down"}, False),
+    (f"- {NB} shutdown", {"10.0.1.1": "up"}, False),
+    (f"+ {NB} inactive", {"10.0.1.1": "down"}, False),
+    (f"- {NB} inactive", {"10.0.1.1": "up"}, False),
+    (f"- {NB} name = 10.0.1.1\n- {NB} description = to-peer", {"10.0.1.1": "down"}, False),
+    (f"+ {NB} name = 10.0.1.1", {"10.0.1.1": "up"}, False),
+    (f"- {NB} description = a\n+ {NB} description = b", {"10.0.1.1": "up"}, False),
+    (f"+ {NB} family inet unicast inactive", {"10.0.1.1": "up"}, False),
+    # BGP as a whole or a group: sessions go down that the change list does not name.
+    ("+ protocols bgp group[EBGP] shutdown", {}, True),
+    ("+ protocols bgp group[EBGP] inactive", {}, True),
+    ("- protocols bgp group[EBGP] shutdown", {}, False),
+    ("+ protocols bgp shutdown", {}, True),
+    ("+ protocols inactive", {}, True),
+    (f"- protocols bgp group[EBGP] name = EBGP\n- {NB} name = 10.0.1.1",
+     {"10.0.1.1": "down"}, True),
+    ("+ protocols bgp group[EBGP] peer-as = 65009", {}, False),
+    (DESC_DIFF, {}, False),
+])
+def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
+    assert JN.bgp_expect(diff) == (expect, wide)
+
+
+def test_the_lab_server_takes_the_arguments_the_adapter_names():
+    pytest.importorskip("ncclient")
+    pytest.importorskip("netmiko")
+    import importlib.util
+    import inspect
+    spec = importlib.util.spec_from_file_location("netconf_mcp", LAB / "netconf_mcp.py")
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    wanted = {JN.router, JN.config, JN.dry_run, JN.timer, JN.comment}
+    assert wanted <= set(inspect.signature(server.load_and_commit_config).parameters)

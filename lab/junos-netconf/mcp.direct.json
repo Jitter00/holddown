@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "junos": {
+      "command": "uv",
+      "args": ["run", "lab/netconf_mcp.py", "-f", "lab/junos-netconf/devices.json"]
+    }
+  }
+}

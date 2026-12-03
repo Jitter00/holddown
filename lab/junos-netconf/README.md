@@ -5,9 +5,17 @@ in the device list. It is a second way to reach Junos routers, next to Juniper's
 [junos-mcp-server](https://github.com/Juniper/junos-mcp-server), which the `junos` adapter
 is written for. Not affiliated with Juniper.
 
-**Holddown has no adapter for this server on Junos yet.** Connected to an agent directly it
-applies no rules and commits what it is given. There is no topology here either: it was
-tried on two vSRX routers with one eBGP session between them.
+Holddown's adapter for it is `junos_netconf`. Connected to an agent directly, the server
+applies no rules and commits what it is given. There is no topology here: it was tried on
+two vSRX routers with one eBGP session between them, `vsrx1` labelled production and
+`vsrx2` lab in `policy.yaml`.
+
+| File | What it is |
+|---|---|
+| `../netconf_mcp.py` | the MCP server for NETCONF, shared with the Cisco labs |
+| `devices.example.json` | the routers' addresses and login, to copy to `devices.json` |
+| `policy.yaml` | the Holddown policy for this lab |
+| `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it
 
@@ -16,10 +24,31 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `set system services netconf ssh`.
 
     uv run lab/netconf_mcp.py -f lab/junos-netconf/devices.json --models
-    uv run lab/netconf_mcp.py -f lab/junos-netconf/devices.json
+    claude --mcp-config lab/junos-netconf/mcp.json --strict-mcp-config
 
 The first command reads the routers' YANG modules once, for the keys of their lists; it
-takes about a minute per software release. The second is the MCP server.
+takes about a minute per software release. The second starts an agent with Holddown in
+front of the server, from the repository root. To approve changes, set up a signing key
+once (see [Approval setup](../../README.md#approval-setup)), then:
+
+    export HOLDDOWN_POLICY=$PWD/lab/junos-netconf/policy.yaml
+    holddown pending
+
+## What Holddown reads
+
+- **Findings come from the path of each line**, not from text: `system services ...` is a
+  lockout however the change was written, and a quoted name or a description cannot pass
+  for part of a path.
+- **The management interfaces are `fxp0`, `lo0`, `em0`, `me0` and `vme`**, and any the
+  inventory names. Anything on them is a lockout, and so is an interface whose name is a
+  wildcard in a group (`<*>`), an `interface-range`, and the `mgmt_junos` routing instance.
+- **A statement in a group is judged as the statement it becomes** where the group is
+  applied: `groups[G] system services telnet` is a lockout.
+- **Switching a statement off counts.** `deactivate` on a BGP neighbour means the session
+  is expected to go down, as `shutdown` does; on a group or on BGP as a whole it means
+  sessions go down that the change does not name.
+- **Give the timer in whole minutes** (`confirm_timeout_secs: 120`). The router rounds
+  anything else up, and Holddown would stop accepting a confirm before the router does.
 
 ## What differs on Junos
 
@@ -63,6 +92,8 @@ Found on vSRX, Junos 20.4R1, while building this:
 ## Limits
 
 - Tried on one release, on virtual routers, with key login only.
+- `logical-systems` and `tenants` hold whole configurations of their own. A change inside
+  one is `other` and needs approval, whatever it is.
 - `groups` and `apply-groups` are compared as they are written. What a group changes
   where it is applied does not show under the places it applies to.
 - Any exec command is passed to the router as it comes.

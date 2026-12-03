@@ -282,9 +282,15 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes |
 | `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
 | `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
+| `junos_netconf` | `lab/netconf_mcp.py` in this repository | `commit confirmed`, in whole minutes given as seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
+
+`junos_netconf` is a second adapter for Junos. With it the change list is not the text of
+`show | compare` but the configuration compared as XML, one line per leaf with its path,
+as for IOS XE and IOS XR; a change may be XML or set commands. See the
+[Junos NETCONF lab's README](lab/junos-netconf/README.md).
 
 The Cisco adapters differ in how a change is written and checked:
 
