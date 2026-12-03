@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Jitter00/holddown/compare/v0.13.0...v0.14.0) (2026-12-03)
+
+
+### Features
+
+* the agent is told the command rules with the command tool ([#25](https://github.com/Jitter00/holddown/issues/25)) ([6840be0](https://github.com/Jitter00/holddown/commit/6840be0cf86b927fba0024eada3b1ed804b964ab))
+
 ## [0.13.0](https://github.com/Jitter00/holddown/compare/v0.12.0...v0.13.0) (2026-12-03)
 
 
