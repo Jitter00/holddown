@@ -80,8 +80,12 @@ def test_findings(diff, expected):
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version |'}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version\rrequest system reboot'}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_command", {"router_name": "vsrx1", "command": 'show version\x00'}, Session(), "deny", "command-not-allowed"),
-    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show bgp summary | match "Establ|Active" | count'}, Session(), "allow", "show-command"),
-    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show configuration protocols bgp | display set | no-more'}, Session(), "allow", "show-command"),
+    # Through PyEZ the router honours display and compare and drops every other stage
+    # without a word (vSRX, 20.4), so only those two are let through.
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show bgp summary | match "Establ|Active" | count'}, Session(), "deny", "command-not-allowed"),
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show configuration protocols bgp | display set | no-more'}, Session(), "deny", "command-not-allowed"),
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show configuration protocols bgp | display set'}, Session(), "allow", "show-command"),
+    ("execute_junos_command", {"router_name": "vsrx1", "command": 'show configuration | compare rollback 1'}, Session(), "allow", "show-command"),
     ("execute_junos_command_batch", {"router_names": ["vsrx1", "vsrx2"], "command": "request system reboot"}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_pfe_command", {"router_name": "vsrx1", "command": "show jnh 0 pool"}, Session(), "deny", "hidden-tool"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),

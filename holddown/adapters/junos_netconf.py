@@ -131,14 +131,12 @@ ADAPTER = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_states=junos.bgp_states,
     bgp_expect=bgp_expect,
-    # The server sends a command over NETCONF, where the router drops a pipe and what
-    # follows it without a word: `show bgp summary | match Establ` returned all of it.
-    command_banned=("|",),
+    # As for the junos adapter: over NETCONF the router honours `display` and `compare`
+    # and drops any other pipe stage without a word.
+    command_banned=junos.ADAPTER.command_banned,
     command_keywords=(),
-    pipes=None,
-    command_refusal=("Only 'show' commands may be run, without a pipe: over NETCONF the "
-                     "router ignores a pipe and what follows it. Operational commands that "
-                     "change state (clear, request, restart, ...) are not allowed."),
+    pipes=junos.ADAPTER.pipes,
+    command_refusal=junos.ADAPTER.command_refusal,
     example_check="show bgp summary",
     # The change list is worked out from the configuration itself, so a change reads the
     # same whether it was written as XML or as set commands.

@@ -165,15 +165,17 @@ ADAPTER = Adapter(
     bgp_expect=bgp_expect,
     findings=findings,
     command_banned=(),
-    # Not save, append or tee, which write a file on the router, nor request, which sends
-    # a message to its users. Junos takes abbreviations ("| s" is save), so a stage has to
-    # be one of these words in full.
-    pipes=("match", "except", "count", "display", "find", "last", "no-more", "trim",
-           "resolve", "compare"),
+    # junos-mcp-server runs a command through PyEZ's cli(), a NETCONF call. The router
+    # honours `display` and `compare` there and drops every other pipe stage, with what
+    # follows it, without a word: `show bgp summary | match Establ` returned all of it on
+    # a vSRX. So only those two are let through, written in full (Junos takes
+    # abbreviations: "| s" is save).
+    pipes=("display", "compare"),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "
                      "state (clear, request, restart, ...) are not allowed. After a | only "
-                     "match, except, count, display, find, last, no-more, trim, resolve and "
-                     "compare may follow, written in full and without a backslash."),
+                     "display and compare may follow, written in full and without a "
+                     "backslash: the router ignores any other pipe (match, except, count, "
+                     "...) on this path, so filter the output yourself."),
     example_check="show bgp summary",
     config_problem=lambda text: "",
     tools={

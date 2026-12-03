@@ -239,8 +239,9 @@ The tool and argument names below are junos-mcp-server's; the rules are the same
 adapter.
 
 - Hides `execute_junos_pfe_command` and `render_and_apply_j2_template`.
-- CLI commands: `show` only, and after a `|` only stages that read (`match`, `count`,
-  `display` and the like), not `save`, `append` or `tee`, which write a file on the router.
+- CLI commands: `show` only, and after a `|` only `display` and `compare`. `save`, `append`
+  and `tee` write a file on the router, and the router ignores `match`, `count` and the
+  other filters when a command arrives over NETCONF, as it does from junos-mcp-server.
 - Arguments: a call carrying an argument the upstream tool does not declare is refused, so
   the upstream never acts on something the rules did not see. So is a dry-run flag that is
   not true or false, or a timer that is not a whole number: the upstream could read those

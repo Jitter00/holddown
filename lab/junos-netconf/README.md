@@ -88,9 +88,12 @@ Found on vSRX, Junos 20.4R1, while building this:
   list of modules the router serves instead.
 - **`get-schema` answers in an element of Junos's own**, which ncclient does not read; the
   server reads the reply itself.
-- **A pipe in a command is dropped without a word.** Sent over NETCONF,
-  `show bgp summary | match Establ` returned the whole summary. Holddown refuses a
-  command with a pipe.
+- **Most pipes are dropped without a word.** Sent over NETCONF,
+  `show bgp summary | match Establ` returned the whole summary, and so did `count`,
+  `except`, `find`, `last`, `trim` and `no-more`. `| display set` and
+  `| compare rollback 1` on `show configuration` did what they say. PyEZ's `cli()`
+  documents the same, and junos-mcp-server behaved the same way. Holddown lets through
+  `display` and `compare` only, on both Junos adapters.
 - **Validation errors come without a tag or a path**, as text: "Referenced filter 'NOPE'
   is not defined".
 
