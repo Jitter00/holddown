@@ -23,7 +23,7 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `"password"` the login is by SSH key, from your agent or your own keys. The routers need
 `set system services netconf ssh`.
 
-    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@4a027b630d2e9f6ffee7cba4b36cb5e948eb1703" \
+    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@88ca7efaa5a234242ac112293431256f9df52a2b" \
           multivendor-netconf-mcp -f lab/junos-netconf/devices.json --models
     claude --mcp-config lab/junos-netconf/mcp.json --strict-mcp-config
 
