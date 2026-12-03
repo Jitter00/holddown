@@ -834,8 +834,9 @@ def _junos_change(router, config_text, dry_run, seconds, comment):
                         note = ("" if diff else
                                 " The configuration already holds this: nothing would change.")
                         return f"Dry run: validated by {router}.{note}\nChanges:\n{diff}"
-                    if not diff:
-                        return f"Configuration committed on {router}.\nChanges:\n"
+                    if not diff:                # a commit would start no timer to confirm
+                        return (f"Error on {router}: nothing to commit, the configuration "
+                                f"already holds this.")
                     minutes = -(-seconds // 60) if seconds > 0 else 0
                     _junos_commit(session, minutes, comment)
                     if minutes:

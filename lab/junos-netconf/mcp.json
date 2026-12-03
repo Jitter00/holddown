@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "junos": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/junos-netconf/policy.yaml"}
+    }
+  }
+}

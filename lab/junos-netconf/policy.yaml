@@ -1,0 +1,34 @@
+# Holddown policy for Junos through the lab's NETCONF server. Paths are relative to the
+# repository root, so start the proxy there:
+#   HOLDDOWN_POLICY=lab/junos-netconf/policy.yaml holddown proxy
+# (or run `holddown init --adapter junos_netconf --lab vsrx2` for a policy in
+# ~/.config/holddown).
+
+upstream:
+  adapter: junos_netconf
+  command: uv
+  args: [run, lab/netconf_mcp.py, -f, lab/junos-netconf/devices.json]
+
+# Environment label per router. A router not listed here is production.
+devices:
+  vsrx1: production
+  vsrx2: lab
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15

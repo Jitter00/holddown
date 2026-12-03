@@ -17,3 +17,5 @@ lab/cml/allowed_signers
 lab/cml-iosxe/allowed_signers
 # an approver added while trying the IOS XR lab
 lab/cml-iosxr/allowed_signers
+# your own routers, copied from devices.example.json
+lab/junos-netconf/devices.json
