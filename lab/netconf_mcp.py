@@ -635,7 +635,11 @@ def get_config(router_name: str, filter_xml: str = "") -> str:
 def execute_command(router_name: str, command: str) -> str:
     """Run one exec command on a router's command line and return its output, for example
     'show interfaces description', or for BGP 'show ip bgp summary' on IOS XE and
-    'show bgp summary' on IOS XR and Junos."""
+    'show bgp summary' on IOS XR and Junos.
+
+    On Junos the command goes over NETCONF, where the router honours `| display ...` and
+    `| compare ...` and ignores any other pipe (match, except, count, last, ...) without
+    saying so: leave those out and filter the output yourself."""
     entry, platform = device(router_name)
     if platform.get("junos"):                   # Junos runs commands over NETCONF too
         ask = etree.Element("command", format="text")

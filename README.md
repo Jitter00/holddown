@@ -242,6 +242,8 @@ adapter.
 - CLI commands: `show` only, and after a `|` only `display` and `compare`. `save`, `append`
   and `tee` write a file on the router, and the router ignores `match`, `count` and the
   other filters when a command arrives over NETCONF, as it does from junos-mcp-server.
+  The proxy adds these rules to the description of the command tools it shows the agent,
+  so the agent knows them before its first call.
 - Arguments: a call carrying an argument the upstream tool does not declare is refused, so
   the upstream never acts on something the rules did not see. So is a dry-run flag that is
   not true or false, or a timer that is not a whole number: the upstream could read those
