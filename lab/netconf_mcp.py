@@ -26,10 +26,12 @@ before a timed commit, and starts a watchdog of its own (this file run with --wa
 outlives the server: when the timer has run out and the change was not confirmed, it puts
 back the parts of the configuration the change touched, if the router has not.
 
-    uv run netconf_mcp.py -f devices.json --models xe1
+    uv run netconf_mcp.py -f devices.json --models
 
-reads the YANG modules of a router's configuration model from the router itself and keeps
-the keys of every list in it, for all routers that run the same modules. With them the
+reads the YANG modules of each router's configuration model from the router itself and
+keeps the keys of every list in it. Routers that announce the same modules share one
+table, so each software release is read once; router names after --models limit it to
+those. With them the
 change list names a list entry by all of its keys. Without them the server takes an entry's
 first leaf for its key.
 """
@@ -363,6 +365,9 @@ def read_models(router):
     modules, failed = {}, []
     with netconf(router) as session:
         target = _models_file(session, DEVICES[router]["platform"])
+        if target.exists():
+            print(f"{router}: the list keys for its modules are already in {target}")
+            return
         reply = session.get(("subtree", f'<netconf-state xmlns="{MONITORING}"><schemas/>'
                                         "</netconf-state>")).data_ele
         served = {schema.findtext(f"{{{MONITORING}}}identifier")
@@ -694,15 +699,17 @@ if __name__ == "__main__":
     parser.add_argument("--watch", nargs=2, metavar=("ROUTER", "TOKEN"),
                         help="run as the rollback watchdog of one timed commit (the server "
                              "starts this itself)")
-    parser.add_argument("--models", metavar="ROUTER",
-                        help="read the YANG modules of this router's configuration model "
-                             "from it and keep the keys of its lists")
+    parser.add_argument("--models", nargs="*", metavar="ROUTER",
+                        help="read the YANG modules of the routers' configuration model "
+                             "from them and keep the keys of its lists: every router in "
+                             "the file, or the ones named")
     options = parser.parse_args()
     DEVICES_FILE = os.path.abspath(options.devices)
     with open(DEVICES_FILE, encoding="utf-8") as stream:
         DEVICES.update(json.load(stream))
-    if options.models:
-        read_models(options.models)
+    if options.models is not None:
+        for router in options.models or sorted(DEVICES):
+            read_models(router)
     elif options.watch:
         watch(*options.watch)
     else:

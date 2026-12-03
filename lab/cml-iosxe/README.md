@@ -96,14 +96,15 @@ case.
   Holddown reads such a line as a path of element names and judges it by those names
   alone. A key or a value cannot pass for part of the path: the server writes a `]` in a
   key, a backslash and anything unprintable (a line break among them) as an escape.
-- **List keys come from the router's own YANG modules.** Run once per software release:
+- **List keys come from the routers' own YANG modules.** Run once, and again after a
+  software upgrade:
 
-      uv run lab/netconf_mcp.py -f lab/cml-iosxe/devices.json --models xe1
+      uv run lab/netconf_mcp.py -f lab/cml-iosxe/devices.json --models
 
-  It fetches the modules of the configuration model from the router (NETCONF
-  `get-schema`), works out the keys of every list and keeps them in `netconf-models` under
-  Holddown's state folder, for every router that announces the same modules. It takes
-  about half a minute. A change line then names an entry by all of its keys:
+  For every router in the file it fetches the modules of the configuration model from the
+  router (NETCONF `get-schema`), works out the keys of every list and keeps them in
+  `netconf-models` under Holddown's state folder. Routers that announce the same modules
+  share one table, so each software release is read once, in about half a minute. A change line then names an entry by all of its keys:
   `+ ip route ip-route-interface-forwarding-list[10.77.0.0,255.255.0.0] mask = ...`.
 - **The rollback is a NETCONF confirmed commit**, with a persist id so that it outlives the
   session that made it; `confirm_commit` names that id from a new session. IOS XE needs

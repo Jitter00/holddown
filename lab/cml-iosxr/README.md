@@ -73,7 +73,7 @@ differs on IOS XR:
   `+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown`.
   Holddown judges it by its element names alone, as for IOS XE.
 - **List keys come from the router's own YANG modules**, as for IOS XE, after one run of
-  `uv run lab/netconf_mcp.py -f lab/cml-iosxr/devices.json --models xr1`.
+  `uv run lab/netconf_mcp.py -f lab/cml-iosxr/devices.json --models`.
 - **Nothing is saved separately.** A commit on IOS XR is kept across a restart.
 - **A confirm is checked first.** See below.
 
