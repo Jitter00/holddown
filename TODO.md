@@ -35,9 +35,10 @@ already listed further down, this names its section and the item stays there.
    - [ ] Publish the package (PyPI), so that an install does not need a checkout.
    - [ ] Go through every item in this file that says a thing was written and not run, and
          run it, before adding anything new.
-   - Listed under "Containment and detection": the agent in a container. Under "Multi-user": two bastions in front of
-     the same routers. Under "Gaps in the proxy": checks before a confirm for more than
-     BGP. Under "More vendors and servers": a rollback on IOS XE that the router holds.
+   - Listed under "Containment and detection": the agent in a container. Under
+     "Multi-user": two bastions in front of the same routers. Under "Gaps in the proxy":
+     checks before a confirm for more than BGP. Under "More vendors and servers": a
+     rollback on IOS XE that the router holds.
 
 ## Requester and approver as separate people
 

@@ -8,10 +8,12 @@ from . import ADDRESS, Adapter, expectations
 # port and the loopback (whose filter guards the routing engine), every firewall filter
 # (the diff does not say where a filter is applied), security zones (host-inbound-traffic
 # and which interface is in which zone), the management routing instance, authentication,
-# and what runs commands later (event policies, scripts).
+# and what runs commands later (event policies, scripts). An interface name in angle
+# brackets is a wildcard in a group, which can take in the management port.
 FINDING_PATTERNS = [
     ("lockout", re.compile(
-        r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|firewall\b|security zones\b"
+        r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|interfaces <"
+        r"|firewall\b|security zones\b"
         r"|event-options\b|access\b"
         r"|routing-instances mgmt_junos\b"
         r"|system (services|login|root-authentication|authentication-order|radius-server"
@@ -41,8 +43,9 @@ def committed_diff(commit_text):
 # What `show | compare` writes in front of a statement that was switched off or on, or
 # protected, without its text changing.
 MARKER = re.compile(r"^(?:(?:inactive|active|protect|unprotect): )+")
-# A configuration group holds statements for any part of the configuration.
-GROUP = re.compile(r"^groups \S+ ")
+# A configuration group holds statements for any part of the configuration. Its name may be
+# quoted and hold spaces, and so read like the start of another statement.
+GROUP = re.compile(r'^groups (?:"[^"]*"|\S+) ')
 
 
 def _statements(diff):

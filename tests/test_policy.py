@@ -43,6 +43,12 @@ def planned(router, text, diff):
     ('[edit system]\n+  backup-router 192.168.122.1;', ('lockout',)),
     ('[edit event-options policy X then]\n+     execute-commands {\n+         commands {\n+             "request system reboot";\n+         }\n+     }', ('lockout',)),
     ('[edit groups BASE system services]\n-    ssh;', ('lockout',)),
+    # A group whose quoted name reads like a description statement.
+    ('[edit]\n+ groups {\n+     "x interfaces ge-0/0/0 description y" {\n+         system {\n+             services {\n+                 telnet;\n+             }\n+         }\n+     }\n+ }', ('lockout',)),
+    ('[edit groups "x interfaces ge-0/0/0 description y" system services]\n+    telnet;', ('lockout',)),
+    # A wildcard interface name in a group can take in the management port.
+    ('[edit]\n+ groups {\n+     G {\n+         interfaces {\n+             <fxp*> {\n+                 disable;\n+             }\n+         }\n+     }\n+ }', ('lockout',)),
+    ('[edit groups G interfaces <*>]\n+    disable;', ('lockout',)),
     ('[edit system]\n!  inactive: services {\n!      ssh;\n!  }', ('lockout',)),
     ('[edit interfaces]\n!   inactive: fxp0 {\n!       unit 0;\n!   }', ('lockout',)),
     ('[edit protocols bgp]\n!    inactive: group EBGP {\n!        type external;\n!    }', ('bgp',)),
