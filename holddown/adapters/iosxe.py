@@ -11,25 +11,81 @@ NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
 #   + interface GigabitEthernet[2] description = to xe2
 #   + router bgp[65001] neighbor[10.0.2.2] shutdown
-# The router has parsed the change by then, so there are no abbreviations to allow for.
+# A line is parsed into its steps, (element name, list key or None), and the rules below are
+# matched against the element names only: a key or a value, which the change's author
+# chooses, can never read as part of the path.
+STEP = re.compile(r"([^\s\[\]=][^\s\[\]]*)(?:\[((?:[^\]\\]|\\.)*)\])?")
+
+
+def parse_line(line):
+    """(sign, steps, value) of one line of a change list, or None when it is not one.
+    In a key the upstream writes `]` as `\\]` and `\\` as `\\\\`; the value runs to the end
+    of the line."""
+    sign, _, rest = line.strip().partition(" ")
+    if sign not in ("+", "-") or not rest:
+        return None
+    steps, at = [], 0
+    while True:
+        step = STEP.match(rest, at)
+        if not step:
+            return None
+        key = step.group(2)
+        steps.append((step.group(1),
+                      None if key is None else re.sub(r"\\([\]\\])", r"\1", key)))
+        at = step.end()
+        if at == len(rest):
+            return sign, tuple(steps), None
+        if rest.startswith(" = ", at):
+            return sign, tuple(steps), rest[at + 3:]
+        if rest[at] != " ":
+            return None
+        at += 1
+
+
+# A rule is a path of element names from the top of the model. One place in it is a name,
+# a set of names, or ANY; a rule matches every path that starts with it, or with END as its
+# last place only the path of that length.
+ANY, END = object(), object()
+
+
+def matches(names, rule):
+    if rule[-1] is END:
+        rule = rule[:-1]
+        if len(names) != len(rule):
+            return False
+    return len(names) >= len(rule) and all(
+        want is ANY or (name in want if isinstance(want, frozenset) else name == want)
+        for name, want in zip(names, rule, strict=False))
+
+
+def _any_of(text):
+    return frozenset(text.split())
+
+
 # First match wins.
-FINDING_PATTERNS = [
+FINDING_RULES = [
     # As for the ios adapter: who can reach and log in to the router, every access list and
     # where one is applied, control-plane policing with its class and policy maps, VRFs,
     # and what runs commands later or changes what a command means.
-    ("lockout", re.compile(
-        r"^(?:line|username|aaa|enable|login|privilege|tacacs|tacacs-server|radius"
-        r"|radius-server|crypto|control-plane|event|kron|access-list|archive|alias|parser"
-        r"|vrf|policy|class-map|policy-map|netconf-yang|restconf|scripting|guestshell|iox"
-        r"|ip (?:ssh|scp|access-list|http|vrf|tacacs|radius|telnet|tftp|ftp)"
-        r"|ipv6 access-list)(?:[ \[]|$)"
-        r"|^interface [\w-]+\[[^\]]+\] (?:ip access-group|ipv6 traffic-filter"
-        r"|vrf|ip vrf)(?:[ \[]|$)")),
-    ("description", re.compile(r"^interface [\w-]+\[[^\]]+\] description(?: = .*)?$")),
-    ("bgp", re.compile(r"^router bgp(?:[ \[]|$)")),
-    ("routing", re.compile(
-        r"^(?:ip (?:route|prefix-list|prefix-lists|as-path|community-list)|route-map"
-        r"|router (?:ospf|ospfv3|eigrp|isis|rip))(?:[ \[]|$)")),
+    ("lockout", (
+        (_any_of("line username aaa enable login privilege tacacs tacacs-server radius "
+                 "radius-server crypto control-plane event kron access-list archive alias "
+                 "parser vrf policy class-map policy-map netconf-yang restconf scripting "
+                 "guestshell iox"),),
+        ("ip", _any_of("ssh scp access-list http vrf tacacs radius telnet tftp ftp")),
+        ("ipv6", "access-list"),
+        ("interface", ANY, "ip", "access-group"),
+        ("interface", ANY, "ipv6", "traffic-filter"),
+        ("interface", ANY, "vrf"),
+        ("interface", ANY, "ip", "vrf"),
+    )),
+    ("description", (("interface", ANY, "description", END),)),
+    ("bgp", (("router", "bgp"),)),
+    ("routing", (
+        ("ip", _any_of("route prefix-list prefix-lists as-path community-list")),
+        ("route-map",),
+        ("router", _any_of("ospf ospfv3 eigrp isis rip")),
+    )),
 ]
 
 
@@ -43,69 +99,79 @@ DEFAULT_MGMT = ("GigabitEthernet1",)
 
 
 def _mgmt(names):
-    """Matches the path of anything on one of these interfaces: GigabitEthernet1 is
-    `interface GigabitEthernet[1]` in the native model."""
-    paths = []
-    for name in names:
-        kind, number = re.match(r"([A-Za-z-]*) ?(.*)", name).groups()
-        paths.append(rf"{re.escape(kind)}\[{re.escape(number)}(?:\.\d+)?\]")
-    return re.compile(rf"^interface (?:{'|'.join(paths)})(?: |$)")
+    """Tells whether a path is on one of these interfaces or a subinterface of one:
+    GigabitEthernet1 is `interface GigabitEthernet[1]` in the native model."""
+    wanted = {re.match(r"([A-Za-z-]*) ?(.*)", name).groups() for name in names}
+
+    def management(steps):
+        if len(steps) < 2 or steps[0][0] != "interface" or steps[1][1] is None:
+            return False
+        kind, number = steps[1]
+        return (kind, re.sub(r"\.\d+$", "", number)) in wanted
+    return management
 
 
-def classify(diff, patterns, management):
+def classify(diff, rules, management):
     """Findings for a change list of `+ path` and `- path` lines: lockout for anything on a
-    management interface, else by the first pattern that matches the path."""
+    management interface, else by the first rule that matches the path."""
     found = set()
     for line in diff.splitlines():
-        sign, _, path = line.strip().partition(" ")
         if not line.strip():
             continue
-        if sign not in ("+", "-") or not path:
+        parsed = parse_line(line)
+        if parsed is None:
             found.add("other")          # a line this parser does not know is never ignored
             continue
-        if management.search(path):
+        steps = parsed[1]
+        names = tuple(name for name, _ in steps)
+        if management(steps):
             found.add("lockout")
             continue
-        for name, pattern in patterns:
-            if pattern.search(path):
-                found.add(name)
-                break
-        else:
-            found.add("other")
+        found.add(next((finding for finding, paths in rules
+                        if any(matches(names, rule) for rule in paths)), "other"))
     return tuple(sorted(found))
 
 
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, the lab's."""
-    return classify(diff, FINDING_PATTERNS, _mgmt(mgmt or DEFAULT_MGMT))
+    return classify(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT))
 
 
-def neighbor_touches(diff, pattern):
+def neighbor_touches(diff, find):
     """(neighbour, sign, kind) for the lines of a change list under a BGP neighbour.
-    `pattern` finds the neighbour: what stands between `router bgp` and it (a VRF, an
-    address family), its address, and the rest of the line."""
+    `find` takes a line's steps and returns what stands between `router bgp` and the
+    neighbour (a VRF, an address family), its address, and the steps below it; None for a
+    line that is not under a neighbour."""
     touches = []
     for line in diff.splitlines():
-        sign, _, path = line.strip().partition(" ")
-        found = pattern.match(path) if sign in ("+", "-") else None
+        parsed = parse_line(line)
+        found = find(parsed[1]) if parsed else None
         if not found:
             continue
-        between, peer, what = found.group(1), found.group(2), found.group(3) or ""
+        between, peer, below = found
+        what = below[0][0] if below else ""
         if between or not ADDRESS.match(peer):
             kind = "any"                # one address family or VRF, or a peer group
         else:
             kind = ("shutdown" if what.startswith("shutdown") else
                     "self" if what.startswith("remote-as") else "other")
-        touches.append((peer, sign, kind))
+        touches.append((peer, parsed[0], kind))
     return touches
 
 
-NEIGHBOR = re.compile(r"^router bgp\[[^\]]*\] (.*?)neighbor\[([^\]]+)\](?: (.*))?$")
+def _neighbor(steps):
+    names = [name for name, _ in steps]
+    if names[:2] != ["router", "bgp"] or steps[1][1] is None:
+        return None
+    for at in range(2, len(steps)):
+        if steps[at][0] == "neighbor" and steps[at][1] is not None:
+            return steps[2:at], steps[at][1], steps[at + 1:]
+    return None
 
 
 def bgp_expect(diff):
-    touches = neighbor_touches(diff, NEIGHBOR)
+    touches = neighbor_touches(diff, _neighbor)
     # A peer group's lines take down sessions the change list does not name.
     wide = any(not ADDRESS.match(peer) for peer, _, _ in touches)
     return expectations(t for t in touches if ADDRESS.match(t[0])), wide

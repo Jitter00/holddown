@@ -10,8 +10,9 @@ already listed further down, this names its section and the item stays there.
    - [ ] Try by hand to get round the rules. This does not stand in for validation by
          whoever puts Holddown in front of a production network: running their own tests
          first is their responsibility.
-   - [ ] Where a device gives its diff as structured data (XML, model paths), classify
-         that and not text matched by patterns.
+   - [ ] Classify the Junos diff from the XML the router can give, as IOS XE and IOS XR
+         are from model paths, and not from text matched by patterns. The upstream server
+         returns text only.
    - Listed under "Gaps in the proxy": make each classifier misread a diff; an allowlist of
      show commands on Cisco; the command syntax of plain IOS and Junos.
 2. **Real upstream servers, pinned.**

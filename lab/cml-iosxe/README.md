@@ -93,6 +93,19 @@ case.
   refused there. It then compares candidate with running and prints one line per leaf that
   differs, as its path with list keys in brackets:
   `+ interface GigabitEthernet[2] description = to xe2`. The candidate is discarded.
+  Holddown reads such a line as a path of element names and judges it by those names
+  alone. A key or a value cannot pass for part of the path: the server writes a `]` in a
+  key, a backslash and anything unprintable (a line break among them) as an escape.
+- **List keys come from the routers' own YANG modules.** Run once, and again after a
+  software upgrade:
+
+      uv run lab/netconf_mcp.py -f lab/cml-iosxe/devices.json --models
+
+  For every router in the file it fetches the modules of the configuration model from the
+  router (NETCONF `get-schema`), works out the keys of every list and keeps them in
+  `netconf-models` under Holddown's state folder. Routers that announce the same modules
+  share one table, so each software release is read once, in about half a minute. A change line then names an entry by all of its keys:
+  `+ ip route ip-route-interface-forwarding-list[10.77.0.0,255.255.0.0] mask = ...`.
 - **The rollback is a NETCONF confirmed commit**, with a persist id so that it outlives the
   session that made it; `confirm_commit` names that id from a new session. IOS XE needs
   `netconf-yang feature candidate-datastore` for this.
@@ -153,6 +166,12 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
   control-plane policing, VRFs, and commands the router runs later by itself
   (`event manager`, `kron`). It is not every way to lose access: a route towards the
   management network only needs approval.
+- **Without the router's model the server guesses list keys.** Until `--models` has been
+  run (see "The server"), it tells the entries of a list apart by their first leaf.
+  Entries that share it (two static routes to one prefix with different masks) are not
+  compared with each other: each one that changed is listed whole, as removed and as added.
+- **Element names are printed without their module.** The comparison keeps same-named
+  elements of different modules apart, but both print as the same path.
 - **A change made on the command line during the timer** was not tested: whether the router
   refuses it, or undoes it with the rest.
 - `get_config` returns the configuration as the router holds it, including password hashes,

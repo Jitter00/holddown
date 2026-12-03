@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=1.12,<2", "ncclient>=0.6.15", "netmiko>=4.3,<5"]
+# dependencies = ["mcp>=1.12,<2", "ncclient>=0.6.15", "netmiko>=4.3,<5", "pyang>=2.6,<3"]
 # ///
 """A small MCP server for routers that are configured over NETCONF.
 
@@ -25,9 +25,19 @@ under `router bgp` in place). For that platform the server keeps the configurati
 before a timed commit, and starts a watchdog of its own (this file run with --watch) that
 outlives the server: when the timer has run out and the change was not confirmed, it puts
 back the parts of the configuration the change touched, if the router has not.
+
+    uv run netconf_mcp.py -f devices.json --models
+
+reads the YANG modules of each router's configuration model from the router itself and
+keeps the keys of every list in it. Routers that announce the same modules share one
+table, so each software release is read once; router names after --models limit it to
+those. With them the
+change list names a list entry by all of its keys. Without them the server takes an entry's
+first leaf for its key.
 """
 import argparse
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -60,6 +70,8 @@ PERSIST = "holddown"
 #           through several models; a change has to be written in the model the dry run
 #           compares, or it would not show there.
 #   filter  a subtree filter that fetches that model, where one element holds all of it.
+#   models  which of the router's YANG modules hold that model (--models reads these and
+#           what they import).
 #   named   whether a change line starts with the top-level element's name.
 #   save    the call that saves the running configuration, where a commit does not.
 #   own_rollback   the router's timer does not undo every change, so the server's watchdog
@@ -73,6 +85,7 @@ PLATFORMS = {
         "tops": re.compile(r"^\{http://cisco\.com/ns/yang/Cisco-IOS-XE-native\}native$"),
         "tops_hint": '<native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">',
         "filter": "<native xmlns='http://cisco.com/ns/yang/Cisco-IOS-XE-native'/>",
+        "models": re.compile(r"^Cisco-IOS-XE-(?!.*(?:oper|rpc|events|deviation))"),
         "named": False,
         "save": '<save-config xmlns="http://cisco.com/yang/cisco-ia"/>',
         "own_rollback": True,
@@ -82,6 +95,7 @@ PLATFORMS = {
         "tops": re.compile(r"^\{http://cisco\.com/ns/yang/Cisco-IOS-XR-um-[^}]+\}"),
         "tops_hint": "an element of a Cisco-IOS-XR-um-* model",
         "filter": None,
+        "models": re.compile(r"^Cisco-IOS-XR-um-"),
         "named": True,
         "save": None,
         "confirm_needs_check": True,
@@ -163,7 +177,63 @@ def _key(element):
     return None
 
 
-def _compare(old, new, path, out):
+def _written(text, also=""):
+    """Text as one piece of a change line: a backslash, anything that is not printable (a
+    line break among them) and the characters of `also` are written as escapes, so that a
+    key or a value cannot read as a second line or as more of the path."""
+    return "".join(
+        "\\" + ch if ch == "\\" or ch in also
+        else ch if ch.isprintable()
+        else f"\\u{ord(ch):04x}" for ch in text)
+
+
+def _c14n(element):
+    return etree.tostring(element, method="c14n")
+
+
+def _pairs(before, after):
+    """Entries of a list before and after, paired for comparison. Entries are told apart by
+    their first leaf. Where several share it (a list with more than one key, such as a
+    static route's prefix and mask), entries that are the same on both sides are dropped
+    and every other one is reported whole, as removed or as added."""
+    if len(before) <= 1 and len(after) <= 1:
+        return [(before[0] if before else None, after[0] if after else None)]
+    left = [_c14n(element) for element in after]
+    gone = []
+    for element in before:
+        text = _c14n(element)
+        if text in left:
+            left.remove(text)
+        else:
+            gone.append(element)
+    kept = [_c14n(element) for element in before]
+    new = []
+    for element in after:
+        text = _c14n(element)
+        if text in kept:
+            kept.remove(text)
+        else:
+            new.append(element)
+    return [(element, None) for element in gone] + [(None, element) for element in new]
+
+
+def _label(name, entry, keys):
+    """How a list entry is written: its name, and its keys in brackets. `keys` names the
+    key leaves where the model is known; None means the first leaf is taken for the key."""
+    if keys is None:
+        values = [_key(entry)]
+    else:
+        leaves = {_name(child): (child.text or "").strip() for child in entry if not len(child)}
+        values = [leaves.get(key) for key in keys]
+    if not values or None in values:
+        return name, None
+    key = ",".join(values)
+    return f"{name}[{_written(key, ']')}]", key
+
+
+def _compare(old, new, path, out, lists=None, where=""):
+    """`lists` holds the keys of every list in the model, by the path of its element (see
+    read_models), and `where` is the path of the element being compared."""
     tags = []
     for parent in (old, new):
         for child in (parent if parent is not None else ()):
@@ -173,28 +243,36 @@ def _compare(old, new, path, out):
         olds = [c for c in old if c.tag == tag] if old is not None else []
         news = [c for c in new if c.tag == tag] if new is not None else []
         name = _name((olds or news)[0])
-        if all(not len(c) for c in olds + news):                 # a leaf or a leaf-list
+        here = f"{where}/{tag}"
+        keys = lists.get(here) if lists is not None else None
+        if keys is None and all(not len(c) for c in olds + news):     # a leaf or a leaf-list
             before = [(c.text or "").strip() for c in olds]
             after = [(c.text or "").strip() for c in news]
             for sign, values, others in (("-", before, after), ("+", after, before)):
                 for value in values:
                     if value not in others:
-                        out.append(" ".join([sign, *path, name]) + (f" = {value}" if value else ""))
+                        out.append(" ".join([sign, *path, name])
+                                   + (f" = {_written(value)}" if value else ""))
             continue
-        keyed = (len(olds) > 1 or len(news) > 1
+        # Where the model does not say (it is not known, or does not hold this element): a
+        # list when it has several entries, or a first leaf that is named as keys are.
+        keyed = (keys is not None or len(olds) > 1 or len(news) > 1
                  or any(len(c) and KEY_LEAF.search(_name(c[0])) for c in olds + news))
-        was = {(_key(c) if keyed else None): c for c in olds}
-        now = {(_key(c) if keyed else None): c for c in news}
-        for key in [*was, *(k for k in now if k not in was)]:
-            label = name + (f"[{key}]" if key is not None else "")
-            before, after = was.get(key), now.get(key)
-            for sign, element in (("-", before), ("+", after)):
-                if element is not None and not len(element) and (before is None or after is None):
-                    out.append(" ".join([sign, *path, label]))
-            _compare(before, after, [*path, label], out)
+        was, now = {}, {}
+        for entries, by_label in ((olds, was), (news, now)):
+            for entry in entries:
+                label = _label(name, entry, keys)[0] if keyed else name
+                by_label.setdefault(label, []).append(entry)
+        for label in [*was, *(k for k in now if k not in was)]:
+            for before, after in _pairs(was.get(label, []), now.get(label, [])):
+                for sign, element in (("-", before), ("+", after)):
+                    whole = before is None or after is None
+                    if element is not None and not len(element) and whole:
+                        out.append(" ".join([sign, *path, label]))
+                _compare(before, after, [*path, label], out, lists, here)
 
 
-def changes(running_xml, candidate_xml, platform):
+def changes(running_xml, candidate_xml, platform, lists=None):
     """What differs between two <get-config> replies, one line per leaf, removals first
     within each place: `+ interface GigabitEthernet[2] description = to xe2`."""
     out = []
@@ -206,8 +284,116 @@ def changes(running_xml, candidate_xml, platform):
                 tags.append(top.tag)
     for tag in tags:
         path = [etree.QName(tag).localname] if platform["named"] else []
-        _compare(old.find(tag), new.find(tag), path, out)
+        _compare(old.find(tag), new.find(tag), path, out, lists, f"/{tag}")
     return out
+
+
+# --- The keys of the model's lists, read from the router ------------------------------------
+
+MONITORING = "urn:ietf:params:xml:ns:yang:ietf-netconf-monitoring"
+NEEDS = re.compile(r"^\s*(?:import|include)\s+([\w.-]+)\s*[{;]", re.M)
+_LISTS = {}
+
+
+def _models_file(session, platform_name):
+    """Where the list keys are kept for routers that announce these modules."""
+    announced = "\n".join(sorted(c for c in session.server_capabilities if "module=" in c))
+    digest = hashlib.sha256(announced.encode()).hexdigest()[:16]
+    path = Path(os.environ.get("HOLDDOWN_STATE", "~/.local/state/holddown")).expanduser()
+    return path / "netconf-models" / f"{platform_name}-{digest}.json"
+
+
+def _lists(session, platform_name):
+    """The keys of the model's lists for this router, or None when --models was not run
+    for a router with its modules."""
+    path = _models_file(session, platform_name)
+    if path not in _LISTS:
+        try:
+            _LISTS[path] = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+    return _LISTS[path]
+
+
+def list_keys(modules, wanted):
+    """{path of a list: its key leaves} for the configuration in the modules whose name
+    `wanted` matches. `modules` is {name: YANG text} and holds what those import too. A
+    path is /{namespace}name for every element from the top, as in the router's XML."""
+    from pyang import context, repository
+
+    class Fetched(repository.Repository):
+        def get_modules_and_revisions(self, ctx):
+            return [(name, None, name) for name in modules]
+
+        def get_module_from_handle(self, handle):
+            return handle, "yang", modules[handle]
+
+    ctx = context.Context(Fetched())
+    tops = []
+    for name in sorted(modules):
+        if wanted.search(name) and not re.search(r"^\s*belongs-to\s", modules[name], re.M):
+            tops.append(ctx.add_module(name, modules[name]))
+    ctx.validate()
+    broken = [f"{position}: {tag} {arguments}" for position, tag, arguments in ctx.errors
+              if tag in ("SYNTAX_ERROR", "MODULE_NOT_FOUND", "EOF_ERROR")]
+    if broken or None in tops:
+        raise ValueError("the modules could not be read: " + "; ".join(broken[:5]))
+    found = {}
+
+    def walk(node, where):
+        for child in getattr(node, "i_children", ()):
+            if child.keyword in ("rpc", "notification", "action") or child.i_config is False:
+                continue
+            if child.keyword in ("choice", "case"):         # not elements of their own
+                walk(child, where)
+                continue
+            namespace = child.i_module.search_one("namespace").arg
+            here = f"{where}/{{{namespace}}}{child.arg}"
+            if child.keyword == "list":
+                key = child.search_one("key")
+                found[here] = key.arg.split() if key else []
+            walk(child, here)
+
+    for top in tops:
+        walk(top, "")
+    return found
+
+
+def read_models(router):
+    """--models: fetch the router's modules, work out the list keys and keep them."""
+    _, platform = device(router)
+    modules, failed = {}, []
+    with netconf(router) as session:
+        target = _models_file(session, DEVICES[router]["platform"])
+        if target.exists():
+            print(f"{router}: the list keys for its modules are already in {target}")
+            return
+        reply = session.get(("subtree", f'<netconf-state xmlns="{MONITORING}"><schemas/>'
+                                        "</netconf-state>")).data_ele
+        served = {schema.findtext(f"{{{MONITORING}}}identifier")
+                  for schema in reply.iter(f"{{{MONITORING}}}schema")}
+        todo = sorted(name for name in served if platform["models"].search(name))
+        print(f"{router} serves {len(served)} modules; {len(todo)} hold its configuration "
+              "model. Fetching them and what they import...", flush=True)
+        while todo:
+            name = todo.pop()
+            if name in modules or name in failed:
+                continue
+            try:
+                modules[name] = session.get_schema(name).data
+            except RPCError:
+                failed.append(name)
+                continue
+            todo.extend(need for need in NEEDS.findall(modules[name])
+                        if need not in modules and need not in failed)
+    if failed:
+        print(f"Not served by the router: {', '.join(failed)}")
+    print(f"Fetched {len(modules)} modules. Working out the list keys...", flush=True)
+    found = list_keys(modules, platform["models"])
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target.write_text(json.dumps(found))
+    print(f"{len(found)} lists, {sum(len(keys) > 1 for keys in found.values())} of them "
+          f"with more than one key. Kept in {target}")
 
 
 def _filter(platform):
@@ -451,7 +637,7 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
                     before = session.get_config("running", _filter(platform)).data_xml
                     diff = "\n".join(changes(
                         before, session.get_config("candidate", _filter(platform)).data_xml,
-                        platform))
+                        platform, _lists(session, DEVICES[router_name]["platform"])))
                     if dry_run:
                         note = ("" if diff else
                                 " The configuration already holds this: nothing would change.")
@@ -513,11 +699,18 @@ if __name__ == "__main__":
     parser.add_argument("--watch", nargs=2, metavar=("ROUTER", "TOKEN"),
                         help="run as the rollback watchdog of one timed commit (the server "
                              "starts this itself)")
+    parser.add_argument("--models", nargs="*", metavar="ROUTER",
+                        help="read the YANG modules of the routers' configuration model "
+                             "from them and keep the keys of its lists: every router in "
+                             "the file, or the ones named")
     options = parser.parse_args()
     DEVICES_FILE = os.path.abspath(options.devices)
     with open(DEVICES_FILE, encoding="utf-8") as stream:
         DEVICES.update(json.load(stream))
-    if options.watch:
+    if options.models is not None:
+        for router in options.models or sorted(DEVICES):
+            read_models(router)
+    elif options.watch:
         watch(*options.watch)
     else:
         mcp.run()

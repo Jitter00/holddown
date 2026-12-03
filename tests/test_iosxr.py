@@ -69,9 +69,24 @@ def planned(router, text, diff):
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
     ("a line in a format this parser has never seen", ("other",)),
     ("", ()),
+    # A key or a value is never read as part of the path.
+    ("+ interfaces interface[x\\] description = y] shutdown", ("other",)),
+    ("+ interfaces interface[MgmtEth0/RP0/CPU0/0.5] description = x", ("lockout",)),
+    ("+ interfaces interface[GigabitEthernet0/0/0/0] description extra = x", ("other",)),
+    ("+ hostname system-network-name = x ssh server", ("other",)),
 ])
 def test_findings(diff, expected):
     assert XR.findings(diff) == expected
+
+
+def test_management_interfaces_from_an_inventory():
+    mgmt = ("GigabitEthernet0/0/0/1",)
+    for line, expected in (
+            ("+ interfaces interface[GigabitEthernet0/0/0/1] description = x", ("lockout",)),
+            ("+ interfaces interface[GigabitEthernet0/0/0/1.7] description = x", ("lockout",)),
+            ("+ interfaces interface[GigabitEthernet0/0/0/10] description = x", ("description",)),
+            ("+ interfaces interface[MgmtEth0/RP0/CPU0/0] description = x", ("description",))):
+        assert XR.findings(line, mgmt) == expected
 
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [

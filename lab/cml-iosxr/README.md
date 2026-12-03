@@ -71,6 +71,9 @@ differs on IOS XR:
 - **A line of the dry run starts with the name of its model's top element:**
   `+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2`,
   `+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown`.
+  Holddown judges it by its element names alone, as for IOS XE.
+- **List keys come from the router's own YANG modules**, as for IOS XE, after one run of
+  `uv run lab/netconf_mcp.py -f lab/cml-iosxr/devices.json --models`.
 - **Nothing is saved separately.** A commit on IOS XR is kept across a restart.
 - **A confirm is checked first.** See below.
 
@@ -123,6 +126,9 @@ they differ.
   NETCONF agent, lines, access lists and where one is applied, LPTS, VRFs, the event
   manager and the Linux side (`tpa`, `linux`). It is not every way to lose access, and the router's
   validation does not help: removing the SSH server passes it.
+- **Without the router's models the server guesses list keys**, as for IOS XE: until
+  `--models` has been run, entries of a list that share their first leaf are each listed
+  whole when they change. Element names are printed without their module.
 - **The router's own diff is not used.** IOS XR can print the pending change as command lines
   (`get-cli-config-diff`); the dry run shows the server's comparison instead, as for IOS XE.
 - `get_config` returns the configuration as the router holds it, including password hashes,

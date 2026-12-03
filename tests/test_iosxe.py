@@ -1,5 +1,6 @@
 """The Cisco IOS XE (NETCONF) adapter: its change classifier and the rules applied through it."""
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -74,9 +75,38 @@ def planned(router, text, diff):
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
     ("a line in a format this parser has never seen", ("other",)),
     ("", ()),
+    # A key or a value is never read as part of the path.
+    ("+ interface GigabitEthernet[5\\] description = x] shutdown", ("other",)),
+    ("+ interface GigabitEthernet[2] shutdown = ] description = x", ("other",)),
+    ("+ hostname = x username[a] name = a", ("other",)),
+    ("+ route-map[A B] name = A B", ("routing",)),
+    ("+ interface GigabitEthernet[1.5] description = x", ("lockout",)),
+    ("+ interface Loopback[1] description = x", ("description",)),
+    # Below a description, or a description somewhere else, is not the interface's own.
+    ("+ interface GigabitEthernet[2] description extra = x", ("other",)),
+    ("+ interface GigabitEthernet[2] service description = x", ("other",)),
+    # Lines that are not whole.
+    ("+ interface GigabitEthernet[2 description = x", ("other",)),
+    ("+ interface GigabitEthernet[2]description = x", ("other",)),
+    ("+ = x", ("other",)),
+    ("+", ("other",)),
 ])
 def test_findings(diff, expected):
     assert XE.findings(diff) == expected
+
+
+@pytest.mark.parametrize("line,expected", [
+    (DESC_DIFF, ("+", (("interface", None), ("GigabitEthernet", "2"), ("description", None)),
+                 "to xe2")),
+    ("- netconf-yang", ("-", (("netconf-yang", None),), None)),
+    ("+ a[x\\]y\\\\z] b = c = d", ("+", (("a", "x]y\\z"), ("b", None)), "c = d")),
+    ("+ a[] b", ("+", (("a", ""), ("b", None)), None)),
+    ("? a", None),
+    ("+ a[x", None),
+])
+def test_a_change_line_is_read_as_steps(line, expected):
+    from holddown.adapters import iosxe
+    assert iosxe.parse_line(line) == expected
 
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
@@ -168,6 +198,132 @@ def test_the_servers_change_list(server, old, new, expected):
     assert old in RUNNING
     platform = server.PLATFORMS["iosxe"]
     assert server.changes(RUNNING, RUNNING.replace(old, new), platform) == expected
+
+
+ROUTE = ("<ip-route-interface-forwarding-list><prefix>10.77.0.0</prefix><mask>%s</mask>"
+         "<fwd-list><fwd>Null0</fwd></fwd-list></ip-route-interface-forwarding-list>")
+
+
+def routes(*masks):
+    return reply("<ip><route>" + "".join(ROUTE % mask for mask in masks) + "</route></ip>")
+
+
+@pytest.mark.parametrize("new", [("255.0.0.0", "255.255.0.0"), ("255.255.0.0", "255.0.0.0")])
+def test_entries_that_share_their_first_leaf_are_not_taken_for_one(server, new):
+    """A static route is keyed by prefix and mask. Told apart by the prefix alone, a second
+    route to it would be compared with itself and the new one not seen."""
+    platform = server.PLATFORMS["iosxe"]
+    old = routes("255.255.0.0")
+    where = "ip route ip-route-interface-forwarding-list[10.77.0.0]"
+    lines = [f"+ {where} prefix = 10.77.0.0", f"+ {where} mask = 255.0.0.0",
+             f"+ {where} fwd-list fwd = Null0"]
+    assert server.changes(old, routes(*new), platform) == lines
+    assert XE.findings("\n".join(lines)) == ("routing",)
+    assert server.changes(routes(*new), old, platform) == [
+        line.replace("+", "-", 1) for line in lines]
+    assert server.changes(routes(*new), routes(*reversed(new)), platform) == []
+
+
+YANG = {
+    "lab-native": """
+        module lab-native {
+          namespace "http://cisco.com/ns/yang/Cisco-IOS-XE-native"; prefix ios;
+          import lab-types { prefix t; }
+          container native {
+            container banner { leaf name { type string; } leaf text { type string; } }
+            container ip { container route {
+              list ip-route-interface-forwarding-list {
+                key "prefix mask";
+                leaf prefix { type t:address; } leaf mask { type t:address; }
+                list fwd-list { key fwd; leaf fwd { type string; } }
+              }
+              choice how { case one { list by-choice { key a; leaf a { type string; } } } }
+            } }
+            container router { }
+            list seen { config false; key a; leaf a { type string; } }
+          }
+        }""",
+    "lab-bgp": """
+        module lab-bgp {
+          namespace "http://cisco.com/ns/yang/Cisco-IOS-XE-bgp"; prefix bgp;
+          import lab-native { prefix ios; }
+          augment "/ios:native/ios:router" { list bgp {
+            key id; leaf id { type string; }
+            list neighbor { key id; leaf id { type string; } leaf remote-as { type string; } }
+          } }
+        }""",
+    "lab-types": """
+        module lab-types {
+          namespace "urn:lab:types"; prefix t;
+          typedef address { type string; }
+        }""",
+}
+IOS, IOSBGP = (f"{{http://cisco.com/ns/yang/Cisco-IOS-XE-{name}}}" for name in ("native", "bgp"))
+
+
+@pytest.fixture(scope="module")
+def lists(server):
+    pytest.importorskip("pyang")
+    return server.list_keys(YANG, re.compile(r"^lab-(?!types)"))
+
+
+def test_list_keys_come_from_the_model(lists):
+    route = f"/{IOS}native/{IOS}ip/{IOS}route"
+    assert lists == {
+        f"{route}/{IOS}ip-route-interface-forwarding-list": ["prefix", "mask"],
+        f"{route}/{IOS}ip-route-interface-forwarding-list/{IOS}fwd-list": ["fwd"],
+        f"{route}/{IOS}by-choice": ["a"],
+        f"/{IOS}native/{IOS}router/{IOSBGP}bgp": ["id"],
+        f"/{IOS}native/{IOS}router/{IOSBGP}bgp/{IOSBGP}neighbor": ["id"],
+    }
+
+
+def test_modules_that_cannot_be_read_are_an_error(server):
+    pytest.importorskip("pyang")
+    with pytest.raises(ValueError):
+        server.list_keys({"lab-native": YANG["lab-native"]}, re.compile("^lab-native"))
+
+
+def test_with_the_model_an_entry_is_named_by_all_its_keys(server, lists):
+    platform = server.PLATFORMS["iosxe"]
+    where = "ip route ip-route-interface-forwarding-list"
+    assert server.changes(routes("255.255.0.0"), routes("255.0.0.0", "255.255.0.0"),
+                          platform, lists) == [
+        f"+ {where}[10.77.0.0,255.0.0.0] prefix = 10.77.0.0",
+        f"+ {where}[10.77.0.0,255.0.0.0] mask = 255.0.0.0",
+        f"+ {where}[10.77.0.0,255.0.0.0] fwd-list[Null0] fwd = Null0"]
+    # One of two routes to a prefix changes: only what changed in it is listed.
+    both = routes("255.0.0.0", "255.255.0.0")
+    lines = server.changes(both, both.replace("Null0", "Null1", 1), platform, lists)
+    assert lines == [f"- {where}[10.77.0.0,255.0.0.0] fwd-list[Null0] fwd = Null0",
+                     f"+ {where}[10.77.0.0,255.0.0.0] fwd-list[Null1] fwd = Null1"]
+    assert XE.findings("\n".join(lines)) == ("routing",)
+    # The lists the lab's tests know keep their names.
+    assert server.changes(RUNNING, RUNNING.replace(
+        "<remote-as>65002</remote-as></neighbor>",
+        "<remote-as>65002</remote-as><shutdown/></neighbor>"), platform, lists) == [BGP_DIFF]
+
+
+def test_what_the_model_does_not_hold_is_still_named_by_its_first_leaf(server, lists):
+    """A management interface without its name in the line would not be seen as one."""
+    platform = server.PLATFORMS["iosxe"]
+    old = "<GigabitEthernet><name>2</name></GigabitEthernet>"
+    new = "<GigabitEthernet><name>2</name><description>to xe2</description></GigabitEthernet>"
+    assert server.changes(RUNNING, RUNNING.replace(old, new), platform, lists) == [DESC_DIFF]
+
+
+def test_a_key_or_a_value_cannot_write_a_line_of_its_own(server):
+    platform = server.PLATFORMS["iosxe"]
+    hostile = ("<interface><GigabitEthernet><name>5] description = x</name><shutdown/>"
+               "<description>a&#10;+ interface Loopback[0] description = b\\</description>"
+               "</GigabitEthernet></interface>")
+    lines = server.changes(reply(""), reply(hostile), platform)
+    assert lines == [
+        "+ interface GigabitEthernet[5\\] description = x] name = 5] description = x",
+        "+ interface GigabitEthernet[5\\] description = x] shutdown",
+        "+ interface GigabitEthernet[5\\] description = x] description = "
+        "a\\u000a+ interface Loopback[0] description = b\\\\"]
+    assert XE.findings("\n".join(lines)) == ("description", "other")
 
 
 def test_the_server_refuses_what_the_adapter_refuses(server):

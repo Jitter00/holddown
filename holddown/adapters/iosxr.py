@@ -10,47 +10,64 @@ UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 # no common top element, so every line starts with the name of its own:
 #   + interfaces interface[GigabitEthernet0/0/0/0] description = to xr2
 #   + router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown
-# First match wins.
-FINDING_PATTERNS = [
+# Rules as for IOS XE: paths of element names, first match wins.
+_ACL = frozenset(("ipv4", "ipv6"))
+FINDING_RULES = [
     # Who can reach and log in to the router: the management servers, users and their task
     # groups, every access list and where one is applied, the packets the router accepts
     # for itself (lpts, control-plane), VRFs, the Linux side (tpa, linux), and what runs
     # commands later (event manager).
-    ("lockout", re.compile(
-        r"^(?:ssh|aaa|netconf-yang|netconf|grpc|telnet|line|vty-pool|tacacs|tacacs-server"
-        r"|radius|radius-server|control-plane|crypto|username|usergroup|taskgroup"
-        r"|lpts|vrf|vrfs|event|http|xml|tpa|linux|class-map|policy-map|alias"
-        r"|(?:ipv4|ipv6) access-list)(?:[ \[]|$)"
-        r"|^interfaces interface\[[^\]]+\] (?:(?:ipv4|ipv6) access-group|vrf)(?:[ \[]|$)")),
-    ("description", re.compile(r"^interfaces interface\[[^\]]+\] description(?: = .*)?$")),
-    ("bgp", re.compile(r"^router bgp(?:[ \[]|$)")),
-    ("routing", re.compile(
-        r"^(?:routing-policy|route-policy|prefix-set|as-path-set|community-set"
-        r"|router (?:static|ospf|ospfv3|isis|rip|eigrp))(?:[ \[]|$)")),
+    ("lockout", (
+        (frozenset("ssh aaa netconf-yang netconf grpc telnet line vty-pool tacacs "
+                   "tacacs-server radius radius-server control-plane crypto username "
+                   "usergroup taskgroup lpts vrf vrfs event http xml tpa linux class-map "
+                   "policy-map alias".split()),),
+        (_ACL, "access-list"),
+        ("interfaces", "interface", _ACL, "access-group"),
+        ("interfaces", "interface", "vrf"),
+    )),
+    ("description", (("interfaces", "interface", "description", iosxe.END),)),
+    ("bgp", (("router", "bgp"),)),
+    ("routing", (
+        (frozenset(("routing-policy", "route-policy", "prefix-set", "as-path-set",
+                    "community-set")),),
+        ("router", frozenset(("static", "ospf", "ospfv3", "isis", "rip", "eigrp"))),
+    )),
 ]
 
 
-# The management interfaces, where no inventory names them: every MgmtEth port.
-DEFAULT_MGMT = re.compile(r"^interfaces interface\[MgmtEth[^\]]*\](?: |$)")
+def _mgmt(names):
+    """Tells whether a path is on a management interface or a subinterface of one. Without
+    names from an inventory: every MgmtEth port."""
+    def management(steps):
+        if len(steps) < 2 or (steps[0][0], steps[1][0]) != ("interfaces", "interface"):
+            return False
+        key = steps[1][1]
+        if key is None:
+            return False
+        return re.sub(r"\.\d+$", "", key) in names if names else key.startswith("MgmtEth")
+    return management
 
 
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, every MgmtEth port."""
-    management = DEFAULT_MGMT
-    if mgmt:
-        names = "|".join(re.escape(name) for name in mgmt)
-        management = re.compile(rf"^interfaces interface\[(?:{names})(?:\.\d+)?\](?: |$)")
-    return iosxe.classify(diff, FINDING_PATTERNS, management)
+    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())))
 
 
-NEIGHBOR = re.compile(
-    r"^router bgp as\[[^\]]*\] (.*?)neighbors neighbor\[([^\]]+)\](?: (.*))?$")
+def _neighbor(steps):
+    names = [name for name, _ in steps]
+    if names[:3] != ["router", "bgp", "as"] or steps[2][1] is None:
+        return None
+    for at in range(4, len(steps)):
+        if names[at - 1] == "neighbors" and names[at] == "neighbor" and steps[at][1] is not None:
+            return steps[3:at - 1], steps[at][1], steps[at + 1:]
+    return None
 
 
 def bgp_expect(diff):
     """A neighbour in a VRF is not in `show bgp summary`, so nothing is expected of it."""
-    touches = iosxe.neighbor_touches(diff, NEIGHBOR)
+    touches = iosxe.neighbor_touches(diff, _neighbor)
     return expectations(touches), False
 
 
