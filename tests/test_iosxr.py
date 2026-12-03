@@ -1,5 +1,4 @@
 """The Cisco IOS XR (NETCONF) adapter: its change classifier and the rules applied through it."""
-import importlib.util
 from pathlib import Path
 
 import pytest
@@ -126,40 +125,14 @@ def test_the_same_text_is_a_different_change_per_adapter():
     assert pol.change_hash(XR, "r1", commit("r1", DESC)) != pol.change_hash(xe, "r1", commit("r1", DESC))
 
 
-@pytest.fixture(scope="module")
-def server():
-    pytest.importorskip("ncclient")
-    pytest.importorskip("netmiko")
-    spec = importlib.util.spec_from_file_location("netconf_mcp", LAB / "netconf_mcp.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 # The same interface in both model families, as the router returns it.
 LEGACY = ('<interface-configurations xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-ifmgr-cfg">'
           "<interface-configuration><active>act</active><interface-name>GigabitEthernet0/0/0/0"
           "</interface-name>%s</interface-configuration></interface-configurations>")
-UM = IFACES % ("<interface><interface-name>MgmtEth0/RP0/CPU0/0</interface-name></interface>"
-               "<interface><interface-name>GigabitEthernet0/0/0/0</interface-name>%s</interface>")
-HOST = ('<hostname xmlns="http://cisco.com/ns/yang/Cisco-IOS-XR-um-hostname-cfg">'
-        "<system-network-name>%s</system-network-name></hostname>")
 
 
-def reply(description="", host="xr1"):
-    return ('<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">' + LEGACY % description
-            + UM % description + HOST % host + "</data>")
-
-
-def test_the_servers_change_list_reads_the_unified_models_only(server):
-    platform = server.PLATFORMS["iosxr"]
-    assert server.changes(reply(), reply("<description>to xr2</description>"), platform) == [DESC_DIFF]
-    assert server.changes(reply(), reply(host="other"), platform) == [
-        "- hostname system-network-name = xr1", "+ hostname system-network-name = other"]
-    assert server.changes(reply(), reply(), platform) == []
-
-
-def test_the_server_refuses_what_the_adapter_refuses(server):
+def test_the_server_refuses_what_the_adapter_refuses():
+    server = pytest.importorskip("multivendor_netconf_mcp.core")
     platform = server.PLATFORMS["iosxr"]
     for text in (LEGACY % "<shutdown/>", "not xml", "<config/>"):
         assert XR.config_problem(text), text

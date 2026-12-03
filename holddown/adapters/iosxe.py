@@ -1,4 +1,5 @@
-"""Cisco IOS XE over NETCONF, through the small MCP server in lab/netconf_mcp.py."""
+"""Cisco IOS XE over NETCONF, through multivendor-netconf-mcp
+(https://github.com/Jitter00/multivendor-netconf-mcp)."""
 import re
 import xml.etree.ElementTree as ET
 
@@ -6,6 +7,9 @@ from . import ADDRESS, Adapter, expectations
 from .ios import KEYWORDS, bgp_states
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
+# The upstream of the NETCONF adapters, at the commit they were tried with.
+NETCONF_MCP = ("git+https://github.com/Jitter00/multivendor-netconf-mcp"
+               "@88ca7efaa5a234242ac112293431256f9df52a2b")
 
 # The upstream's dry run compares the candidate with the running configuration and prints
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
@@ -224,7 +228,8 @@ ADAPTER = Adapter(
     command_banned=("|",),
     command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
-                     "'| tee' and '| append' write files). Commands that change state "
+                     "'| tee' and '| append' write files): to filter the output use the tool's "
+                     "include, exclude, head, tail and count arguments. Commands that change state "
                      "(clear, configure, reload, copy, ...) are not allowed, and neither "
                      "is a show command with one of the words tech-support, to-file, "
                      "extract-pcap, clear or leaks, in full or cut short: those write a "
@@ -239,6 +244,7 @@ ADAPTER = Adapter(
         "confirm": "confirm_commit",
     },
     allow_prefixes=("show",),
-    upstream=("uv", "run", "lab/netconf_mcp.py", "-f", "lab/cml-iosxe/devices.json"),
+    upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
+              "lab/cml-iosxe/devices.json"),
     upstream_hint="  # cwd: /path/to/holddown\n",
 )

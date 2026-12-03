@@ -1,4 +1,5 @@
-"""Junos over NETCONF, through the small MCP server in lab/netconf_mcp.py.
+"""Junos over NETCONF, through multivendor-netconf-mcp
+(https://github.com/Jitter00/multivendor-netconf-mcp).
 
 The `junos` adapter reads the text of `show | compare` from Juniper's junos-mcp-server.
 This one reads the lab server's change list, which compares the candidate and the
@@ -131,15 +132,20 @@ ADAPTER = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_states=junos.bgp_states,
     bgp_expect=bgp_expect,
-    # As for the junos adapter: over NETCONF the router honours `display` and `compare`
-    # and drops any other pipe stage without a word.
-    command_banned=junos.ADAPTER.command_banned,
+    # Over NETCONF the router drops most pipe stages without a word, so the server takes
+    # no pipe at all and filters the output itself.
+    command_banned=("|",),
     command_keywords=(),
-    pipes=junos.ADAPTER.pipes,
-    command_refusal=junos.ADAPTER.command_refusal,
+    pipes=None,
+    command_refusal=("Only 'show' commands may be run, without a pipe. To filter the output "
+                     "use the tool's include, exclude, head, tail and count arguments; for "
+                     "the configuration use get_config (format, compare_rollback). "
+                     "Operational commands that change state (request, clear, restart, "
+                     "start shell) are not available through Holddown."),
     example_check="show bgp summary",
     # The change list is worked out from the configuration itself, so a change reads the
     # same whether it was written as XML or as set commands.
     config_problem=lambda text: "",
-    upstream=("uv", "run", "lab/netconf_mcp.py", "-f", "lab/junos-netconf/devices.json"),
+    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
+              "lab/junos-netconf/devices.json"),
 )

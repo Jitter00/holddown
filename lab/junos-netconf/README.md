@@ -1,6 +1,6 @@
-# Junos over NETCONF (lab server)
+# Junos over NETCONF
 
-The lab's NETCONF server, [`../netconf_mcp.py`](../netconf_mcp.py), with `"platform": "junos"`
+[multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp), with `"platform": "junos"`
 in the device list. It is a second way to reach Junos routers, next to Juniper's
 [junos-mcp-server](https://github.com/Juniper/junos-mcp-server), which the `junos` adapter
 is written for. Not affiliated with Juniper.
@@ -12,7 +12,7 @@ two vSRX routers with one eBGP session between them, `vsrx1` labelled production
 
 | File | What it is |
 |---|---|
-| `../netconf_mcp.py` | the MCP server for NETCONF, shared with the Cisco labs |
+| [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the Cisco labs; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.example.json` | the routers' addresses and login, to copy to `devices.json` |
 | `policy.yaml` | the Holddown policy for this lab |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
@@ -23,7 +23,8 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `"password"` the login is by SSH key, from your agent or your own keys. The routers need
 `set system services netconf ssh`.
 
-    uv run lab/netconf_mcp.py -f lab/junos-netconf/devices.json --models
+    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@88ca7efaa5a234242ac112293431256f9df52a2b" \
+          multivendor-netconf-mcp -f lab/junos-netconf/devices.json --models
     claude --mcp-config lab/junos-netconf/mcp.json --strict-mcp-config
 
 The first command reads the routers' YANG modules once, for the keys of their lists; it
@@ -92,8 +93,11 @@ Found on vSRX, Junos 20.4R1, while building this:
   `show bgp summary | match Establ` returned the whole summary, and so did `count`,
   `except`, `find`, `last`, `trim` and `no-more`. `| display set` and
   `| compare rollback 1` on `show configuration` did what they say. PyEZ's `cli()`
-  documents the same, and junos-mcp-server behaved the same way. Holddown lets through
-  `display` and `compare` only, on both Junos adapters.
+  documents the same, and junos-mcp-server behaved the same way. The server therefore
+  takes no pipe and filters the output itself (`include`, `exclude`, `head`, `tail`,
+  `count`), and `get_config` gives set commands and the diff against a rollback. Holddown
+  refuses a pipe with this adapter, and lets through `display` and `compare` only with
+  the `junos` adapter.
 - **Validation errors come without a tag or a path**, as text: "Referenced filter 'NOPE'
   is not defined".
 
