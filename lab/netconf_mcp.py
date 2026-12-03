@@ -12,13 +12,19 @@ its own. Connected to an agent directly, it commits whatever it is given.
 
 devices.json:  {"xe1": {"host": "192.168.15.21", "platform": "iosxe",
                         "username": "holddown", "password": "..."}}
-"platform" is "iosxe" or "iosxr". Optional per router: "port" (830) and "ssh_port" (22, for
-show commands).
+"platform" is "iosxe", "iosxr" or "junos". Optional per router: "port" (830) and "ssh_port"
+(22, for show commands). Without a "password" the login is by SSH key, from the agent or
+the user's own keys.
 
 A change is XML for the router's own YANG model. The server loads it into the candidate
 configuration, has the router validate it, and reports what differs from the running
 configuration. A timed commit is a NETCONF confirmed commit with a persist id, so that it
 outlives the session that made it. Show commands go over the SSH command line.
+
+On Junos a change may also be written as `set` and `delete` lines, the timer counts in
+minutes, and a commit can carry a comment for the router's commit log. Junos makes a
+pending confirmed commit permanent on any later commit, so the server refuses to commit
+while one is pending, and leaves alone a candidate that holds somebody's uncommitted work.
 
 IOS XE does not undo every unconfirmed change when the timer runs out (17.13 leaves a change
 under `router bgp` in place). For that platform the server keeps the configuration it read
@@ -52,7 +58,7 @@ from pathlib import Path
 from lxml import etree
 from mcp.server.fastmcp import FastMCP
 from ncclient import manager, xml_
-from ncclient.operations import RPCError
+from ncclient.operations import RaiseMode, RPCError
 from netmiko import ConnectHandler
 from netmiko.exceptions import NetmikoBaseException
 
@@ -100,7 +106,22 @@ PLATFORMS = {
         "save": None,
         "confirm_needs_check": True,
     },
+    "junos": {
+        "ncclient": "default", "netmiko": "juniper_junos",
+        "tops": re.compile(r"^\{http://xml\.juniper\.net/xnm/1\.1/xnm\}configuration$"),
+        "tops_hint": "<configuration>",
+        "filter": "<configuration xmlns='http://xml.juniper.net/xnm/1.1/xnm'/>",
+        "models": re.compile(r"^junos-.*conf-"),
+        "named": False,
+        "save": None,
+        "key_leaf": re.compile(r"^name$"),      # host-name and the like are not keys
+        # The modules have a namespace each and the router's XML one for everything, so
+        # the model's paths are kept by element name alone.
+        "local_paths": True,
+        "junos": True,
+    },
 }
+XNM = "http://xml.juniper.net/xnm/1.1/xnm"
 # A list entry is named by its key, which NETCONF puts first. Entries of a list with one
 # entry are recognised by the name of that first leaf.
 KEY_LEAF = re.compile(r"(^|-)(name|number|index|first)$|^id$|-address$")
@@ -127,9 +148,12 @@ def netconf(router):
         try:
             session = manager.connect(
                 host=entry["host"], port=entry.get("port", 830), username=entry["username"],
-                password=entry["password"], hostkey_verify=False, timeout=60,
-                allow_agent=False, look_for_keys=False,    # the device login only
+                password=entry.get("password"), hostkey_verify=False, timeout=60,
+                # With a password, that login only; without one, the user's SSH keys.
+                allow_agent="password" not in entry, look_for_keys="password" not in entry,
                 device_params={"name": platform["ncclient"]})
+            if platform.get("junos"):           # Junos sends warnings as rpc-errors
+                session.raise_mode = RaiseMode.ERRORS
             break
         except Exception as error:  # noqa: BLE001  ncclient raises several unrelated types
             if attempt == ATTEMPTS - 1:
@@ -231,7 +255,7 @@ def _label(name, entry, keys):
     return f"{name}[{_written(key, ']')}]", key
 
 
-def _compare(old, new, path, out, lists=None, where=""):
+def _compare(old, new, path, out, lists=None, where="", key_leaf=KEY_LEAF, local=False):
     """`lists` holds the keys of every list in the model, by the path of its element (see
     read_models), and `where` is the path of the element being compared."""
     tags = []
@@ -243,7 +267,7 @@ def _compare(old, new, path, out, lists=None, where=""):
         olds = [c for c in old if c.tag == tag] if old is not None else []
         news = [c for c in new if c.tag == tag] if new is not None else []
         name = _name((olds or news)[0])
-        here = f"{where}/{tag}"
+        here = f"{where}/{name if local else tag}"
         keys = lists.get(here) if lists is not None else None
         if keys is None and all(not len(c) for c in olds + news):     # a leaf or a leaf-list
             before = [(c.text or "").strip() for c in olds]
@@ -257,7 +281,7 @@ def _compare(old, new, path, out, lists=None, where=""):
         # Where the model does not say (it is not known, or does not hold this element): a
         # list when it has several entries, or a first leaf that is named as keys are.
         keyed = (keys is not None or len(olds) > 1 or len(news) > 1
-                 or any(len(c) and KEY_LEAF.search(_name(c[0])) for c in olds + news))
+                 or any(len(c) and key_leaf.search(_name(c[0])) for c in olds + news))
         was, now = {}, {}
         for entries, by_label in ((olds, was), (news, now)):
             for entry in entries:
@@ -269,7 +293,19 @@ def _compare(old, new, path, out, lists=None, where=""):
                     whole = before is None or after is None
                     if element is not None and not len(element) and whole:
                         out.append(" ".join([sign, *path, label]))
-                _compare(before, after, [*path, label], out, lists, here)
+                _compare(before, after, [*path, label], out, lists, here, key_leaf, local)
+
+
+def _flags(root):
+    """Junos marks a statement as switched off or protected with an attribute
+    (inactive="inactive"). Written here as part of the configuration, so that it shows in
+    a comparison: a leaf's value gains the word, anything else an empty element of that name."""
+    for element in list(root.iter()):
+        for name in [name for name in element.attrib if not name.startswith("{")]:
+            if not len(element) and (element.text or "").strip():
+                element.text = f"{element.text.strip()} ({name})"
+            else:
+                etree.SubElement(element, f"{{{etree.QName(element).namespace}}}{name}")
 
 
 def changes(running_xml, candidate_xml, platform, lists=None):
@@ -277,6 +313,9 @@ def changes(running_xml, candidate_xml, platform, lists=None):
     within each place: `+ interface GigabitEthernet[2] description = to xe2`."""
     out = []
     old, new = (parse(text, "the router's reply") for text in (running_xml, candidate_xml))
+    if platform.get("junos"):
+        _flags(old)
+        _flags(new)
     tags = []
     for reply in (old, new):
         for top in reply:
@@ -284,7 +323,10 @@ def changes(running_xml, candidate_xml, platform, lists=None):
                 tags.append(top.tag)
     for tag in tags:
         path = [etree.QName(tag).localname] if platform["named"] else []
-        _compare(old.find(tag), new.find(tag), path, out, lists, f"/{tag}")
+        local = bool(platform.get("local_paths"))
+        _compare(old.find(tag), new.find(tag), path, out, lists,
+                 f"/{etree.QName(tag).localname if local else tag}",
+                 platform.get("key_leaf", KEY_LEAF), local)
     return out
 
 
@@ -296,8 +338,16 @@ _LISTS = {}
 
 
 def _models_file(session, platform_name):
-    """Where the list keys are kept for routers that announce these modules."""
+    """Where the list keys are kept for routers that announce these modules. Junos
+    announces none in its hello, so there the list of modules it serves is asked for."""
     announced = "\n".join(sorted(c for c in session.server_capabilities if "module=" in c))
+    if not announced:
+        reply = session.get(("subtree", f'<netconf-state xmlns="{MONITORING}"><schemas/>'
+                                        "</netconf-state>")).data_ele
+        announced = "\n".join(sorted(
+            f"{schema.findtext(f'{{{MONITORING}}}identifier')} "
+            f"{schema.findtext(f'{{{MONITORING}}}version')}"
+            for schema in reply.iter(f"{{{MONITORING}}}schema")))
     digest = hashlib.sha256(announced.encode()).hexdigest()[:16]
     path = Path(os.environ.get("HOLDDOWN_STATE", "~/.local/state/holddown")).expanduser()
     return path / "netconf-models" / f"{platform_name}-{digest}.json"
@@ -315,10 +365,11 @@ def _lists(session, platform_name):
     return _LISTS[path]
 
 
-def list_keys(modules, wanted):
+def list_keys(modules, wanted, local=False):
     """{path of a list: its key leaves} for the configuration in the modules whose name
     `wanted` matches. `modules` is {name: YANG text} and holds what those import too. A
-    path is /{namespace}name for every element from the top, as in the router's XML."""
+    path is /{namespace}name for every element from the top, as in the router's XML, or
+    /name with `local`."""
     from pyang import context, repository
 
     class Fetched(repository.Repository):
@@ -348,7 +399,7 @@ def list_keys(modules, wanted):
                 walk(child, where)
                 continue
             namespace = child.i_module.search_one("namespace").arg
-            here = f"{where}/{{{namespace}}}{child.arg}"
+            here = f"{where}/{child.arg}" if local else f"{where}/{{{namespace}}}{child.arg}"
             if child.keyword == "list":
                 key = child.search_one("key")
                 found[here] = key.arg.split() if key else []
@@ -357,6 +408,19 @@ def list_keys(modules, wanted):
     for top in tops:
         walk(top, "")
     return found
+
+
+def _schema(session, name):
+    """One YANG module from the router. Junos answers get-schema with its own element, so
+    the reply is read by hand."""
+    ask = etree.Element(f"{{{MONITORING}}}get-schema")
+    etree.SubElement(ask, f"{{{MONITORING}}}identifier").text = name
+    etree.SubElement(ask, f"{{{MONITORING}}}format").text = "yang"
+    reply = etree.fromstring(session.dispatch(ask).xml.encode(), PARSER)
+    for element in reply.iter():
+        if isinstance(element.tag, str) and _name(element) == "data" and element.text:
+            return element.text
+    raise ValueError(f"no module {name} in the reply")
 
 
 def read_models(router):
@@ -380,8 +444,8 @@ def read_models(router):
             if name in modules or name in failed:
                 continue
             try:
-                modules[name] = session.get_schema(name).data
-            except RPCError:
+                modules[name] = _schema(session, name)
+            except (RPCError, ValueError):
                 failed.append(name)
                 continue
             todo.extend(need for need in NEEDS.findall(modules[name])
@@ -389,7 +453,7 @@ def read_models(router):
     if failed:
         print(f"Not served by the router: {', '.join(failed)}")
     print(f"Fetched {len(modules)} modules. Working out the list keys...", flush=True)
-    found = list_keys(modules, platform["models"])
+    found = list_keys(modules, platform["models"], bool(platform.get("local_paths")))
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     target.write_text(json.dumps(found))
     print(f"{len(found)} lists, {sum(len(keys) > 1 for keys in found.values())} of them "
@@ -534,8 +598,9 @@ def watch(router, token):
 
 def _complaint(error):
     if isinstance(error, RPCError):
-        parts = [error.tag, error.message, error.path]
-        return " / ".join(str(part).strip() for part in parts if part)
+        # Junos leaves some of these out; ncclient then has no such attribute at all.
+        parts = [getattr(error, name, None) for name in ("tag", "message", "path")]
+        return " / ".join(" ".join(str(part).split()) for part in parts if part) or str(error)
     return str(error)
 
 
@@ -570,13 +635,23 @@ def get_config(router_name: str, filter_xml: str = "") -> str:
 def execute_command(router_name: str, command: str) -> str:
     """Run one exec command on a router's command line and return its output, for example
     'show interfaces description', or for BGP 'show ip bgp summary' on IOS XE and
-    'show bgp summary' on IOS XR."""
+    'show bgp summary' on IOS XR and Junos."""
     entry, platform = device(router_name)
+    if platform.get("junos"):                   # Junos runs commands over NETCONF too
+        ask = etree.Element("command", format="text")
+        ask.text = command
+        with netconf(router_name) as session:
+            try:
+                reply = etree.fromstring(session.dispatch(ask).xml.encode(), PARSER)
+            except RPCError as error:
+                return f"Error on {router_name}: {_complaint(error)}"
+        return "".join(reply.itertext()).strip("\n") or "(no output)"
     for attempt in range(ATTEMPTS):
         try:
             ssh = ConnectHandler(device_type=platform["netmiko"], host=entry["host"],
                                  port=entry.get("ssh_port", 22), username=entry["username"],
-                                 password=entry["password"], conn_timeout=20)
+                                 password=entry.get("password"), conn_timeout=20,
+                                 allow_agent="password" not in entry)
             break
         except (NetmikoBaseException, OSError) as error:
             if attempt == ATTEMPTS - 1:
@@ -591,7 +666,7 @@ def execute_command(router_name: str, command: str) -> str:
 
 @mcp.tool()
 def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = False,
-                           confirm_timeout_secs: int = 0) -> str:
+                           confirm_timeout_secs: int = 0, comment: str = "") -> str:
     """Change a router's configuration.
 
     config_text is XML in the router's own YANG model, as get_config returns it, with or
@@ -607,7 +682,10 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
             <description>to xr2</description>
           </interface>
         </interfaces>
-    To remove something, put nc:operation="remove" on its element
+    On Junos, <configuration> as get_config returns it, or lines of set commands:
+        set interfaces ge-0/0/0 description "to vsrx1"
+        delete protocols bgp group ebgp neighbor 10.0.1.1 shutdown
+    To remove something in XML, put nc:operation="remove" on its element
     (xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0").
     get_config shows only what is configured. A setting that is not there yet usually has
     the name of its command: a BGP neighbour is shut down with <shutdown/> inside its
@@ -616,8 +694,12 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
     dry_run=true loads the change into the candidate configuration, has the router validate
     it, returns what would differ from the running configuration, and discards it.
     confirm_timeout_secs > 0 makes it a confirmed commit: the router restores the previous
-    configuration by itself after that many seconds unless confirm_commit is called first."""
+    configuration by itself after that many seconds unless confirm_commit is called first.
+    Junos counts the timer in minutes, so the seconds are rounded up to whole minutes.
+    comment goes into the router's commit log, where the platform has one (Junos)."""
     _, platform = device(router_name)
+    if platform.get("junos"):
+        return _junos_change(router_name, config_text, dry_run, confirm_timeout_secs, comment)
     config = config_element(config_text, platform)
     own = platform.get("own_rollback")
     if own and _record(router_name):
@@ -663,6 +745,131 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
             return f"Error on {router_name}: {_complaint(error)}"
 
 
+# --- Junos -----------------------------------------------------------------------------------
+
+def _reply(session, rpc):
+    """Send one of Junos's own calls; the reply as an element."""
+    return etree.fromstring(session.dispatch(etree.fromstring(rpc)).xml.encode(), PARSER)
+
+
+def _texts(element, name):
+    return [(e.text or "").strip() for e in element.iter()
+            if isinstance(e.tag, str) and _name(e) == name]
+
+
+def _junos_pending(session, entry):
+    """Whether the latest commit is a confirmed commit still waiting. Junos marks it with
+    <commit-confirmed>rollback pending</commit-confirmed>. Releases without that element
+    (20.4) are told by the commit's comment, which there does not outlive the confirm; set
+    "legacy_pending": true for such a router."""
+    reply = _reply(session, "<get-commit-information/>")
+    latest = next((e for e in reply.iter()
+                   if isinstance(e.tag, str) and _name(e) == "commit-history"), None)
+    if latest is None:
+        return False
+    if "rollback pending" in _texts(latest, "commit-confirmed"):
+        return True
+    return bool(entry.get("legacy_pending")) and any(
+        text.startswith("commit confirmed, rollback in") for text in _texts(latest, "comment"))
+
+
+def _junos_load(session, config_text, platform):
+    """Load a change into the candidate: XML, or lines of set commands."""
+    if config_text.lstrip().startswith("<"):
+        root = parse(config_text, "config_text")
+        for element in root.iter():             # <configuration> is accepted without xmlns
+            if isinstance(element.tag, str) and not etree.QName(element).namespace:
+                element.tag = f"{{{XNM}}}{element.tag}"
+        if _name(root) == "config":
+            root.tag = f"{{{BASE}}}config"
+        session.edit_config(target="candidate",
+                            config=config_element(etree.tostring(root).decode(), platform))
+        return
+    load = etree.Element("load-configuration", action="set", format="text")
+    etree.SubElement(load, "configuration-set").text = config_text
+    reply = etree.fromstring(session.dispatch(load).xml.encode(), PARSER)
+    errors = [" / ".join(_texts(error, "error-message") + _texts(error, "bad-element"))
+              for error in reply.iter()
+              if isinstance(error.tag, str) and _name(error) == "rpc-error"
+              and "error" in _texts(error, "error-severity")]
+    if errors:
+        raise ValueError("; ".join(errors))
+
+
+def _junos_commit(session, minutes=0, comment=""):
+    commit = etree.Element("commit-configuration")
+    if minutes:
+        etree.SubElement(commit, "confirmed")
+        etree.SubElement(commit, "confirm-timeout").text = str(minutes)
+    if comment:
+        etree.SubElement(commit, "log").text = comment
+    session.dispatch(commit)
+
+
+def _junos_change(router, config_text, dry_run, seconds, comment):
+    entry, platform = device(router)
+    with netconf(router) as session:
+        try:
+            with session.locked("candidate"):
+                # Any commit makes a pending confirmed commit permanent.
+                if not dry_run and _junos_pending(session, entry):
+                    return (f"Error on {router}: a confirmed commit is waiting to be "
+                            f"confirmed or rolled back. Confirm it, or try again when it "
+                            f"is gone.")
+                lists = _lists(session, entry["platform"])
+                before = session.get_config("running", _filter(platform)).data_xml
+                # The candidate is shared with everybody who configures the router.
+                if changes(before, session.get_config("candidate", _filter(platform)).data_xml,
+                           platform, lists):
+                    return (f"Error on {router}: the candidate configuration holds "
+                            f"uncommitted changes that are not this server's. Nothing was "
+                            f"loaded.")
+                try:
+                    _junos_load(session, config_text, platform)
+                    session.validate(source="candidate")
+                    diff = "\n".join(changes(
+                        before, session.get_config("candidate", _filter(platform)).data_xml,
+                        platform, lists))
+                    if dry_run:
+                        note = ("" if diff else
+                                " The configuration already holds this: nothing would change.")
+                        return f"Dry run: validated by {router}.{note}\nChanges:\n{diff}"
+                    if not diff:
+                        return f"Configuration committed on {router}.\nChanges:\n"
+                    minutes = -(-seconds // 60) if seconds > 0 else 0
+                    _junos_commit(session, minutes, comment)
+                    if minutes:
+                        return (f"Configuration committed on {router}. The router restores "
+                                f"the previous configuration by itself in {minutes} "
+                                f"minutes unless confirm_commit is called.\nChanges:\n{diff}")
+                    return f"Configuration committed on {router}.\nChanges:\n{diff}"
+                finally:
+                    session.discard_changes()   # the candidate was the running one before
+        except (RPCError, ValueError) as error:
+            return f"Error on {router}: {_complaint(error)}"
+
+
+def _junos_confirm(router, comment):
+    entry, platform = device(router)
+    with netconf(router) as session:
+        try:
+            with session.locked("candidate"):
+                if not _junos_pending(session, entry):
+                    return (f"Error on {router}: no confirmed commit is pending. If its "
+                            f"timer ran out, the router has restored the previous "
+                            f"configuration.")
+                if changes(session.get_config("running", _filter(platform)).data_xml,
+                           session.get_config("candidate", _filter(platform)).data_xml,
+                           platform):
+                    return (f"Error on {router}: the candidate configuration holds "
+                            f"uncommitted changes, which a confirm would commit with it. "
+                            f"Nothing was confirmed.")
+                _junos_commit(session, comment=comment)
+        except RPCError as error:
+            return f"Error on {router}: {_complaint(error)}"
+    return f"Commit confirmed on {router}."
+
+
 def _pending(session):
     try:
         session.validate(source="candidate")
@@ -672,9 +879,12 @@ def _pending(session):
 
 
 @mcp.tool()
-def confirm_commit(router_name: str) -> str:
-    """Make a pending confirmed commit permanent, stopping its rollback timer, and save it."""
+def confirm_commit(router_name: str, comment: str = "") -> str:
+    """Make a pending confirmed commit permanent, stopping its rollback timer, and save it.
+    comment goes into the router's commit log, where the platform has one (Junos)."""
     _, platform = device(router_name)
+    if platform.get("junos"):
+        return _junos_confirm(router_name, comment)
     record = _record(router_name) if platform.get("own_rollback") else None
     if platform.get("own_rollback") and (not record or time.time() >= record["deadline"]):
         return (f"Error on {router_name}: no confirmed commit is pending. If its timer ran "
