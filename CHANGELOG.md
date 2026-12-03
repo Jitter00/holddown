@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.2](https://github.com/Jitter00/holddown/compare/v0.11.1...v0.11.2) (2026-12-03)
+
+
+### Bug fixes
+
+* bastion findings from an install on a fresh host ([#15](https://github.com/Jitter00/holddown/issues/15)) ([55b4558](https://github.com/Jitter00/holddown/commit/55b4558658b53a709c4a04647d1dadf151c56b9e))
+
 ## [0.11.1](https://github.com/Jitter00/holddown/compare/v0.11.0...v0.11.1) (2026-12-01)
 
 
