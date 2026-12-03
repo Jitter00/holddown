@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.3](https://github.com/Jitter00/holddown/compare/v0.11.2...v0.11.3) (2026-12-03)
+
+
+### Bug fixes
+
+* Junos groups with a quoted name or a wildcard interface are lockout ([#17](https://github.com/Jitter00/holddown/issues/17)) ([aa19c7d](https://github.com/Jitter00/holddown/commit/aa19c7d13b36e970433cddb6f515108b9b5dd4c2))
+
 ## [0.11.2](https://github.com/Jitter00/holddown/compare/v0.11.1...v0.11.2) (2026-12-03)
 
 
