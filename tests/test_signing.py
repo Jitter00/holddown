@@ -379,3 +379,24 @@ def test_records_on_disk_are_swept_and_an_unreadable_one_counts_as_missing(lab):
     os.utime(plans._path("old"), (0, 0))
     assert "old" not in connect("bob").plans        # a new connection sweeps what is too old
     assert (plans.dir.stat().st_mode & 0o777) == 0o700
+
+
+def test_signing_prints_nothing_of_ssh_keygens_own(lab, capfd):
+    _, alice, _ = lab
+    assert signing.sign(alice, b"a message")
+    assert capfd.readouterr() == ("", "")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read any folder")
+@pytest.mark.parametrize("command", ["pending", "log"])
+def test_an_account_that_may_not_read_the_state_is_told_so(tmp_path, monkeypatch, command):
+    state = tmp_path / "state"
+    state.mkdir(mode=0o000)
+    monkeypatch.setenv("HOLDDOWN_STATE", str(state))
+    monkeypatch.setattr(cli.sys, "argv", ["holddown", command])
+    try:
+        with pytest.raises(SystemExit) as stopped:
+            cli.main()
+    finally:
+        state.chmod(0o700)
+    assert "may not use" in str(stopped.value) and "holddown-approvers" in str(stopped.value)

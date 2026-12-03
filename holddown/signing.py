@@ -32,10 +32,11 @@ def sign(key, msg):
         path = Path(tmp) / "approval"
         path.write_bytes(msg)
         run = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", NAMESPACE,
-                              str(path)], stdout=subprocess.PIPE, text=True)
+                              str(path)], capture_output=True, text=True)
         sig = Path(f"{path}.sig")
         if run.returncode != 0 or not sig.exists():
-            raise SystemExit(f"could not sign with {key}")
+            # ssh-keygen says "Signing file ..." on stderr also when all is well.
+            raise SystemExit(f"could not sign with {key}\n{run.stderr.strip()}".rstrip())
         return sig.read_text()
 
 
