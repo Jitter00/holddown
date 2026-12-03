@@ -25,7 +25,7 @@ command line instead, for classic IOS and for routers without NETCONF.
 
 ## Run it
 
-You need a CML server (2.9 was used) with the Catalyst 8000V image,
+You need a CML server with the Catalyst 8000V image,
 [uv](https://docs.astral.sh/uv/) and Holddown itself (`uv tool install .` in the repository
 root).
 
@@ -63,36 +63,23 @@ straight to the server (`mcp.direct.json`).
 
 `holddown log` shows the decision for every call.
 
-Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
-and 6 through Holddown, a timed change left to run out, and 4 up to the approval request.
-Direct to the server: a timed commit left to run out, one confirmed, and values the router
-rejects.
+**Prompt 5 fails on this image for a BGP change.** An approved BGP change that is committed
+with a timer and left unconfirmed is still in the running configuration after the timer. A
+change under `router bgp` puts IOS XE's NETCONF service into "running configuration sync
+needed", and when the timer runs out the router synchronises its data store from the running
+configuration instead of restoring the old one. `cancel-commit` answers `ok` and leaves the
+change in place too. Changes that need no such sync, such as an interface description or a
+static route, are rolled back. Turning `netconf-yang feature side-effect-sync` off, or
+keeping the session open, changes nothing.
 
-On 2026-12-01, on a bastion with a script standing in for
-the approver (a key registered for the test): a BGP change on xe1 was approved, committed
-with the timer, checked and confirmed, twice, and each approval could be used once only.
-
-**Prompt 5 fails on this image for a BGP change.** On 2026-12-01 an approved BGP change
-(a neighbour description on xe1) was committed with a 60-second timer and left alone: after
-the timer it was still in the running configuration. It was reproduced with nothing sent to
-the router during the timer. The router's log shows why: a change under `router bgp` puts
-IOS XE's NETCONF service into "running configuration sync needed", and when the timer runs
-out the router synchronises its data store from the running configuration instead of
-restoring the old one. `cancel-commit` answers `ok` and leaves the change in place too. An
-interface description and a static route, which need no such sync, were rolled back. Cisco's
-configuration guide says a confirmed commit is rolled back when its timer runs out and lists
-no exception, and no public bug report was found; turning `netconf-yang feature
-side-effect-sync` off, or keeping the session open, changed nothing.
-
-**The lab server now undoes such a change itself.** Before a timed commit on IOS XE it keeps
+**The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
 the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
 that outlives the server and the agent's connection. Fifteen seconds after the timer, if the
 change was not confirmed and is still there, the watchdog replaces the top-level parts of
 the configuration the change touched (for a BGP change, `router`) with what they held
-before, and saves. Run on 2026-12-01: the BGP change was restored about 30 seconds after
-its timer without the BGP session resetting, a static route the router had already undone
-was left alone, and a confirmed change was not touched. `watchdog.log`, in
-`netconf-rollback` under Holddown's state folder, records each case.
+before, and saves. A change the router has already undone and a confirmed change are left
+alone. `watchdog.log`, in `netconf-rollback` under Holddown's state folder, records each
+case.
 
 ## The server
 
@@ -118,7 +105,7 @@ check the routers' host keys.
 
 The reply to a commit ends with the change list of that commit, worked out under the same
 lock as the commit. Holddown holds it against the dry run's and refuses to confirm when
-they differ. This was run on IOS XR, not on IOS XE.
+they differ.
 
 ## How IOS XE behaved
 

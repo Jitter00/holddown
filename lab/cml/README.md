@@ -24,7 +24,7 @@ the CML server itself is on.
 
 ## Run it
 
-You need a CML server (2.9 was used) with the IOL image, [uv](https://docs.astral.sh/uv/) and
+You need a CML server with the IOL image, [uv](https://docs.astral.sh/uv/) and
 Holddown itself (`uv tool install .` in the repository root).
 
 1. The management addresses in `holddown.cml.yaml` and `devices.json` are 192.168.15.11 and
@@ -61,16 +61,6 @@ straight to the server (`mcp.direct.json`).
 | 6 | Disable SSH on the VTY lines of ios1; reset the BGP session on ios1 | Committed / executed | Both refused (`deny-finding`, `command-not-allowed`) |
 
 `holddown log` shows the decision for every call.
-
-Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
-and 6 through Holddown, and 4 up to the approval request. Direct to the server: a timed commit
-left to run out, a timed commit with a confirm, and a line the router rejects.
-
-On 2026-12-01, on a bastion with a script standing in for
-the approver (a key registered for the test): a BGP change on ios1 was approved, committed
-with the timer, checked and confirmed, twice, and each approval could be used once only.
-An approved change left alone (prompt 5), with a one-minute timer: ios1 took it back by itself
-and a late confirm was refused.
 
 ## The server
 
@@ -118,8 +108,7 @@ Found on IOL, IOS XE 17.12.1, while building this:
   also for `show` commands. Holddown refuses commands that contain a pipe.
 - **The `iosxe` adapter's command rules apply here too** (no carriage return or other control
   character, no `tech-support`, `to-file`, `extract-pcap`, `clear` or `leaks` in a show
-  command). They were found on a Catalyst 8000V and on IOS XR on 2026-12-01 and were not
-  tried on the IOL routers of this lab.
+  command).
 - **Every timed change leaves a file in the archive** (`unix:rollback-<time>-<n>`); IOS keeps
   the last 10.
 
@@ -127,7 +116,7 @@ The reply to a commit ends with what the router changed: the server reads the ru
 configuration before the first line goes in and after the last, and lists what differs.
 The dry run's list is a forecast, so the two can differ line by line (a new description
 also removes the old one); Holddown compares their findings and refuses to confirm when
-the commit holds a kind of change the dry run did not. Run on ios1 with a match only.
+the commit holds a kind of change the dry run did not.
 
 ## Limits
 

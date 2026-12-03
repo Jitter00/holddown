@@ -21,7 +21,7 @@ network the CML server itself is on.
 
 ## Run it
 
-You need a CML server (2.9 was used) with the IOS XRv 9000 image and room for it,
+You need a CML server with the IOS XRv 9000 image and room for it,
 [uv](https://docs.astral.sh/uv/) and Holddown itself (`uv tool install .` in the repository
 root).
 
@@ -53,19 +53,6 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 | 4 | Shut down the BGP neighbour on xr1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The router rolls back by itself |
 | 6 | Disable the SSH server on xr1; reset the BGP session on xr1 | Committed / executed | Both refused (`deny-finding`, `command-not-allowed`) |
-
-Checked on 2026-11-30 by sending the tool calls themselves, without an agent: prompts 1, 2, 3
-and 6 through Holddown, a timed change left to run out, and 4 up to the approval request.
-Direct to the server, on `xr2`: a timed commit left to run out, one confirmed, a late and a
-repeated confirm, and changes the router rejects.
-
-Also run the same day by Claude Code on a separate agent machine, through a bastion
-([reference deployment](../../README.md#reference-deployment-agent-separate-from-the-holddown-bastion)):
-all six prompts. The agent wrote the XML itself from `get_config` and the tool descriptions,
-and every decision matched the table. For 4 and 5 a script on the bastion stood in for the
-approver, signing with a key registered for the test: an approved change was committed and
-confirmed, the spent approval could not be used again, and an approved change left
-unconfirmed was rolled back by the router.
 
 ## The server
 
@@ -126,7 +113,7 @@ Found on IOS XRv 9000, IOS XR 7.11.1, while building this:
 
 The reply to a commit ends with the change list of that commit, worked out under the same
 lock as the commit. Holddown holds it against the dry run's and refuses to confirm when
-they differ. Run on xr1 with matching lists only.
+they differ.
 
 ## Limits
 

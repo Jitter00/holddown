@@ -2,25 +2,19 @@
 
 A change firewall between AI agents and network devices.
 
-> **Status: proof of concept.** Tested with two MCP servers: Juniper's
-> [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) against two vSRX routers
-> running Junos 20.4, and three small servers from this repository: one for Nokia SR Linux
-> against two SR Linux 26.7 containers, and two for Cisco in Cisco Modeling Labs (the IOS
-> command line on two IOL routers, NETCONF on two Catalyst 8000V running IOS XE 17.13, and
-> NETCONF on two IOS XRv 9000 running IOS XR 7.11). Do not rely on it for a production network yet.
-> Whoever puts it in front of a production network is responsible for validating it there
-> first, with their own tests. See
-> [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia or
-> Cisco.
+> **Status: proof of concept.** Do not rely on it for a production network yet. Whoever puts
+> it in front of a production network is responsible for validating it there first, with
+> their own tests. See [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper
+> Networks, Nokia or Cisco.
 
 To see it work in a few minutes, with no vendor account, go to the [Quick start](#quick-start).
 
 An AI agent with an MCP server for your routers can commit whatever it decides to, straight
-away: in our test, an agent asked to shut a BGP neighbour on a production router did so with
+away. With no guardrails, an agent asked to shut a BGP neighbour on a production router does so with
 no preview, no rollback timer and no question. Whether it pauses before a dangerous change
 depends on the model.
 
-Holddown is an MCP proxy that sits between the agent and that server and applies fixed rules
+Holddown is a network-focused MCP proxy that sits between the agent and that server and applies fixed rules
 to every call. The rules are code, not a prompt, so they hold whichever agent or model is
 connected.
 
@@ -192,11 +186,6 @@ second person:
   example `[holddown change=ab12cd34 by=alice req=9f8e7d6c approved=bob]`, so the router's
   own commit log points back to the audit log. An agent's comment may not contain that tag.
 
-Run on 2026-12-01 on the bastion in front of the vSRX lab, with a script standing in for the
-approvers: a request from one person's agent approved by another, with the tag in `show
-system commit`; a request approved by its own requester refused by `holddown approve`; and
-the same request approved with `--alone`, committed and logged as `break-glass`.
-
 Which key is used: `--key`, else `$HOLDDOWN_SIGNING_KEY`, else `~/.ssh/holddown_approver`, else
 `~/.ssh/holddown_approver.pub`, else the usual key in `~/.ssh`. A `.pub` path signs through
 ssh-agent, which is how to approve on a host that does not hold the private key:
@@ -286,14 +275,13 @@ What Holddown knows about one upstream server is an adapter (`holddown/adapters/
 of its arguments, how its replies read, how the device's diff is classified into findings, and
 which commands are never allowed. The policy names it with `upstream.adapter`.
 
-| Adapter | Upstream server | Rollback | Tested on |
-|---|---|---|---|
-| `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes | vSRX, Junos 20.4 |
-| `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds | SR Linux 26.7 in containerlab |
-| `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes | IOL, IOS XE 17.12, in Cisco Modeling Labs |
-
-| `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | Catalyst 8000V, IOS XE 17.13, in Cisco Modeling Labs |
-| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds | IOS XRv 9000, IOS XR 7.11, in Cisco Modeling Labs |
+| Adapter | Upstream server | Rollback |
+|---|---|---|
+| `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
+| `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds |
+| `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes |
+| `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
+| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
@@ -354,15 +342,6 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
   to the source of truth decides what Holddown treats as production, so the agent must not
   be able to.
 
-Run on 2026-11-30 on a bastion in front of the IOS XR lab, against NetBox 4.7 through
-netbox-mcp-server 1.4 and against Nautobot 2.4, each with a view-only token. With the lab
-router tagged `env:lab` its commit went straight through; retagged `env:production` in the
-source of truth, the same commit was refused until dry-run. With a data interface flagged
-`mgmt_only`, a description change on it was denied as a lockout. On 2026-12-01 NetBox was
-stopped while a proxy was connected: at the next refresh the lab router was treated as
-production (`inventory-unavailable` in the audit log), and it was lab again at the first
-refresh after NetBox came back.
-
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same
@@ -393,6 +372,9 @@ that.
 On the bastion, from a checkout of this repository:
 
     sudo deploy/install-bastion.sh
+
+It needs OpenSSH and Python 3 with `venv` (on Debian and Ubuntu: `apt install python3-venv`),
+and stops with a message when one is missing.
 
 It creates the `holddown` user and the `holddown-approvers` group and lays the files out as:
 
@@ -475,22 +457,6 @@ that is opens only that proxy: no shell, no port forwarding, no other command.
 
 In a container, run the script in the image or mount its results: the keys, `known_hosts` and
 the MCP configuration.
-
-### Status
-
-Trialled on 2026-11-30 with two VMs, one as the engineer's machine and one as the bastion, in
-front of two vSRX routers. From the engineer's VM, with only the restricted agent key: no shell
-on the bastion, no port forwarding to a router, and the MCP tools worked over SSH, including
-a denial and an approval request that the approver could see from their own bastion account.
-On 2026-12-01, through the bastion: a description change on the production vSRX, dry-run,
-committed with the timer, checked and confirmed, then put back the same way.
-`deploy/install-bastion.sh` was written from that hand-built layout and has not yet been run
-on a fresh host.
-
-Still needed for more than one engineer:
-
-- unconfirmed commits recorded on disk, so that one unconfirmed change per router holds across
-  engineers (today each proxy process keeps its own state).
 
 ## Limits
 
