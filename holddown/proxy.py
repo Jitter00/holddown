@@ -231,8 +231,19 @@ def build(upstream, policy, session, source=None):
     @server.list_tools()
     async def list_tools():
         known = policy.read | policy.command | {policy.commit, policy.confirm}
-        return [t for t in await upstream_tools()
+        return [told(t) for t in await upstream_tools()
                 if t.name in known and t.name not in policy.hidden]
+
+    def told(tool):
+        """A command tool with the command rules added to its description, so that an
+        agent knows them before its first call and not from a refusal. The upstream's
+        own description does not know what Holddown, or the router on this path, will
+        not take."""
+        if tool.name not in policy.command:
+            return tool
+        rules = f"Through Holddown: {a.command_refusal}"
+        return tool.model_copy(update={
+            "description": f"{tool.description}\n\n{rules}" if tool.description else rules})
 
     watchers = set()    # tasks that wait for a timer to run out
 

@@ -245,6 +245,31 @@ def test_a_commit_carries_holddowns_tag_where_the_upstream_takes_a_comment(name)
         assert set(real) == {a.router, a.config, a.timer}
 
 
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_the_agent_is_told_the_command_rules_with_the_tool(name):
+    """The upstream's description of its command tool knows nothing of what Holddown, or
+    the router on this path, will not take. The agent should not have to learn it from a
+    refusal."""
+    from mcp.server.fastmcp import FastMCP
+
+    policy, session = pol.load(CASES[name]["policy"]), Session()
+    a, upstream_server = policy.adapter, FastMCP("fake")
+    for tool in [*policy.read, *policy.command, policy.commit, policy.confirm]:
+        upstream_server.add_tool(lambda: "", name=tool, description=f"What {tool} does.")
+
+    async def main():
+        async with connect(upstream_server) as upstream:
+            async with connect(proxy.build(upstream, policy, session)) as agent:
+                return {t.name: t.description for t in (await agent.list_tools()).tools}
+
+    told = asyncio.run(main())
+    for tool, description in told.items():
+        if tool in policy.command:
+            assert description == f"What {tool} does.\n\nThrough Holddown: {a.command_refusal}"
+        else:
+            assert description == f"What {tool} does."
+
+
 def test_structured_output_is_passed_through():
     """An upstream that declares an output schema: the agent's client checks replies
     against it, so the proxy has to hand the structured part on."""
