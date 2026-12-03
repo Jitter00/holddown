@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/Jitter00/holddown/compare/v0.11.4...v0.12.0) (2026-12-03)
+
+
+### Features
+
+* Junos in the lab's NETCONF server ([#21](https://github.com/Jitter00/holddown/issues/21)) ([47d5013](https://github.com/Jitter00/holddown/commit/47d5013fb02614f5c14f3666a12ea249238a1fc5))
+
 ## [0.11.4](https://github.com/Jitter00/holddown/compare/v0.11.3...v0.11.4) (2026-12-03)
 
 
