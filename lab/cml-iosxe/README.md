@@ -18,7 +18,7 @@ command line instead, for classic IOS and for routers without NETCONF.
 | File | What it is |
 |---|---|
 | `holddown.cml.yaml` | the topology and the routers' startup configuration |
-| `../netconf_mcp.py` | a small MCP server for NETCONF, the upstream Holddown guards here |
+| [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, the upstream Holddown guards here. It is a project of its own; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
@@ -78,12 +78,12 @@ that outlives the server and the agent's connection. Fifteen seconds after the t
 change was not confirmed and is still there, the watchdog replaces the top-level parts of
 the configuration the change touched (for a BGP change, `router`) with what they held
 before, and saves. A change the router has already undone and a confirmed change are left
-alone. `watchdog.log`, in `netconf-rollback` under Holddown's state folder, records each
+alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
 case.
 
 ## The server
 
-`netconf_mcp.py` has five tools: `get_router_list`, `get_config`, `execute_command`,
+[multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) has five tools: `get_router_list`, `get_config`, `execute_command`,
 `load_and_commit_config` and `confirm_commit`.
 
 - **A change is XML in the router's own model**, Cisco-IOS-XE-native, as `get_config` returns
@@ -99,11 +99,13 @@ case.
 - **List keys come from the routers' own YANG modules.** Run once, and again after a
   software upgrade:
 
-      uv run lab/netconf_mcp.py -f lab/cml-iosxe/devices.json --models
+      uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@4a027b630d2e9f6ffee7cba4b36cb5e948eb1703" \
+          multivendor-netconf-mcp -f lab/cml-iosxe/devices.json --models
 
   For every router in the file it fetches the modules of the configuration model from the
   router (NETCONF `get-schema`), works out the keys of every list and keeps them in
-  `netconf-models` under Holddown's state folder. Routers that announce the same modules
+  `netconf-models` under the server's state folder
+  (`~/.local/state/multivendor-netconf-mcp`). Routers that announce the same modules
   share one table, so each software release is read once, in about half a minute. A change line then names an entry by all of its keys:
   `+ ip route ip-route-interface-forwarding-list[10.77.0.0,255.255.0.0] mask = ...`.
 - **The rollback is a NETCONF confirmed commit**, with a persist id so that it outlives the

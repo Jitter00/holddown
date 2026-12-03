@@ -14,7 +14,7 @@ network the CML server itself is on.
 | File | What it is |
 |---|---|
 | `holddown.cml.yaml` | the topology and the routers' startup configuration |
-| `../netconf_mcp.py` | the MCP server for NETCONF, shared with the IOS XE lab |
+| [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the IOS XE lab; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
@@ -56,7 +56,7 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
 ## The server
 
-The same `netconf_mcp.py` as for IOS XE, with `"platform": "iosxr"` in the device list. What
+The same server as for IOS XE, with `"platform": "iosxr"` in the device list. What
 differs on IOS XR:
 
 - **A change is XML in the Cisco-IOS-XR-um-\* models** (the "unified" ones, which follow the
@@ -73,7 +73,8 @@ differs on IOS XR:
   `+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown`.
   Holddown judges it by its element names alone, as for IOS XE.
 - **List keys come from the router's own YANG modules**, as for IOS XE, after one run of
-  `uv run lab/netconf_mcp.py -f lab/cml-iosxr/devices.json --models`.
+  the server's `--models` (the command is in the IOS XE lab's README, with this lab's
+  `devices.json`).
 - **Nothing is saved separately.** A commit on IOS XR is kept across a restart.
 - **A confirm is checked first.** See below.
 

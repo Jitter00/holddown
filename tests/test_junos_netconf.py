@@ -94,11 +94,14 @@ def planned(router, text, diff):
     ("get_config", {"router_name": "vsrx1"}, None, "allow", "read"),
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary"}, None,
      "allow", "show-command"),
-    # Over NETCONF the router honours display and compare and drops any other stage.
+    # The server takes no pipe: it filters the output itself, with arguments of the tool.
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary | match Establ"},
      None, "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "vsrx1",
                          "command": "show configuration interfaces | display set"},
+     None, "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary",
+                         "include": "establ", "count": True},
      None, "allow", "show-command"),
     ("execute_command", {"router_name": "vsrx1", "command": "show version | save /var/tmp/x"},
      None, "deny", "command-not-allowed"),
@@ -150,13 +153,16 @@ def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert JN.bgp_expect(diff) == (expect, wide)
 
 
-def test_the_lab_server_takes_the_arguments_the_adapter_names():
-    pytest.importorskip("ncclient")
-    pytest.importorskip("netmiko")
-    import importlib.util
+def test_the_server_takes_the_arguments_the_adapter_names():
     import inspect
-    spec = importlib.util.spec_from_file_location("netconf_mcp", LAB / "netconf_mcp.py")
-    server = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(server)
+    server = pytest.importorskip("multivendor_netconf_mcp.server")
     wanted = {JN.router, JN.config, JN.dry_run, JN.timer, JN.comment}
     assert wanted <= set(inspect.signature(server.load_and_commit_config).parameters)
+    assert {JN.router, JN.command} <= set(inspect.signature(server.execute_command).parameters)
+
+
+def test_the_server_refuses_the_pipes_the_adapter_refuses():
+    filters = pytest.importorskip("multivendor_netconf_mcp.filters")
+    for command in ("show bgp summary | match Establ", "show configuration | display set"):
+        assert filters.piped(command) and not pol.command_allowed(POLICY, command)
+    assert not filters.piped("show bgp summary") and pol.command_allowed(POLICY, "show bgp summary")

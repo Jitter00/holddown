@@ -283,9 +283,9 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
 | `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds |
 | `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes |
-| `iosxe` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
-| `iosxr` | `lab/netconf_mcp.py` in this repository | NETCONF confirmed commit, in seconds |
-| `junos_netconf` | `lab/netconf_mcp.py` in this repository | `commit confirmed`, in whole minutes given as seconds |
+| `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
+| `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
+| `junos_netconf` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.

@@ -16,7 +16,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.17", "netmiko>=4.3,<5", "ncclient>=0.6.15", "pyang>=2.6,<3"]   # the last three: the lab servers, for their tests
+dev = [
+    "pytest>=8",
+    "ruff>=0.17",
+    "netmiko>=4.3,<5",      # the lab servers, for their tests
+    # the upstream of the NETCONF adapters, for the tests of what the two agree on
+    "multivendor-netconf-mcp @ git+https://github.com/Jitter00/multivendor-netconf-mcp@4a027b630d2e9f6ffee7cba4b36cb5e948eb1703",
+]
 
 [tool.ruff]
 line-length = 100

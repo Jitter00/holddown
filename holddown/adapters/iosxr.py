@@ -1,4 +1,5 @@
-"""Cisco IOS XR over NETCONF, through the small MCP server in lab/netconf_mcp.py."""
+"""Cisco IOS XR over NETCONF, through multivendor-netconf-mcp
+(https://github.com/Jitter00/multivendor-netconf-mcp)."""
 import dataclasses
 import re
 
@@ -86,12 +87,15 @@ ADAPTER = dataclasses.replace(
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_refusal=("Only 'show' commands may be run, without a pipe ('| file' writes a "
-                     "file on the router). Commands that change state (clear, configure, "
+                     "file on the router): to filter the output use the tool's include, "
+                     "exclude, head, tail and count arguments. Commands that change state "
+                     "(clear, configure, "
                      "reload, copy, ...) are not allowed, and neither is a show command "
                      "with one of the words tech-support, to-file, extract-pcap, clear or "
                      "leaks, in full or cut short: 'show tech-support' writes an archive to "
                      "the router's disk every time it runs."),
     example_check="show bgp summary",
     config_problem=config_problem,
-    upstream=("uv", "run", "lab/netconf_mcp.py", "-f", "lab/cml-iosxr/devices.json"),
+    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
+              "lab/cml-iosxr/devices.json"),
 )
