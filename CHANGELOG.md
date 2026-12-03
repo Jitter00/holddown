@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/Jitter00/holddown/compare/v0.12.0...v0.13.0) (2026-12-03)
+
+
+### Features
+
+* junos_netconf adapter, for Junos through the lab's NETCONF server ([#23](https://github.com/Jitter00/holddown/issues/23)) ([a479db7](https://github.com/Jitter00/holddown/commit/a479db730a81df1f29beadb0fc5a763002dca1f9))
+
 ## [0.12.0](https://github.com/Jitter00/holddown/compare/v0.11.4...v0.12.0) (2026-12-03)
 
 
