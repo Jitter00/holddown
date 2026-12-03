@@ -163,6 +163,46 @@ def _key(element):
     return None
 
 
+def _written(text, also=""):
+    """Text as one piece of a change line: a backslash, anything that is not printable (a
+    line break among them) and the characters of `also` are written as escapes, so that a
+    key or a value cannot read as a second line or as more of the path."""
+    return "".join(
+        "\\" + ch if ch == "\\" or ch in also
+        else ch if ch.isprintable()
+        else f"\\u{ord(ch):04x}" for ch in text)
+
+
+def _c14n(element):
+    return etree.tostring(element, method="c14n")
+
+
+def _pairs(before, after):
+    """Entries of a list before and after, paired for comparison. Entries are told apart by
+    their first leaf. Where several share it (a list with more than one key, such as a
+    static route's prefix and mask), entries that are the same on both sides are dropped
+    and every other one is reported whole, as removed or as added."""
+    if len(before) <= 1 and len(after) <= 1:
+        return [(before[0] if before else None, after[0] if after else None)]
+    left = [_c14n(element) for element in after]
+    gone = []
+    for element in before:
+        text = _c14n(element)
+        if text in left:
+            left.remove(text)
+        else:
+            gone.append(element)
+    kept = [_c14n(element) for element in before]
+    new = []
+    for element in after:
+        text = _c14n(element)
+        if text in kept:
+            kept.remove(text)
+        else:
+            new.append(element)
+    return [(element, None) for element in gone] + [(None, element) for element in new]
+
+
 def _compare(old, new, path, out):
     tags = []
     for parent in (old, new):
@@ -179,19 +219,23 @@ def _compare(old, new, path, out):
             for sign, values, others in (("-", before, after), ("+", after, before)):
                 for value in values:
                     if value not in others:
-                        out.append(" ".join([sign, *path, name]) + (f" = {value}" if value else ""))
+                        out.append(" ".join([sign, *path, name])
+                                   + (f" = {_written(value)}" if value else ""))
             continue
         keyed = (len(olds) > 1 or len(news) > 1
                  or any(len(c) and KEY_LEAF.search(_name(c[0])) for c in olds + news))
-        was = {(_key(c) if keyed else None): c for c in olds}
-        now = {(_key(c) if keyed else None): c for c in news}
+        was, now = {}, {}
+        for entries, by_key in ((olds, was), (news, now)):
+            for entry in entries:
+                by_key.setdefault(_key(entry) if keyed else None, []).append(entry)
         for key in [*was, *(k for k in now if k not in was)]:
-            label = name + (f"[{key}]" if key is not None else "")
-            before, after = was.get(key), now.get(key)
-            for sign, element in (("-", before), ("+", after)):
-                if element is not None and not len(element) and (before is None or after is None):
-                    out.append(" ".join([sign, *path, label]))
-            _compare(before, after, [*path, label], out)
+            label = name + (f"[{_written(key, ']')}]" if key is not None else "")
+            for before, after in _pairs(was.get(key, []), now.get(key, [])):
+                for sign, element in (("-", before), ("+", after)):
+                    whole = before is None or after is None
+                    if element is not None and not len(element) and whole:
+                        out.append(" ".join([sign, *path, label]))
+                _compare(before, after, [*path, label], out)
 
 
 def changes(running_xml, candidate_xml, platform):

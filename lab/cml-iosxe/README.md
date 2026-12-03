@@ -93,6 +93,9 @@ case.
   refused there. It then compares candidate with running and prints one line per leaf that
   differs, as its path with list keys in brackets:
   `+ interface GigabitEthernet[2] description = to xe2`. The candidate is discarded.
+  Holddown reads such a line as a path of element names and judges it by those names
+  alone. A key or a value cannot pass for part of the path: the server writes a `]` in a
+  key, a backslash and anything unprintable (a line break among them) as an escape.
 - **The rollback is a NETCONF confirmed commit**, with a persist id so that it outlives the
   session that made it; `confirm_commit` names that id from a new session. IOS XE needs
   `netconf-yang feature candidate-datastore` for this.
@@ -153,6 +156,10 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
   control-plane policing, VRFs, and commands the router runs later by itself
   (`event manager`, `kron`). It is not every way to lose access: a route towards the
   management network only needs approval.
+- **The server does not know the model's list keys.** It tells the entries of a list apart
+  by their first leaf. Entries that share it (two static routes to one prefix with
+  different masks) are not compared with each other: each one that changed is listed
+  whole, as removed and as added. Element names are compared without their namespace.
 - **A change made on the command line during the timer** was not tested: whether the router
   refuses it, or undoes it with the rest.
 - `get_config` returns the configuration as the router holds it, including password hashes,

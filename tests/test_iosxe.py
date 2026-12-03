@@ -74,9 +74,38 @@ def planned(router, text, diff):
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
     ("a line in a format this parser has never seen", ("other",)),
     ("", ()),
+    # A key or a value is never read as part of the path.
+    ("+ interface GigabitEthernet[5\\] description = x] shutdown", ("other",)),
+    ("+ interface GigabitEthernet[2] shutdown = ] description = x", ("other",)),
+    ("+ hostname = x username[a] name = a", ("other",)),
+    ("+ route-map[A B] name = A B", ("routing",)),
+    ("+ interface GigabitEthernet[1.5] description = x", ("lockout",)),
+    ("+ interface Loopback[1] description = x", ("description",)),
+    # Below a description, or a description somewhere else, is not the interface's own.
+    ("+ interface GigabitEthernet[2] description extra = x", ("other",)),
+    ("+ interface GigabitEthernet[2] service description = x", ("other",)),
+    # Lines that are not whole.
+    ("+ interface GigabitEthernet[2 description = x", ("other",)),
+    ("+ interface GigabitEthernet[2]description = x", ("other",)),
+    ("+ = x", ("other",)),
+    ("+", ("other",)),
 ])
 def test_findings(diff, expected):
     assert XE.findings(diff) == expected
+
+
+@pytest.mark.parametrize("line,expected", [
+    (DESC_DIFF, ("+", (("interface", None), ("GigabitEthernet", "2"), ("description", None)),
+                 "to xe2")),
+    ("- netconf-yang", ("-", (("netconf-yang", None),), None)),
+    ("+ a[x\\]y\\\\z] b = c = d", ("+", (("a", "x]y\\z"), ("b", None)), "c = d")),
+    ("+ a[] b", ("+", (("a", ""), ("b", None)), None)),
+    ("? a", None),
+    ("+ a[x", None),
+])
+def test_a_change_line_is_read_as_steps(line, expected):
+    from holddown.adapters import iosxe
+    assert iosxe.parse_line(line) == expected
 
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
@@ -168,6 +197,44 @@ def test_the_servers_change_list(server, old, new, expected):
     assert old in RUNNING
     platform = server.PLATFORMS["iosxe"]
     assert server.changes(RUNNING, RUNNING.replace(old, new), platform) == expected
+
+
+ROUTE = ("<ip-route-interface-forwarding-list><prefix>10.77.0.0</prefix><mask>%s</mask>"
+         "<fwd-list><fwd>Null0</fwd></fwd-list></ip-route-interface-forwarding-list>")
+
+
+def routes(*masks):
+    return reply("<ip><route>" + "".join(ROUTE % mask for mask in masks) + "</route></ip>")
+
+
+@pytest.mark.parametrize("new", [("255.0.0.0", "255.255.0.0"), ("255.255.0.0", "255.0.0.0")])
+def test_entries_that_share_their_first_leaf_are_not_taken_for_one(server, new):
+    """A static route is keyed by prefix and mask. Told apart by the prefix alone, a second
+    route to it would be compared with itself and the new one not seen."""
+    platform = server.PLATFORMS["iosxe"]
+    old = routes("255.255.0.0")
+    where = "ip route ip-route-interface-forwarding-list[10.77.0.0]"
+    lines = [f"+ {where} prefix = 10.77.0.0", f"+ {where} mask = 255.0.0.0",
+             f"+ {where} fwd-list fwd = Null0"]
+    assert server.changes(old, routes(*new), platform) == lines
+    assert XE.findings("\n".join(lines)) == ("routing",)
+    assert server.changes(routes(*new), old, platform) == [
+        line.replace("+", "-", 1) for line in lines]
+    assert server.changes(routes(*new), routes(*reversed(new)), platform) == []
+
+
+def test_a_key_or_a_value_cannot_write_a_line_of_its_own(server):
+    platform = server.PLATFORMS["iosxe"]
+    hostile = ("<interface><GigabitEthernet><name>5] description = x</name><shutdown/>"
+               "<description>a&#10;+ interface Loopback[0] description = b\\</description>"
+               "</GigabitEthernet></interface>")
+    lines = server.changes(reply(""), reply(hostile), platform)
+    assert lines == [
+        "+ interface GigabitEthernet[5\\] description = x] name = 5] description = x",
+        "+ interface GigabitEthernet[5\\] description = x] shutdown",
+        "+ interface GigabitEthernet[5\\] description = x] description = "
+        "a\\u000a+ interface Loopback[0] description = b\\\\"]
+    assert XE.findings("\n".join(lines)) == ("description", "other")
 
 
 def test_the_server_refuses_what_the_adapter_refuses(server):
