@@ -393,6 +393,7 @@ def test_an_account_that_may_not_read_the_state_is_told_so(tmp_path, monkeypatch
     state = tmp_path / "state"
     state.mkdir(mode=0o000)
     monkeypatch.setenv("HOLDDOWN_STATE", str(state))
+    monkeypatch.setenv("HOLDDOWN_POLICY", str(Path(__file__).with_name("policy.yaml")))
     monkeypatch.setattr(cli.sys, "argv", ["holddown", command])
     try:
         with pytest.raises(SystemExit) as stopped:
