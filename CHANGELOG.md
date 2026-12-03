@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.15.0](https://github.com/Jitter00/holddown/compare/v0.14.0...v0.15.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* lab/netconf_mcp.py is gone. A policy that runs it has to run multivendor-netconf-mcp, and the routers' model tables have to be read again with its --models, into its own state folder.
+
+### Features
+
+* the NETCONF adapters run multivendor-netconf-mcp ([#27](https://github.com/Jitter00/holddown/issues/27)) ([2fde451](https://github.com/Jitter00/holddown/commit/2fde451bb93d4ab8f003984e6356aed4e4d03ad4))
+
 ## [0.14.0](https://github.com/Jitter00/holddown/compare/v0.13.0...v0.14.0) (2026-12-03)
 
 
