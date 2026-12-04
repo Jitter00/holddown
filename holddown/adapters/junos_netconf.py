@@ -146,6 +146,8 @@ ADAPTER = dataclasses.replace(
     # The change list is worked out from the configuration itself, so a change reads the
     # same whether it was written as XML or as set commands.
     config_problem=lambda text: "",
+    # get_state is for the Cisco platforms: on Junos every show command has XML output.
+    tools={**iosxe.ADAPTER.tools, "read": ["get_router_list", "get_config", "get_facts"]},
     upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
               "lab/junos-netconf/devices.json"),
 )
