@@ -2,7 +2,7 @@
   "mcpServers": {
     "iosxe": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/Jitter00/multivendor-netconf-mcp@757d6fb06e87914405d76fd9df66f1f1241eb4a0",
+      "args": ["--from", "multivendor-netconf-mcp==0.3.1",
                "multivendor-netconf-mcp", "-f", "lab/cml-iosxe/devices.json"]
     }
   }

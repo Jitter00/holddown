@@ -21,7 +21,7 @@ dev = [
     "ruff>=0.17",
     "netmiko>=4.3,<5",      # the lab servers, for their tests
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
-    "multivendor-netconf-mcp @ git+https://github.com/Jitter00/multivendor-netconf-mcp@757d6fb06e87914405d76fd9df66f1f1241eb4a0",
+    "multivendor-netconf-mcp==0.3.1",
 ]
 
 [tool.ruff]

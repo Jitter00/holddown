@@ -24,7 +24,7 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `set system services netconf ssh`. The server looks up each router's host key in
 `known_hosts` and refuses a router that is not there (see Limits).
 
-    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@757d6fb06e87914405d76fd9df66f1f1241eb4a0" \
+    uvx --from "multivendor-netconf-mcp==0.3.1" \
           multivendor-netconf-mcp -f lab/junos-netconf/devices.json --models
     claude --mcp-config lab/junos-netconf/mcp.json --strict-mcp-config
 
