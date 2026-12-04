@@ -99,7 +99,7 @@ case.
 - **List keys come from the routers' own YANG modules.** Run once, and again after a
   software upgrade:
 
-      uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@8783e030db18956418bdb6f2f94b54c7d2dad611" \
+      uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@b39bb5ae0687930fcd492560e675191a3af470e5" \
           multivendor-netconf-mcp -f lab/cml-iosxe/devices.json --models
 
   For every router in the file it fetches the modules of the configuration model from the
