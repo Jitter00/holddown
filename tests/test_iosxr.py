@@ -90,6 +90,9 @@ def test_management_interfaces_from_an_inventory():
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "xr1"}, Session(), "allow", "read"),
+    ("get_facts", {"router_name": "xr1"}, Session(), "allow", "read"),
+    ("get_state", {"router_name": "xr1", "filter_xml": "<interfaces-state/>"}, Session(),
+     "allow", "read"),
     ("execute_command", {"router_name": "xr1", "command": "show bgp summary"}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "xr1", "command": "clear bgp *"}, Session(), "deny", "command-not-allowed"),
     # IOS XR writes a command's output to a file with | file.

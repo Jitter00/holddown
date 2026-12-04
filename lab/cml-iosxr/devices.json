@@ -1,4 +1,6 @@
 {
-  "xr1": {"host": "192.168.15.31", "platform": "iosxr", "username": "holddown", "password": "holddown-lab"},
-  "xr2": {"host": "192.168.15.32", "platform": "iosxr", "username": "holddown", "password": "holddown-lab"}
+  "xr1": {"host": "192.168.15.31", "platform": "iosxr", "username": "holddown", "password": "holddown-lab",
+          "host_key_check": false},
+  "xr2": {"host": "192.168.15.32", "platform": "iosxr", "username": "holddown", "password": "holddown-lab",
+          "host_key_check": false}
 }

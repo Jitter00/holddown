@@ -21,9 +21,10 @@ two vSRX routers with one eBGP session between them, `vsrx1` labelled production
 
 Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `"password"` the login is by SSH key, from your agent or your own keys. The routers need
-`set system services netconf ssh`.
+`set system services netconf ssh`. The server looks up each router's host key in
+`known_hosts` and refuses a router that is not there (see Limits).
 
-    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@88ca7efaa5a234242ac112293431256f9df52a2b" \
+    uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@b39bb5ae0687930fcd492560e675191a3af470e5" \
           multivendor-netconf-mcp -f lab/junos-netconf/devices.json --models
     claude --mcp-config lab/junos-netconf/mcp.json --strict-mcp-config
 
@@ -110,4 +111,6 @@ Found on vSRX, Junos 20.4R1, while building this:
   where it is applied does not show under the places it applies to.
 - Any exec command is passed to the router as it comes.
 - `get_config` returns the configuration as the router holds it, including password hashes.
-- The server does not check the routers' host keys.
+- The server refuses a router whose host key is not in `known_hosts`. Add the keys after
+  checking them (`ssh-keyscan -p 830 <router>` prints one), or in a lab set
+  `"host_key_check": false` in `devices.json`.

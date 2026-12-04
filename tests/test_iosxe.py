@@ -109,6 +109,9 @@ def test_a_change_line_is_read_as_steps(line, expected):
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "xe1"}, Session(), "allow", "read"),
+    ("get_facts", {"router_name": "xe1"}, Session(), "allow", "read"),
+    ("get_state", {"router_name": "xe1", "filter_xml": "<interfaces-state/>"}, Session(),
+     "allow", "read"),
     ("execute_command", {"router_name": "xe1", "command": "show ip bgp summary"}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "xe1", "command": "clear ip bgp *"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "xe1", "command": "show version | redirect flash:x"}, Session(), "deny", "command-not-allowed"),

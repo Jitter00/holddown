@@ -92,6 +92,8 @@ def planned(router, text, diff):
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "vsrx1"}, None, "allow", "read"),
+    ("get_facts", {"router_name": "vsrx1"}, None, "allow", "read"),
+    ("get_state", {"router_name": "vsrx1", "filter_xml": "<x/>"}, None, "deny", "unknown-tool"),
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary"}, None,
      "allow", "show-command"),
     # The server takes no pipe: it filters the output itself, with arguments of the tool.
