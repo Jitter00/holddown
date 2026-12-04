@@ -1,0 +1,115 @@
+name: NETCONF server pin
+
+# The NETCONF adapters (iosxe, iosxr, junos_netconf) run multivendor-netconf-mcp at one
+# release, named in the adapter, the lab policies and their READMEs. Holddown reads that
+# server's replies, so a new release is taken on here, with the tests, and never by itself.
+#
+# Once a week, and when run by hand, this looks on PyPI for a newer release. If there is
+# one it moves the pin everywhere, runs the lint and the tests, and opens a pull request
+# that says how they went. Nobody merges it but a person.
+#
+# GitHub does not start the CI workflow on a pull request that a workflow opened, which is
+# why the tests run here. Closing and reopening the pull request starts CI on it.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: netconf-mcp-pin
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Compare the pin with the newest release
+        id: versions
+        run: |
+          set -eu
+          number='^[0-9]+\.[0-9]+\.[0-9]+$'
+          pinned=$(sed -n 's/^NETCONF_MCP = "multivendor-netconf-mcp==\(.*\)"$/\1/p' \
+                   holddown/adapters/iosxe.py)
+          newest=$(curl -fsS --retry 3 https://pypi.org/pypi/multivendor-netconf-mcp/json |
+                   python -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])')
+          for version in "$pinned" "$newest"; do
+            if ! printf '%s\n' "$version" | grep -Eq "$number"; then
+              echo "::error::not a release number: '$version'"
+              exit 1
+            fi
+          done
+          echo "pinned $pinned, newest on PyPI $newest"
+          branch="deps/netconf-mcp-$newest"
+          if [ "$pinned" = "$newest" ] ||
+             [ "$(printf '%s\n%s\n' "$pinned" "$newest" | sort -V | tail -n 1)" != "$newest" ]; then
+            echo "Nothing to do."
+          elif git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "The branch $branch is there already: its pull request is open or was closed."
+          else
+            { echo "pinned=$pinned"; echo "newest=$newest"; echo "branch=$branch"; } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Move the pin
+        if: steps.versions.outputs.newest
+        env:
+          PINNED: ${{ steps.versions.outputs.pinned }}
+          NEWEST: ${{ steps.versions.outputs.newest }}
+        run: |
+          set -eu
+          git grep -lF "multivendor-netconf-mcp==$PINNED" |
+            xargs sed -i "s/multivendor-netconf-mcp==$(printf '%s' "$PINNED" | sed 's/\./\\./g')/multivendor-netconf-mcp==$NEWEST/g"
+          git diff --stat
+
+      - name: Lint and tests with the new release
+        if: steps.versions.outputs.newest
+        id: tests
+        run: |
+          python -m pip install --quiet --upgrade pip
+          if python -m pip install --quiet -e . --group dev && ruff check . &&
+             python -m pytest -q; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=FAILED" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open the pull request
+        if: steps.versions.outputs.newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED: ${{ steps.versions.outputs.pinned }}
+          NEWEST: ${{ steps.versions.outputs.newest }}
+          BRANCH: ${{ steps.versions.outputs.branch }}
+          RESULT: ${{ steps.tests.outputs.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          title="fix(deps): run multivendor-netconf-mcp $NEWEST"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -qam "$title"
+          git push -q origin "$BRANCH"
+          {
+            echo "multivendor-netconf-mcp $NEWEST is on PyPI; the NETCONF adapters run $PINNED."
+            echo "This moves the pin in the adapter, the lab policies and their READMEs."
+            echo
+            echo "**Lint and unit tests with $NEWEST: $RESULT** ([this run]($RUN))."
+            echo
+            echo "Before merging:"
+            echo
+            echo "- read what changed in the server: https://github.com/Jitter00/multivendor-netconf-mcp/blob/main/CHANGELOG.md"
+            echo "- the unit tests do not talk to a router. If the release changes a reply Holddown reads (the dry run's change list, a commit's reply, a batch), try it in a lab first"
+            echo "- GitHub does not run CI on a pull request opened by a workflow: close and reopen this one to run it"
+          } > body.md
+          gh pr create --base main --head "$BRANCH" --title "$title" --body-file body.md
