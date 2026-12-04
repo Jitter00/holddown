@@ -90,8 +90,17 @@ def planned(router, text, diff):
     return session
 
 
+BOTH = ["vsrx1", "vsrx2"]
+
+
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "vsrx1"}, None, "allow", "read"),
+    ("execute_command_batch", {"router_names": BOTH, "command": "show bgp summary"}, None,
+     "allow", "show-command"),
+    ("execute_command_batch", {"router_names": BOTH, "command": "request system reboot"}, None,
+     "deny", "command-not-allowed"),
+    ("execute_command_batch", {"router_names": BOTH, "command": "show bgp summary | match x"}, None,
+     "deny", "command-not-allowed"),
     ("get_facts", {"router_name": "vsrx1"}, None, "allow", "read"),
     ("get_state", {"router_name": "vsrx1", "filter_xml": "<x/>"}, None, "deny", "unknown-tool"),
     ("execute_command", {"router_name": "vsrx1", "command": "show bgp summary"}, None,

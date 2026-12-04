@@ -83,8 +83,8 @@ case.
 
 ## The server
 
-[multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) has five tools: `get_router_list`, `get_config`, `execute_command`,
-`load_and_commit_config` and `confirm_commit`.
+[multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) has these tools: `get_router_list`, `get_config`, `get_facts`, `get_state`, `execute_command`,
+`execute_command_batch`, `load_and_commit_config` and `confirm_commit`.
 
 - **A change is XML in the router's own model**, Cisco-IOS-XE-native, as `get_config` returns
   it. Something is removed with `nc:operation="remove"` on its element.
@@ -99,7 +99,7 @@ case.
 - **List keys come from the routers' own YANG modules.** Run once, and again after a
   software upgrade:
 
-      uvx --from "git+https://github.com/Jitter00/multivendor-netconf-mcp@b39bb5ae0687930fcd492560e675191a3af470e5" \
+      uvx --from "multivendor-netconf-mcp==0.3.1" \
           multivendor-netconf-mcp -f lab/cml-iosxe/devices.json --models
 
   For every router in the file it fetches the modules of the configuration model from the

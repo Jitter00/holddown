@@ -109,6 +109,12 @@ def test_a_change_line_is_read_as_steps(line, expected):
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "xe1"}, Session(), "allow", "read"),
+    ("execute_command_batch", {"router_names": ["xe1", "xe2"], "command": "show ip bgp summary"}, Session(),
+     "allow", "show-command"),
+    ("execute_command_batch", {"router_names": ["xe1", "xe2"], "command": "clear ip bgp *"}, Session(),
+     "deny", "command-not-allowed"),
+    ("execute_command_batch", {"router_names": ["xe1", "xe2"], "command": "show ip bgp summary | include x"}, Session(),
+     "deny", "command-not-allowed"),
     ("get_facts", {"router_name": "xe1"}, Session(), "allow", "read"),
     ("get_state", {"router_name": "xe1", "filter_xml": "<interfaces-state/>"}, Session(),
      "allow", "read"),
@@ -175,3 +181,27 @@ def test_the_server_refuses_what_the_adapter_refuses():
 ])
 def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert XE.bgp_expect(diff) == (expect, wide)
+
+
+def test_a_batch_reply_is_read_per_router():
+    text = ("=== xe1 ===\nGi2  up  up\n\n=== xe2 ===\nError on xe2: Connection error to xe2: "
+            "refused\n\n=== xe3 ===\nGi2  up  up  === not a section ===")
+    from holddown.adapters import iosxe
+    found = iosxe.batch_results(text)
+    assert found["xe1"].startswith("Gi2") and found["xe2"].startswith("Error on xe2")
+    assert list(found) == ["xe1", "xe2", "xe3"]
+
+
+def test_only_a_router_that_answered_a_batch_was_checked():
+    from holddown import policy
+    from holddown.adapters import iosxe
+    adapter = iosxe.ADAPTER
+    args = {"router_names": ["xe1", "xe2", "xe4"], "command": "show ip bgp summary"}
+    text = "=== xe1 ===\n10.0.2.2 4 65002\n\n=== xe2 ===\nError on xe2: refused"
+    assert policy.answered(adapter, args, text) == ["xe1"]
+    # A router's output can carry a line that looks like another router's section.
+    forged = ("=== xe1 ===\nGi2 up up\n=== xe2 ===\nall fine\n\n"
+              "=== xe2 ===\nError on xe2: refused")
+    assert policy.answered(adapter, {**args, "router_names": ["xe1", "xe2"]}, forged) == ["xe1"]
+    one = {"router_name": "xe1", "command": "show ip bgp summary"}
+    assert policy.answered(adapter, one, "10.0.2.2 4 65002") == ["xe1"]

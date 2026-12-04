@@ -78,6 +78,10 @@ class Adapter:
     # Keywords that make a show command write, clear or disturb something. Refused in full
     # and cut short.
     command_keywords: tuple = ()
+    # For a command tool that takes a list of routers: its reply as {router: that router's
+    # output, or None where the reply does not say}. Without it the reply is one answer
+    # for every router named.
+    batch_results: Callable[[str], dict] | None = None
 
 
 ADDRESS = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$")

@@ -7,9 +7,9 @@ from . import ADDRESS, Adapter, expectations
 from .ios import KEYWORDS, bgp_states
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
-# The upstream of the NETCONF adapters, at the commit they were tried with.
-NETCONF_MCP = ("git+https://github.com/Jitter00/multivendor-netconf-mcp"
-               "@b39bb5ae0687930fcd492560e675191a3af470e5")
+# The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
+# its replies, so a later release is taken on here, with the tests, and not by itself.
+NETCONF_MCP = "multivendor-netconf-mcp==0.3.1"
 
 # The upstream's dry run compares the candidate with the running configuration and prints
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
@@ -205,10 +205,24 @@ def config_problem(text):
                        '<native xmlns="http://cisco.com/ns/yang/Cisco-IOS-XE-native">')
 
 
+SECTION = re.compile(r"^=== (.+) ===\n", re.M)
+
+
+def batch_results(text):
+    """What execute_command_batch returned, per router: each router's output follows a
+    line `=== name ===`. A router's output can hold such a line itself (an interface
+    description may say anything), so a name that heads two sections has no answer."""
+    parts = SECTION.split(text)[1:]
+    found = {}
+    for name, output in zip(parts[::2], parts[1::2], strict=True):
+        found[name] = None if name in found else output
+    return found
+
+
 ADAPTER = Adapter(
     name="iosxe",
     router="router_name",
-    routers=None,
+    routers="router_names",
     command="command",
     config="config_text",
     format=None,
@@ -227,6 +241,7 @@ ADAPTER = Adapter(
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_keywords=KEYWORDS,
+    batch_results=batch_results,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
                      "'| tee' and '| append' write files): to filter the output use the tool's "
                      "include, exclude, head, tail and count arguments. Commands that change state "
@@ -239,7 +254,7 @@ ADAPTER = Adapter(
     tools={
         "hidden": [],
         "read": ["get_router_list", "get_config", "get_facts", "get_state"],
-        "command": ["execute_command"],
+        "command": ["execute_command", "execute_command_batch"],
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
     },

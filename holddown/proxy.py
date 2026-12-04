@@ -411,7 +411,7 @@ def build(upstream, policy, session, source=None):
                         f"({differs}). {after} Tell the human; do not commit again before "
                         f"they have looked.")))
         elif name in policy.command and not failed:
-            for router in routers:
+            for router in pol.answered(a, args, text):
                 waiting = session.pending.get(router)
                 if waiting and not waiting.checked and waiting.user == session.user:
                     waiting.checked = True
