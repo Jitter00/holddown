@@ -262,6 +262,18 @@ def rollback_state(adapter, pending, text):
     return "unclear", "a dry run of the change now shows another diff than the first time"
 
 
+def answered(adapter, args, text):
+    """The routers a successful command call got an answer from. A command after a commit
+    is the check a confirm waits for, and a router that only gave an error was not looked
+    at."""
+    routers = routers_of(adapter, args)
+    if not adapter.batch_results or not isinstance(args.get(adapter.routers or ""), list):
+        return routers
+    results = adapter.batch_results(text)
+    return [router for router in routers if results.get(router) is not None
+            and not results[router].lstrip().startswith(adapter.failure_prefixes)]
+
+
 def routers_of(adapter, args):
     names = args.get(adapter.routers) if adapter.routers else None
     if isinstance(names, list):

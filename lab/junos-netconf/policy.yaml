@@ -7,7 +7,7 @@
 upstream:
   adapter: junos_netconf
   command: uvx
-  args: [--from, "git+https://github.com/Jitter00/multivendor-netconf-mcp@b39bb5ae0687930fcd492560e675191a3af470e5", multivendor-netconf-mcp, -f, lab/junos-netconf/devices.json]
+  args: [--from, "git+https://github.com/Jitter00/multivendor-netconf-mcp@f97be190a2876b9f4f1e1ecc592a57e008ee03ae", multivendor-netconf-mcp, -f, lab/junos-netconf/devices.json]
 
 # Environment label per router. A router not listed here is production.
 devices:
@@ -17,7 +17,7 @@ devices:
 tools:
   hidden: []
   read: [get_router_list, get_config, get_facts]
-  command: [execute_command]
+  command: [execute_command, execute_command_batch]
   commit: load_and_commit_config
   confirm: confirm_commit
 

@@ -90,6 +90,12 @@ def test_management_interfaces_from_an_inventory():
 
 @pytest.mark.parametrize("tool,args,session,decision,rule", [
     ("get_config", {"router_name": "xr1"}, Session(), "allow", "read"),
+    ("execute_command_batch", {"router_names": ["xr1", "xr2"], "command": "show bgp summary"}, Session(),
+     "allow", "show-command"),
+    ("execute_command_batch", {"router_names": ["xr1", "xr2"], "command": "clear bgp *"}, Session(),
+     "deny", "command-not-allowed"),
+    ("execute_command_batch", {"router_names": ["xr1", "xr2"], "command": "show bgp summary | include x"}, Session(),
+     "deny", "command-not-allowed"),
     ("get_facts", {"router_name": "xr1"}, Session(), "allow", "read"),
     ("get_state", {"router_name": "xr1", "filter_xml": "<interfaces-state/>"}, Session(),
      "allow", "read"),
