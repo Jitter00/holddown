@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/Jitter00/holddown/compare/v0.16.0...v0.17.0) (2026-12-04)
+
+
+### Features
+
+* the NETCONF adapters take execute_command_batch ([#31](https://github.com/Jitter00/holddown/issues/31)) ([3482185](https://github.com/Jitter00/holddown/commit/348218507f461e5f74a3d5bea65b663b72afafdb))
+
 ## [0.16.0](https://github.com/Jitter00/holddown/compare/v0.15.0...v0.16.0) (2026-12-04)
 
 
