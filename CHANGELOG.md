@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Jitter00/holddown/compare/v0.15.0...v0.16.0) (2026-12-04)
+
+
+### Features
+
+* the NETCONF adapters run multivendor-netconf-mcp with host key checking ([#29](https://github.com/Jitter00/holddown/issues/29)) ([dd95d7c](https://github.com/Jitter00/holddown/commit/dd95d7cf9677f51566642ecbca93832323d224f1))
+
 ## [0.15.0](https://github.com/Jitter00/holddown/compare/v0.14.0...v0.15.0) (2026-12-03)
 
 
