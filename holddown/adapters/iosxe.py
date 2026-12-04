@@ -9,7 +9,7 @@ from .ios import KEYWORDS, bgp_states
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the commit they were tried with.
 NETCONF_MCP = ("git+https://github.com/Jitter00/multivendor-netconf-mcp"
-               "@f97be190a2876b9f4f1e1ecc592a57e008ee03ae")
+               "@757d6fb06e87914405d76fd9df66f1f1241eb4a0")
 
 # The upstream's dry run compares the candidate with the running configuration and prints
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
