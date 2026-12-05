@@ -260,6 +260,6 @@ ADAPTER = Adapter(
     },
     allow_prefixes=("show",),
     upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "lab/cml-iosxe/devices.json"),
-    upstream_hint="  # cwd: /path/to/holddown\n",
+              "~/.config/holddown/devices.json"),
+    upstream_hint="",
 )

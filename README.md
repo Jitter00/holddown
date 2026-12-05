@@ -7,7 +7,8 @@ A change firewall between AI agents and network devices.
 > their own tests. See [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper
 > Networks, Nokia or Cisco.
 
-To see it work in a few minutes, with no vendor account, go to the [Quick start](#quick-start).
+To use it with your own routers, go to [Install](#install). To see it work in a few minutes
+first, with no vendor account, go to [Try it in a lab](#try-it-in-a-lab).
 
 An AI agent with an MCP server for your routers can commit whatever it decides to, straight
 away. With no guardrails, an agent asked to shut a BGP neighbour on a production router does so with
@@ -37,7 +38,32 @@ Holddown can run on the same machine as the agent, which is enough to try it, or
 host that is the agent's only route to the network, which is what makes the rules enforceable
 (see [Reference deployment](#reference-deployment-agent-separate-from-the-holddown-bastion)).
 
-## Quick start
+## Install
+
+    uv tool install holddown            # or: pipx install holddown
+    holddown init --adapter <adapter> --lab <lab-router>
+
+`holddown init` writes `~/.config/holddown/policy.yaml` for one of the adapters under
+[Vendors](#vendors) (`junos` when none is named). Edit it: the command that starts the upstream
+server, and which routers are `lab`. Every router not listed is treated as production.
+
+The policy `init` writes starts the upstream server with the device list
+`~/.config/holddown/devices.json` (`~/devices.json` for `junos`): put your routers there, in
+the format that server reads, or name another file. With `--upstream` you give the whole
+command yourself:
+
+    holddown init --lab <lab-router> --upstream <command that starts junos-mcp-server>
+
+Register the proxy with your MCP client in place of the upstream server itself:
+
+    claude mcp add junos -- holddown proxy
+
+This repository's `.mcp.json` does the same for sessions started in this folder.
+
+## Try it in a lab
+
+Nothing here is needed to use Holddown with your own routers: the labs are examples to
+watch it work on, each with a topology file that builds the same routers for anybody.
 
 Two Nokia SR Linux routers in [containerlab](https://containerlab.dev), one labelled
 production (`srl1`) and one lab (`srl2`), with a BGP session between them. You need Docker,
@@ -90,23 +116,10 @@ did not confirm, try a change that would cut management access), see the
 
     containerlab destroy -t lab/srlinux/holddown.clab.yml --cleanup
 
-## Install
-
-    uv tool install .            # or: pipx install .   (add --editable while developing)
-    holddown init --lab <lab-router> --upstream <command that starts junos-mcp-server>
-
-`holddown init` writes `~/.config/holddown/policy.yaml`. Edit it: the upstream command, and
-which routers are `lab`. Every router not listed is treated as production.
-
-Register the proxy with your MCP client instead of junos-mcp-server itself:
-
-    claude mcp add junos -- holddown proxy
-
-This repository's `.mcp.json` does the same for sessions started in this folder.
-
-For another vendor, name its adapter: `holddown init --adapter srlinux --lab srl2` writes a
-policy for the SR Linux server in `lab/srlinux/`; `--adapter ios` and `--adapter iosxe` do the
-same for the Cisco servers (`lab/cml/`, `lab/cml-iosxe/`, `lab/cml-iosxr/`). See [Vendors](#vendors).
+The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md)), IOS XE
+([`lab/cml-iosxe/`](lab/cml-iosxe/README.md)) and IOS XR
+([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, and Junos over NETCONF
+([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
 
 ## Use
 
@@ -274,6 +287,11 @@ A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see belo
 
 ## Vendors
 
+Each adapter has a page under [`docs/`](docs/) that says how a change is written for it, how
+its rollback works and how the platform behaved: [srlinux](docs/srlinux.md),
+[ios](docs/ios.md), [iosxe](docs/iosxe.md), [iosxr](docs/iosxr.md),
+[junos_netconf](docs/junos-netconf.md).
+
 What Holddown knows about one upstream server is an adapter (`holddown/adapters/`): the names
 of its arguments, how its replies read, how the device's diff is classified into findings, and
 which commands are never allowed. The policy names it with `upstream.adapter`.
@@ -304,26 +322,25 @@ undoes by itself:
 Both are installed with Holddown. The IOS one needs netmiko, which Holddown itself does not:
 install Holddown as `holddown[ios]` to get it. They are upstreams like any other: Holddown
 starts one as its own process and guards it through the `srlinux` or `ios` adapter. Neither
-applies any rules. Connected to an agent directly, it commits whatever it is given. The
-[SR Linux](lab/srlinux/README.md) and [IOS](lab/cml/README.md) labs' READMEs say what each
-takes in `devices.json` and how it behaves.
+applies any rules. Connected to an agent directly, it commits whatever it is given. [docs/srlinux.md](docs/srlinux.md) and [docs/ios.md](docs/ios.md) say what each takes in
+`devices.json` and how it behaves.
 
 `junos_netconf` is a second adapter for Junos. With it the change list is not the text of
 `show | compare` but the configuration compared as XML, one line per leaf with its path,
-as for IOS XE and IOS XR; a change may be XML or set commands. See the
-[Junos NETCONF lab's README](lab/junos-netconf/README.md).
+as for IOS XE and IOS XR; a change may be XML or set commands. See
+[docs/junos-netconf.md](docs/junos-netconf.md).
 
 The Cisco adapters differ in how a change is written and checked:
 
 - `ios` takes command lines over SSH. IOS has no candidate configuration there, so the dry run
   is weaker: the server works out the changed lines against the running configuration, and
   the router first sees the change at the commit. Use it for classic IOS and for routers
-  without NETCONF. See the [IOS lab's README](lab/cml/README.md).
+  without NETCONF. See [docs/ios.md](docs/ios.md).
 - `iosxe` takes XML in the router's own model over NETCONF. The router validates the change
-  in its candidate configuration before anything is committed. See the
-  [IOS XE lab's README](lab/cml-iosxe/README.md).
+  in its candidate configuration before anything is committed. See
+  [docs/iosxe.md](docs/iosxe.md).
 - `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
-  See the [IOS XR lab's README](lab/cml-iosxr/README.md).
+  See [docs/iosxr.md](docs/iosxr.md).
 
 ## Inventory: device facts from a source of truth
 

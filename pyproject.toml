@@ -2,7 +2,7 @@
 name = "holddown"
 version = "0.17.0"
 description = "A deterministic change firewall between AI agents and network devices"
-readme = "README.md"
+dynamic = ["readme"]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
@@ -19,7 +19,7 @@ holddown-srlinux-mcp = "holddown.servers.srlinux:main"
 holddown-ios-mcp = "holddown.servers.ios:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
@@ -30,6 +30,18 @@ dev = [
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
     "multivendor-netconf-mcp==0.3.1",
 ]
+
+# The README as PyPI shows it: a link to a file of the repository is made a link to that
+# file on GitHub, at the release's tag. On PyPI there is no repository to follow it into.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+)\)'
+replacement = '](https://github.com/Jitter00/holddown/blob/v$HFPR_VERSION/\1)'
 
 [tool.ruff]
 line-length = 100

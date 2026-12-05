@@ -97,5 +97,5 @@ ADAPTER = dataclasses.replace(
     example_check="show bgp summary",
     config_problem=config_problem,
     upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "lab/cml-iosxr/devices.json"),
+              "~/.config/holddown/devices.json"),
 )
