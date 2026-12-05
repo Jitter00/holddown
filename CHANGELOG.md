@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0](https://github.com/Jitter00/holddown/compare/v0.17.0...v0.18.0) (2026-12-05)
+
+
+### Features
+
+* the SR Linux and IOS servers come with Holddown ([#35](https://github.com/Jitter00/holddown/issues/35)) ([6cffa29](https://github.com/Jitter00/holddown/commit/6cffa296c003639b8f531abe764af75fa46215ef))
+
+
+### Bug fixes
+
+* the defaults and the README are for an installed Holddown, not for a checkout ([#36](https://github.com/Jitter00/holddown/issues/36)) ([41f6551](https://github.com/Jitter00/holddown/commit/41f655162b49c4051703644d71a734f36ea169fe))
+
 ## [0.17.0](https://github.com/Jitter00/holddown/compare/v0.16.0...v0.17.0) (2026-12-04)
 
 
