@@ -5,7 +5,7 @@ A change firewall between AI agents and network devices.
 > **Status: proof of concept.** Do not rely on it for a production network yet. Whoever puts
 > it in front of a production network is responsible for validating it there first, with
 > their own tests. See [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper
-> Networks, Nokia or Cisco.
+> Networks, Nokia, Cisco or Arista.
 
 To use it with your own routers, go to [Install](#install). To see it work in a few minutes
 first, with no vendor account, go to [Try it in a lab](#try-it-in-a-lab).
@@ -118,7 +118,8 @@ did not confirm, try a change that would cut management access), see the
 
 The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md)), IOS XE
 ([`lab/cml-iosxe/`](lab/cml-iosxe/README.md)) and IOS XR
-([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, and Junos over NETCONF
+([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, Arista cEOS
+([`lab/ceos/`](lab/ceos/README.md)) in containerlab, and Junos over NETCONF
 ([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
 
 ## Use
@@ -290,7 +291,7 @@ A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see belo
 Each adapter has a page under [`docs/`](docs/) that says how a change is written for it, how
 its rollback works and how the platform behaved: [srlinux](docs/srlinux.md),
 [ios](docs/ios.md), [iosxe](docs/iosxe.md), [iosxr](docs/iosxr.md),
-[junos_netconf](docs/junos-netconf.md).
+[junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md).
 
 What Holddown knows about one upstream server is an adapter (`holddown/adapters/`): the names
 of its arguments, how its replies read, how the device's diff is classified into findings, and
@@ -304,6 +305,7 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `junos_netconf` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
+| `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
@@ -341,6 +343,11 @@ The Cisco adapters differ in how a change is written and checked:
   [docs/iosxe.md](docs/iosxe.md).
 - `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
   See [docs/iosxr.md](docs/iosxr.md).
+
+`eos` is for Arista EOS, through the same server, with changes written as XML in the OpenConfig
+models. EOS has no confirmed commit over NETCONF, so the timer is a job the server sets in the
+switch's own scheduler, in the same commit as the change: the switch still rolls back by
+itself. See [docs/eos.md](docs/eos.md).
 
 ## Inventory: device facts from a source of truth
 
@@ -506,8 +513,8 @@ the MCP configuration.
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
-- **Six adapters.** Junos through junos-mcp-server or multivendor-netconf-mcp; SR Linux and
-  Cisco IOS through Holddown's own two servers; IOS XE and IOS XR through
+- **Seven adapters.** Junos through junos-mcp-server or multivendor-netconf-mcp; SR Linux and
+  Cisco IOS through Holddown's own two servers; IOS XE, IOS XR and Arista EOS through
   multivendor-netconf-mcp. Any other server needs an adapter.
 - **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
   the lab server, the router does not check the syntax until the commit, and what the router

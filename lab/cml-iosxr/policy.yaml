@@ -5,7 +5,7 @@
 upstream:
   adapter: iosxr
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.3.1", multivendor-netconf-mcp, -f, lab/cml-iosxr/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, lab/cml-iosxr/devices.json]
 
 # Environment label per router. A router not listed here is production.
 devices:

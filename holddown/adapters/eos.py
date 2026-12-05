@@ -1,0 +1,147 @@
+"""Arista EOS over NETCONF, through multivendor-netconf-mcp
+(https://github.com/Jitter00/multivendor-netconf-mcp)."""
+import dataclasses
+import re
+
+from . import ADDRESS, expectations, iosxe
+from .ios import KEYWORDS
+
+OPENCONFIG = "{http://openconfig.net/yang/"
+
+# The upstream's change list, as for IOS XE, but in the OpenConfig models, where a setting
+# sits in a `config` container and a list entry repeats its key as a leaf:
+#   + interfaces interface[Ethernet1] config description = to eos2
+#   + network-instances network-instance[default] protocols protocol[oc-pol-types:BGP,BGP]
+#       bgp neighbors neighbor[10.0.4.2] config enabled = false      (one line)
+# Rules as for IOS XE: paths of element names, first match wins.
+_INSTANCE = ("network-instances", "network-instance")
+FINDING_RULES = [
+    # Who can reach and log in to the switch: users and AAA, the SSH server and the other
+    # management servers, control-plane traffic, every access list and where one is applied
+    # (the whole acl tree), and VRFs: one that is made or removed, the interfaces put in
+    # one, and policy-based forwarding.
+    ("lockout", (
+        ("system", frozenset("aaa ssh-server telnet-server grpc-servers grpc-server "
+                             "control-plane-traffic openflow session mac-address".split())),
+        ("acl",),
+        (*_INSTANCE, frozenset(("name", "config", "interfaces", "policy-forwarding"))),
+    )),
+    ("description", (("interfaces", "interface", "config", "description", iosxe.END),)),
+    ("bgp", ((*_INSTANCE, "protocols", "protocol", "bgp"),)),
+    ("routing", (
+        ("routing-policy",),
+        (*_INSTANCE, frozenset(("protocols", "tables", "table-connections",
+                                "inter-instance-policies", "mpls", "segment-routing"))),
+    )),
+]
+
+
+def _mgmt(names):
+    """Tells whether a path is on a management interface or a subinterface of one, in
+    whichever tree (interfaces, lldp, qos, ...). Without names from an inventory: every
+    Management port (Management0 on cEOS, Management1 on most switches)."""
+    def management(steps):
+        for name, key in steps:
+            if name != "interface" or key is None:
+                continue
+            port = re.sub(r"\.\d+$", "", key)
+            if port in names if names else port.startswith("Management"):
+                return True
+        return False
+    return management
+
+
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names the switch's
+    management interfaces; without it, every Management port."""
+    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())))
+
+
+_BGP = (*_INSTANCE, "protocols", "protocol", "bgp")
+
+
+def bgp_expect(diff):
+    """A neighbour is shut down with `config enabled = false`, and it is one by its
+    address and its AS. A neighbour in a VRF is not in `show ip bgp summary`, so nothing
+    is expected of it. A peer group's lines take down sessions the list does not name."""
+    touches, wide = [], False
+    for line in diff.splitlines():
+        parsed = iosxe.parse_line(line)
+        if parsed is None:
+            continue
+        sign, steps, value = parsed
+        names = tuple(name for name, _ in steps)
+        if names[:5] != _BGP:
+            continue
+        if names[5:6] == ("peer-groups",):
+            wide = True
+        if names[5:7] != ("neighbors", "neighbor") or steps[6][1] is None:
+            continue
+        peer, below = steps[6][1], names[7:]
+        if steps[1][1] != "default" or not ADDRESS.match(peer):
+            kind = "any"
+        elif below == ("config", "enabled"):
+            # Taking `enabled = false` away switches the neighbour on again.
+            kind = "shutdown" if value == "false" else "other"
+        elif below in (("neighbor-address",), ("config", "neighbor-address"),
+                       ("config", "peer-as")):
+            kind = "self"
+        else:
+            kind = "any" if below == ("config", "description") else "other"
+        touches.append((peer, sign, kind))
+    return expectations(touches), wide
+
+
+def bgp_states(text):
+    """{neighbour: Established} from `show ip bgp summary`:
+        Neighbor V AS           MsgRcvd   MsgSent  InQ OutQ  Up/Down State   PfxRcd PfxAcc PfxAdv
+        10.0.4.2 4 65002              7         7    0    0 00:02:08 Estab   1      1      1
+        10.0.4.1 4 65001              9        10    0    0 00:00:09 Idle(Admin)
+    EOS puts a neighbour's description in front of its line, and a description may say
+    anything, so the line is read from its end: the last place where an address, the
+    version and an AS number stand together is the neighbour."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        for at in range(len(fields) - 9, -1, -1):
+            if (ADDRESS.match(fields[at]) and fields[at + 1] == "4"
+                    and re.fullmatch(r"\d+(\.\d+)?", fields[at + 2])):
+                states[fields[at]] = fields[at + 8] == "Estab"
+                break
+    return states
+
+
+def config_problem(text):
+    """The dry run compares the OpenConfig models, so a change has to be written in them."""
+    return iosxe.xml_problem(text, lambda tag: tag.startswith(OPENCONFIG),
+                             "an element of an OpenConfig model")
+
+
+ADAPTER = dataclasses.replace(
+    iosxe.ADAPTER,
+    name="eos",
+    dry_run_ok="Dry run: accepted by",
+    findings=findings,
+    # EOS has no confirmed commit over NETCONF: the upstream sets a job in the switch's own
+    # scheduler that puts the configuration back, and does it itself where the switch did
+    # not. On cEOS-lab 4.35.0F the switch was back 21 seconds after a 20-second timer, and
+    # the upstream's own restore came 40 seconds after a 15-second one.
+    rollback_grace=45,
+    bgp_command="show ip bgp summary",
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
+    # In privileged mode `show ... > flash:file` writes a file, as a pipe to redirect does.
+    command_banned=("|", ">"),
+    command_keywords=KEYWORDS,
+    command_refusal=("Only 'show' commands may be run, without a pipe or a '>' ('| redirect', "
+                     "'| tee', '| append' and '> file' write files): to filter the output "
+                     "use the tool's include, exclude, head, tail and count arguments. "
+                     "Commands that change state (clear, configure, reload, copy, bash, "
+                     "...) are not allowed, and neither is a show command with one of the "
+                     "words tech-support, to-file, extract-pcap, clear or leaks, in full or "
+                     "cut short."),
+    example_check="show ip bgp summary",
+    config_problem=config_problem,
+    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
+              "~/.config/holddown/devices.json"),
+)

@@ -1,0 +1,6 @@
+{
+  "eos1": {"host": "172.31.98.11", "platform": "eos", "username": "holddown", "password": "holddown-lab",
+           "host_key_check": false},
+  "eos2": {"host": "172.31.98.12", "platform": "eos", "username": "holddown", "password": "holddown-lab",
+           "host_key_check": false}
+}

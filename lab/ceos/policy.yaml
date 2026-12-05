@@ -1,0 +1,32 @@
+# Holddown policy for the Arista cEOS lab. Paths are relative to the repository root, so start
+# the proxy there:  HOLDDOWN_POLICY=lab/ceos/policy.yaml holddown proxy
+# (or run `holddown init --adapter eos --lab eos2` for a policy in ~/.config/holddown).
+
+upstream:
+  adapter: eos
+  command: uvx
+  args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, lab/ceos/devices.json]
+
+# Environment label per router. A router not listed here is production.
+devices:
+  eos1: production
+  eos2: lab
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config, get_facts, get_state]
+  command: [execute_command, execute_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15

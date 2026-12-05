@@ -1,6 +1,6 @@
 name: NETCONF server pin
 
-# The NETCONF adapters (iosxe, iosxr, junos_netconf) run multivendor-netconf-mcp at one
+# The NETCONF adapters (iosxe, iosxr, junos_netconf, eos) run multivendor-netconf-mcp at one
 # release, named in the adapter, the lab policies and their READMEs. Holddown reads that
 # server's replies, so a new release is taken on here, with the tests, and never by itself.
 #

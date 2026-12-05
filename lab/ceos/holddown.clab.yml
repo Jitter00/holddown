@@ -1,0 +1,29 @@
+# Holddown lab: two Arista cEOS-lab switches with one eBGP session.
+#
+#     eos1 (AS 65001, "production")  Et1 ---- Et1  eos2 (AS 65002, "lab")
+#     10.0.4.1/30, Lo0 10.255.0.41                 10.0.4.2/30, Lo0 10.255.0.42
+#
+# Each switch advertises its loopback to the other. The image is not public: download
+# cEOS64-lab from arista.com and `docker import` it under the tag below (see README.md).
+#     containerlab deploy -t lab/ceos/holddown.clab.yml
+name: holddown-eos
+
+mgmt:
+  network: holddown-eos-mgmt
+  ipv4-subnet: 172.31.98.0/24
+
+topology:
+  kinds:
+    arista_ceos:
+      image: ceos:4.35.0F
+  nodes:
+    eos1:
+      kind: arista_ceos
+      mgmt-ipv4: 172.31.98.11
+      startup-config: eos1.cfg
+    eos2:
+      kind: arista_ceos
+      mgmt-ipv4: 172.31.98.12
+      startup-config: eos2.cfg
+  links:
+    - endpoints: ["eos1:eth1", "eos2:eth1"]
