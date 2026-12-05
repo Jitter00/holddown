@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "ios": {
-      "command": "uv",
-      "args": ["run", "lab/cml/ios_mcp.py", "-f", "lab/cml/devices.json"]
+      "command": "holddown-ios-mcp",
+      "args": ["-f", "lab/cml/devices.json"]
     }
   }
 }

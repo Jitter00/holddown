@@ -281,14 +281,32 @@ which commands are never allowed. The policy names it with `upstream.adapter`.
 | Adapter | Upstream server | Rollback |
 |---|---|---|
 | `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
-| `srlinux` | `lab/srlinux/srlinux_mcp.py` in this repository | `commit confirmed`, in seconds |
-| `ios` | `lab/cml/ios_mcp.py` in this repository | `configure terminal revert timer`, in minutes |
+| `srlinux` | `holddown-srlinux-mcp`, which comes with Holddown | `commit confirmed`, in seconds |
+| `ios` | `holddown-ios-mcp`, which comes with Holddown | `configure terminal revert timer`, in minutes |
 | `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `junos_netconf` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
 `other`), so the `production:` section of a policy reads the same for any vendor.
+
+### Two built-in MCP servers
+
+For convenience, Holddown comes with two small MCP servers of its own, for platforms where
+no published server offered a dry run with the device's own diff and a commit the device
+undoes by itself:
+
+| Command | For | Talks to the router over |
+|---|---|---|
+| `holddown-srlinux-mcp -f devices.json` | Nokia SR Linux | its JSON-RPC interface |
+| `holddown-ios-mcp -f devices.json` | Cisco IOS and IOS XE without NETCONF | SSH (netmiko) |
+
+Both are installed with Holddown. The IOS one needs netmiko, which Holddown itself does not:
+install Holddown as `holddown[ios]` to get it. They are upstreams like any other: Holddown
+starts one as its own process and guards it through the `srlinux` or `ios` adapter. Neither
+applies any rules. Connected to an agent directly, it commits whatever it is given. The
+[SR Linux](lab/srlinux/README.md) and [IOS](lab/cml/README.md) labs' READMEs say what each
+takes in `devices.json` and how it behaves.
 
 `junos_netconf` is a second adapter for Junos. With it the change list is not the text of
 `show | compare` but the configuration compared as XML, one line per leaf with its path,
@@ -471,8 +489,9 @@ the MCP configuration.
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
-- **Five adapters.** Junos through junos-mcp-server; SR Linux, Cisco IOS, IOS XE and IOS XR
-  through this repository's own lab servers. Any other server needs an adapter.
+- **Six adapters.** Junos through junos-mcp-server or multivendor-netconf-mcp; SR Linux and
+  Cisco IOS through Holddown's own two servers; IOS XE and IOS XR through
+  multivendor-netconf-mcp. Any other server needs an adapter.
 - **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
   the lab server, the router does not check the syntax until the commit, and what the router
   then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not

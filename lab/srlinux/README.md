@@ -12,7 +12,7 @@ One eBGP session; each router advertises its loopback. The policy labels `srl1` 
 | File | What it is |
 |---|---|
 | `holddown.clab.yml`, `srl1.cli`, `srl2.cli` | the topology and the routers' startup configuration |
-| `srlinux_mcp.py` | a small MCP server for SR Linux, the upstream Holddown guards here |
+| `holddown-srlinux-mcp` | a small MCP server for SR Linux that comes with Holddown (`holddown/servers/srlinux.py`), the upstream Holddown guards here |
 | `devices.json` | the routers' addresses and the image's public default login |
 | `policy.yaml` | the Holddown policy for this lab |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
@@ -59,13 +59,13 @@ deploying the lab again.
 
 ## The server
 
-`srlinux_mcp.py` talks to the routers' JSON-RPC interface and has five tools: `get_router_list`,
+`holddown-srlinux-mcp` talks to the routers' JSON-RPC interface and has five tools: `get_router_list`,
 `get_config`, `execute_command`, `load_and_commit_config` and `confirm_commit`. A change is a
 list of CLI lines, each starting with `set / ` or `delete / `. A dry run returns the router's
 own `diff flat`; a commit with `confirm_timeout_secs` is a `commit confirmed`, which the router
 undoes by itself unless `confirm_commit` is called.
 
-It was written for this lab because no published SR Linux MCP server offered a dry run with the
+It was written because no published SR Linux MCP server offered a dry run with the
 device's diff and a confirmed commit. It applies no rules: connected directly, it commits what
 it is given. It sends the login over plain HTTP, which is how containerlab sets the routers up;
 set `"scheme": "https"` in `devices.json` for anything else.
