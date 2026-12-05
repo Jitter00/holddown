@@ -4,6 +4,12 @@ name: Release
 # next version (from the Conventional Commit messages since the last release) and a
 # changelog. Merging that pull request tags the version and creates the GitHub release.
 #
+# The release pull request is opened with the repository secret RELEASE_PLEASE_TOKEN, a
+# person's fine-grained token for this repository (Contents and Pull requests, read and
+# write). GitHub parks the CI of a pull request that a workflow opened with its own token
+# until a person approves the run; one opened with a person's token gets CI by itself.
+# Without the secret the workflow's own token is used, and CI has to be started by hand.
+#
 # With the repository variable PYPI_PUBLISH set to "true", the release is then built and
 # published to PyPI by trusted publishing (no token is stored here). The `pypi`
 # environment can ask for a reviewer's approval first.
@@ -42,6 +48,7 @@ jobs:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
