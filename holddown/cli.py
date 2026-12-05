@@ -155,6 +155,10 @@ def cmd_init(args):
         command_tools=", ".join(a.tools["command"]), commit=a.tools["commit"],
         confirm=a.tools["confirm"], prefixes=", ".join(a.allow_prefixes)))
     print(f"wrote {path}")
+    listed = [word for word in upstream if word.endswith("devices.json")]
+    if listed and not args.upstream:
+        print(f"it starts the upstream server with the device list {listed[0]}: put your "
+              f"routers there, or name another file in the policy")
     print("edit it, then register the proxy with your MCP client, for example:")
     print(f"  claude mcp add {a.name} -- holddown proxy")
 

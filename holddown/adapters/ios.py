@@ -207,6 +207,6 @@ ADAPTER = Adapter(
         "confirm": "confirm_commit",
     },
     allow_prefixes=("show",),
-    upstream=("holddown-ios-mcp", "-f", "lab/cml/devices.json"),
-    upstream_hint="  # cwd: /path/to/holddown\n",
+    upstream=("holddown-ios-mcp", "-f", "~/.config/holddown/devices.json"),
+    upstream_hint="",
 )
