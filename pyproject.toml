@@ -8,8 +8,15 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.12,<2", "pyyaml>=6"]
 
+[project.optional-dependencies]
+# The built-in server for Cisco IOS logs in over SSH.
+ios = ["netmiko>=4.3,<5"]
+
 [project.scripts]
 holddown = "holddown.cli:main"
+# The two MCP servers that come with Holddown (holddown/servers/).
+holddown-srlinux-mcp = "holddown.servers.srlinux:main"
+holddown-ios-mcp = "holddown.servers.ios:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -19,7 +26,7 @@ build-backend = "hatchling.build"
 dev = [
     "pytest>=8",
     "ruff>=0.17",
-    "netmiko>=4.3,<5",      # the lab servers, for their tests
+    "netmiko>=4.3,<5",      # the built-in IOS server, for its tests
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
     "multivendor-netconf-mcp==0.3.1",
 ]

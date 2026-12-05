@@ -19,8 +19,8 @@ TEMPLATE = """\
 # Holddown policy. Rules are fixed in the code; this file holds the facts they use.
 
 # The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
-# (junos: Juniper's junos-mcp-server; srlinux: lab/srlinux/srlinux_mcp.py, ios:
-# lab/cml/ios_mcp.py, both in this repository; iosxe, iosxr and junos_netconf:
+# (junos: Juniper's junos-mcp-server; srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp,
+# both installed with Holddown; iosxe, iosxr and junos_netconf:
 # multivendor-netconf-mcp, https://github.com/Jitter00/multivendor-netconf-mcp).
 upstream:
   adapter: {adapter}

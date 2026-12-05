@@ -1,5 +1,5 @@
 """The Cisco IOS adapter: its change classifier and the rules applied through it."""
-import importlib.util
+import importlib
 from pathlib import Path
 
 import pytest
@@ -176,10 +176,7 @@ line vty 0 4
 def server():
     """The lab server's change list, the text the classifier is given on a real dry run."""
     pytest.importorskip("netmiko")
-    spec = importlib.util.spec_from_file_location("ios_mcp", LAB / "ios_mcp.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module("holddown.servers.ios")
 
 
 @pytest.mark.parametrize("config,expected", [

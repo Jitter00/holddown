@@ -17,7 +17,7 @@ the CML server itself is on.
 | File | What it is |
 |---|---|
 | `holddown.cml.yaml` | the topology and the routers' startup configuration |
-| `ios_mcp.py` | a small MCP server for IOS over SSH, the upstream Holddown guards here |
+| `holddown-ios-mcp` | a small MCP server for IOS over SSH that comes with Holddown (`holddown/servers/ios.py`), the upstream Holddown guards here |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
@@ -25,7 +25,7 @@ the CML server itself is on.
 ## Run it
 
 You need a CML server with the IOL image, [uv](https://docs.astral.sh/uv/) and
-Holddown itself (`uv tool install .` in the repository root).
+Holddown itself with its IOS server (`uv tool install ".[ios]"` in the repository root).
 
 1. The management addresses in `holddown.cml.yaml` and `devices.json` are 192.168.15.11 and
    192.168.15.12. Change them in both files to two free addresses on your CML server's own
@@ -64,7 +64,7 @@ straight to the server (`mcp.direct.json`).
 
 ## The server
 
-`ios_mcp.py` logs in over SSH (netmiko) and has five tools: `get_router_list`, `get_config`,
+`holddown-ios-mcp` logs in over SSH (netmiko) and has five tools: `get_router_list`, `get_config`,
 `execute_command`, `load_and_commit_config` and `confirm_commit`. A change is a block of
 configuration lines laid out as `show running-config` prints them, with sub-mode lines
 indented under their parent.

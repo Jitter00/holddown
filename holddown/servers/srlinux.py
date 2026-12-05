@@ -1,10 +1,6 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["mcp>=1.12,<2"]
-# ///
 """A small MCP server for Nokia SR Linux, over the routers' JSON-RPC interface.
 
-    uv run srlinux_mcp.py -f devices.json      (or any Python that has the `mcp` package)
+    holddown-srlinux-mcp -f devices.json
 
 It exists so that Holddown has an SR Linux server to sit in front of: no published server
 offers a dry run with the device's own diff and a confirmed commit. It applies no rules of
@@ -146,9 +142,14 @@ def confirm_commit(router_name: str) -> str:
     return f"Commit confirmed on {router_name}."
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+def main():
+    parser = argparse.ArgumentParser(prog="holddown-srlinux-mcp",
+                                     description=__doc__.split("\n\n")[0])
     parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")
     with open(parser.parse_args().devices, encoding="utf-8") as stream:
         DEVICES.update(json.load(stream))
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()

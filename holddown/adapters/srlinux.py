@@ -1,4 +1,4 @@
-"""Nokia SR Linux, through the small MCP server in lab/srlinux/srlinux_mcp.py."""
+"""Nokia SR Linux, through the MCP server that comes with Holddown (holddown/servers/srlinux.py)."""
 import json
 import re
 
@@ -159,6 +159,6 @@ ADAPTER = Adapter(
         "confirm": "confirm_commit",
     },
     allow_prefixes=("show", "info"),
-    upstream=("uv", "run", "lab/srlinux/srlinux_mcp.py", "-f", "lab/srlinux/devices.json"),
+    upstream=("holddown-srlinux-mcp", "-f", "lab/srlinux/devices.json"),
     upstream_hint="  # cwd: /path/to/holddown\n",
 )

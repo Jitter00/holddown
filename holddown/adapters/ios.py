@@ -1,4 +1,5 @@
-"""Cisco IOS and IOS XE, through the small MCP server in lab/cml/ios_mcp.py."""
+"""Cisco IOS and IOS XE over SSH, through the MCP server that comes with Holddown
+(holddown/servers/ios.py)."""
 import re
 
 from . import ADDRESS, Adapter, expectations
@@ -206,6 +207,6 @@ ADAPTER = Adapter(
         "confirm": "confirm_commit",
     },
     allow_prefixes=("show",),
-    upstream=("uv", "run", "lab/cml/ios_mcp.py", "-f", "lab/cml/devices.json"),
+    upstream=("holddown-ios-mcp", "-f", "lab/cml/devices.json"),
     upstream_hint="  # cwd: /path/to/holddown\n",
 )

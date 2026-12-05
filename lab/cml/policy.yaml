@@ -4,8 +4,8 @@
 
 upstream:
   adapter: ios
-  command: uv
-  args: [run, lab/cml/ios_mcp.py, -f, lab/cml/devices.json]
+  command: holddown-ios-mcp
+  args: [-f, lab/cml/devices.json]
 
 # Environment label per router. A router not listed here is production.
 devices:

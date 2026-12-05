@@ -1,10 +1,8 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["mcp>=1.12,<2", "netmiko>=4.3,<5"]
-# ///
 """A small MCP server for Cisco IOS and IOS XE routers, over SSH.
 
-    uv run ios_mcp.py -f devices.json
+    holddown-ios-mcp -f devices.json
+
+It needs netmiko, which Holddown itself does not: install Holddown as `holddown[ios]`.
 
 It exists so that Holddown has a Cisco server to sit in front of: one with a dry run and a
 commit that the router undoes by itself. It applies no rules of its own. Connected to an
@@ -22,8 +20,13 @@ import json
 import re
 
 from mcp.server.fastmcp import FastMCP
-from netmiko import ConnectHandler
-from netmiko.exceptions import NetmikoBaseException
+
+try:
+    from netmiko import ConnectHandler
+    from netmiko.exceptions import NetmikoBaseException
+except ImportError:      # Holddown was installed without its `ios` extra
+    raise SystemExit("holddown-ios-mcp needs netmiko: install Holddown as 'holddown[ios]', "
+                     "for example  uv tool install 'holddown[ios]'") from None
 
 mcp = FastMCP("ios")
 DEVICES = {}
@@ -218,9 +221,13 @@ def confirm_commit(router_name: str) -> str:
     return f"Commit confirmed on {router_name}."
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+def main():
+    parser = argparse.ArgumentParser(prog="holddown-ios-mcp", description=__doc__.split("\n\n")[0])
     parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")
     with open(parser.parse_args().devices, encoding="utf-8") as stream:
         DEVICES.update(json.load(stream))
     mcp.run()
+
+
+if __name__ == "__main__":
+    main()
