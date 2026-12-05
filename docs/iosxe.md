@@ -1,0 +1,106 @@
+# Cisco IOS XE over NETCONF: the `iosxe` adapter
+
+What the `iosxe` adapter expects of its upstream server, how a change is written and rolled back, and how IOS XE behaved when this was built. A lab to try it in is in [`lab/cml-iosxe/`](../lab/cml-iosxe/README.md).
+
+## The server
+
+[multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) has these tools: `get_router_list`, `get_config`, `get_facts`, `get_state`, `execute_command`,
+`execute_command_batch`, `load_and_commit_config` and `confirm_commit`.
+
+- **A change is XML in the router's own model**, Cisco-IOS-XE-native, as `get_config` returns
+  it. Something is removed with `nc:operation="remove"` on its element.
+- **The dry run is the router's.** The server loads the change into the candidate
+  configuration and has the router validate it; a wrong value or an unknown element is
+  refused there. It then compares candidate with running and prints one line per leaf that
+  differs, as its path with list keys in brackets:
+  `+ interface GigabitEthernet[2] description = to xe2`. The candidate is discarded.
+  Holddown reads such a line as a path of element names and judges it by those names
+  alone. A key or a value cannot pass for part of the path: the server writes a `]` in a
+  key, a backslash and anything unprintable (a line break among them) as an escape.
+- **List keys come from the routers' own YANG modules.** Run once, and again after a
+  software upgrade:
+
+      uvx --from "multivendor-netconf-mcp==0.3.1" \
+          multivendor-netconf-mcp -f ~/.config/holddown/devices.json --models
+
+  For every router in the file it fetches the modules of the configuration model from the
+  router (NETCONF `get-schema`), works out the keys of every list and keeps them in
+  `netconf-models` under the server's state folder
+  (`~/.local/state/multivendor-netconf-mcp`). Routers that announce the same modules
+  share one table, so each software release is read once, in about half a minute. A change line then names an entry by all of its keys:
+  `+ ip route ip-route-interface-forwarding-list[10.77.0.0,255.255.0.0] mask = ...`.
+- **The rollback is a NETCONF confirmed commit**, with a persist id so that it outlives the
+  session that made it; `confirm_commit` names that id from a new session. IOS XE needs
+  `netconf-yang feature candidate-datastore` for this.
+- **A commit without a timer and `confirm_commit` also save** to the startup configuration.
+- **Show commands go over the SSH command line**, since that is where an engineer checks a
+  result. `get_config` reads over NETCONF.
+
+The server applies no rules: connected directly, it commits what it is given.
+
+It checks a router's host key against `known_hosts` unless told not to. The lab's `devices.json`
+sets `"host_key_check": false`: its routers make new keys each time the lab is built.
+Leave the check on for routers that keep theirs.
+
+The reply to a commit ends with the change list of that commit, worked out under the same
+lock as the commit. Holddown holds it against the dry run's and refuses to confirm when
+they differ.
+
+## How IOS XE behaved
+
+Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
+
+- **A wrong value is refused when it is loaded**, before any commit ("invalid-value",
+  "unknown-element"), with the path of the element at fault.
+- **The rollback was on time.** 60-second timers restored the configuration after 61 to 65
+  seconds.
+- **Without a persist id, closing the session rolls the change back at once.** With one, the
+  change stays until the timer and can be confirmed from another session.
+- **A pending confirmed commit locks the configuration.** Another session's commit or dry run
+  is refused ("the configuration database is locked", "incorrect persist-id") until it is
+  confirmed or rolled back. Nobody else's NETCONF commit can make it permanent.
+- **The candidate is shared between sessions.** During a pending commit, discarding the
+  candidate returns it to the pending change. The server takes the candidate's lock for every
+  dry run and commit and empties it first.
+- **The same configuration shows in several models.** The native one holds all of it; the
+  IETF and OpenConfig models repeat parts. The dry run compares the native model only, so
+  Holddown refuses a change written in any other: it would change the router without
+  showing up in a way the rules know.
+- **Some `show` commands write, clear or probe, with no pipe.** On xe2,
+  `show logging process ios to-file bootflash:x` wrote the file. The router's help lists
+  `extract-pcap` next to it ("Extract pcap data to a file"), `clear` after
+  `show platform hardware qfp active statistics drop` ("Clear stats after reading") and
+  `show memory debug leaks` ("Run the leak detector"); those three were not run. Holddown
+  refuses a show command with one of these words or `tech-support`, whole or cut short.
+- **A carriage return inside a command starts a second command** on the SSH command line:
+  `show clock<CR>show ip interface brief` ran both. Holddown refuses a command that holds
+  anything but printable ASCII.
+
+## Limits
+
+- **On IOS XE 17.13 the router's own timer does not undo a BGP change**: see above. The
+  server's watchdog does, up to about half a minute later than the timer. It restores whole
+  top-level parts, so a change somebody else made to the same part during the timer is
+  undone with it. If the machine running the server goes down before the timer, nothing
+  undoes the change.
+- **XML is more work for the agent than command lines**, and the element names have to match
+  the model exactly. Reading the part to change with `get_config` first avoids most errors.
+- **`GigabitEthernet1` is taken to be the management interface**, as in the lab, unless an inventory
+  names another. On routers
+  managed over another interface, a change to that interface only needs approval.
+- The lockout list covers the management interface, lines, users, AAA, `enable`, SSH, keys,
+  the HTTP, NETCONF and RESTCONF servers, access lists and where one is applied,
+  control-plane policing, VRFs, and commands the router runs later by itself
+  (`event manager`, `kron`). It is not every way to lose access: a route towards the
+  management network only needs approval.
+- **Without the router's model the server guesses list keys.** Until `--models` has been
+  run (see "The server"), it tells the entries of a list apart by their first leaf.
+  Entries that share it (two static routes to one prefix with different masks) are not
+  compared with each other: each one that changed is listed whole, as removed and as added.
+- **Element names are printed without their module.** The comparison keeps same-named
+  elements of different modules apart, but both print as the same path.
+- **A change made on the command line during the timer** was not tested: whether the router
+  refuses it, or undoes it with the rest.
+- `get_config` returns the configuration as the router holds it, including password hashes,
+  and a dry run that removes a user prints that user's hash. Holddown does not filter what
+  the router returns.

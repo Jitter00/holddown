@@ -159,6 +159,6 @@ ADAPTER = Adapter(
         "confirm": "confirm_commit",
     },
     allow_prefixes=("show", "info"),
-    upstream=("holddown-srlinux-mcp", "-f", "lab/srlinux/devices.json"),
-    upstream_hint="  # cwd: /path/to/holddown\n",
+    upstream=("holddown-srlinux-mcp", "-f", "~/.config/holddown/devices.json"),
+    upstream_hint="",
 )
