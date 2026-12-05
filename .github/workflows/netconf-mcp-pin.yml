@@ -8,8 +8,11 @@ name: NETCONF server pin
 # one it moves the pin everywhere, runs the lint and the tests, and opens a pull request
 # that says how they went. Nobody merges it but a person.
 #
-# GitHub does not start the CI workflow on a pull request that a workflow opened, which is
-# why the tests run here. Closing and reopening the pull request starts CI on it.
+# The pull request is opened with the repository secret RELEASE_PLEASE_TOKEN, a person's
+# token, so that CI starts on it by itself (see release-please.yml). Without the secret the
+# workflow's own token is used; GitHub then starts no CI on the pull request, and closing
+# and reopening it does. The tests run here too, so that the pull request can say how they
+# went from the start.
 
 on:
   schedule:
@@ -86,7 +89,8 @@ jobs:
       - name: Open the pull request
         if: steps.versions.outputs.newest
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          PERSON: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
           PINNED: ${{ steps.versions.outputs.pinned }}
           NEWEST: ${{ steps.versions.outputs.newest }}
           BRANCH: ${{ steps.versions.outputs.branch }}
@@ -110,6 +114,8 @@ jobs:
             echo
             echo "- read what changed in the server: https://github.com/Jitter00/multivendor-netconf-mcp/blob/main/CHANGELOG.md"
             echo "- the unit tests do not talk to a router. If the release changes a reply Holddown reads (the dry run's change list, a commit's reply, a batch), try it in a lab first"
-            echo "- GitHub does not run CI on a pull request opened by a workflow: close and reopen this one to run it"
+            if [ "$PERSON" != "true" ]; then
+              echo "- GitHub does not run CI on a pull request opened by a workflow: close and reopen this one to run it"
+            fi
           } > body.md
           gh pr create --base main --head "$BRANCH" --title "$title" --body-file body.md
