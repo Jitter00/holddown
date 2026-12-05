@@ -3,20 +3,79 @@ name: Release
 # On every push to main, release-please keeps a "release" pull request up to date with the
 # next version (from the Conventional Commit messages since the last release) and a
 # changelog. Merging that pull request tags the version and creates the GitHub release.
+#
+# With the repository variable PYPI_PUBLISH set to "true", the release is then built and
+# published to PyPI by trusted publishing (no token is stored here). The `pypi`
+# environment can ask for a reviewer's approval first.
+#
+# Run by hand (Actions > Release > Run workflow) with a release tag such as v0.17.0, it
+# publishes that release and does nothing else: for a release whose publish job failed.
+# It is in this file because PyPI trusts this workflow by its file name.
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag to publish to PyPI, for example v0.17.0
+        required: true
+        type: string
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  publish:
+    needs: release-please
+    # always(): by hand, the job above is skipped, which would skip this one too.
+    if: >-
+      always() && vars.PYPI_PUBLISH == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       needs.release-please.outputs.created == 'true')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release's tag: the one asked for by hand, or the one just made. Not the
+          # commit that started this run, which is from before the version was raised.
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag }}
+      - name: The tag is a release of this version
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::$TAG holds version $version: give the tag of a release (v$version)."
+            exit 1
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --upgrade pip build
+      - run: python -m build
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
