@@ -572,4 +572,7 @@ Versions follow [Semantic Versioning](https://semver.org) and are cut by
 | `docs:`, `chore:`, `ci:`, `test:`, `refactor:` | none |
 
 release-please keeps a release pull request open with the next version and the changelog.
+It opens it with the repository secret `RELEASE_PLEASE_TOKEN` (a maintainer's fine-grained
+token for this repository: Contents and Pull requests, read and write), so that CI starts on
+it by itself.
 Merging it updates the version in `pyproject.toml`, tags it and creates the GitHub release.
