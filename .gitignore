@@ -19,3 +19,7 @@ lab/cml-iosxe/allowed_signers
 lab/cml-iosxr/allowed_signers
 # your own routers, copied from devices.example.json
 lab/junos-netconf/devices.json
+# containerlab's runtime directory for the cEOS lab
+lab/ceos/clab-holddown-eos/
+# an approver added while trying the cEOS lab
+lab/ceos/allowed_signers

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 
-NAMES = ("junos", "srlinux", "ios", "iosxe", "iosxr", "junos_netconf")
+NAMES = ("junos", "srlinux", "ios", "iosxe", "iosxr", "junos_netconf", "eos")
 
 
 @dataclass(frozen=True)

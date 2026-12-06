@@ -20,7 +20,7 @@ TEMPLATE = """\
 
 # The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
 # (junos: Juniper's junos-mcp-server; srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp,
-# both installed with Holddown; iosxe, iosxr and junos_netconf:
+# both installed with Holddown; iosxe, iosxr, junos_netconf and eos:
 # multivendor-netconf-mcp, https://github.com/Jitter00/multivendor-netconf-mcp).
 upstream:
   adapter: {adapter}

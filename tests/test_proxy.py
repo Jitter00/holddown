@@ -86,6 +86,21 @@ CASES = {
                      "Changes:\n"
                      "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2",
         confirm_reply="Commit confirmed on xr1."),
+    "eos": dict(
+        policy=HERE.parent / "lab" / "ceos" / "policy.yaml", prod="eos1",
+        command_tool="execute_command", show="show ip bgp summary",
+        timer={"confirm_timeout_secs": 120}, seconds=120,
+        config='<interfaces xmlns="http://openconfig.net/yang/interfaces"><interface>'
+               "<name>Ethernet1</name><config><description>to eos2</description></config>"
+               "</interface></interfaces>",
+        dry_run_reply="Dry run: accepted by eos1. The switch checks the rest when it "
+                      "commits.\nChanges:\n"
+                      "+ interfaces interface[Ethernet1] config description = to eos2",
+        commit_reply="Configuration committed on eos1. The router restores the previous "
+                     "configuration by itself in 120 seconds unless confirm_commit is called.\n"
+                     "Changes:\n"
+                     "+ interfaces interface[Ethernet1] config description = to eos2",
+        confirm_reply="Commit confirmed on eos1."),
 }
 
 
@@ -318,7 +333,8 @@ def test_a_commit_that_changed_something_else_is_not_confirmed(name):
              "srlinux": "\ndelete / system ssh-server mgmt",
              "ios": "\n- ip ssh version 2",
              "iosxe": "\n- ip ssh version = 2",
-             "iosxr": "\n- ssh server v2"}[name]
+             "iosxr": "\n- ssh server v2",
+             "eos": "\n+ system ssh-server config enable = false"}[name]
     head, mark, tail = reply.partition("\n\n\u23f3")
     case, session, calls, results = commit_then_confirm(name, head + extra + mark + tail)
     assert [r.isError for r in results] == [False, False, False, True]
@@ -494,13 +510,17 @@ def bgp_output(name, peer, up):
         return json.dumps({"network-instance": [{"name": "default", "protocols": {"bgp": {
             "neighbor": [{"peer-address": peer,
                           "session-state": "established" if up else "active"}]}}}]})
+    if name == "eos":
+        return (f"  Neighbor V AS           MsgRcvd   MsgSent  InQ OutQ  Up/Down State   "
+                f"PfxRcd PfxAcc PfxAdv\n  {peer} 4 65002              7         7    0    0 "
+                f"00:02:08 {'Estab   1      1      1' if up else 'Idle(Admin)'}\n")
     return (f"Neighbor        Spk    AS MsgRcvd MsgSent   TblVer  InQ OutQ  Up/Down  St/PfxRcd\n"
             f"{peer}          0 65002     499     499        7    0    0 08:15:05 "
             f"{'1' if up else 'Idle (Admin)' if name != 'iosxr' else 'Active'}\n")
 
 
 PEER = {"junos": "10.0.1.2", "srlinux": "10.0.1.2", "ios": "10.0.1.2", "iosxe": "10.0.2.2",
-        "iosxr": "10.0.3.2"}
+        "iosxr": "10.0.3.2", "eos": "10.0.4.2"}
 # A change that takes a shutdown off the neighbour: its config and the diff of its dry run.
 RESTORE = {
     "junos": ("delete protocols bgp group EBGP neighbor 10.0.1.2 shutdown",
@@ -512,6 +532,9 @@ RESTORE = {
             "- router bgp 65001 / neighbor 10.0.1.2 shutdown"),         # noqa: E131
     "iosxe": (None, "- router bgp[65001] neighbor[10.0.2.2] shutdown"),
     "iosxr": (None, "- router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"),
+    "eos": (None, "- network-instances network-instance[default] protocols "
+                  "protocol[oc-pol-types:BGP,BGP] bgp neighbors neighbor[10.0.4.2] "
+                  "config enabled = false"),
 }
 
 
