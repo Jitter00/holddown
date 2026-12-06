@@ -1,8 +1,0 @@
-<!-- A libvirt network that the host routes and does not translate: the Junos router's
-     side of the path to the Cisco router. virsh net-define, net-start, net-autostart. -->
-<network>
-  <name>hd_xlink</name>
-  <forward mode='route'/>
-  <bridge name='virbr-hdx' stp='off' delay='0'/>
-  <ip address='10.0.12.1' netmask='255.255.255.252'/>
-</network>

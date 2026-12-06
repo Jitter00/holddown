@@ -137,8 +137,8 @@ already listed further down, this names its section and the item stays there.
 - [ ] Take a router's platform from the inventory, and check it against what the router
       says it is (`get_facts`); today it is what the policy file says.
 - [ ] One lab topology that mixes the platforms, in place of one folder per vendor under
-      `lab/`. `lab/mixed/` has a policy and a link for two routers on two hypervisors, and
-      no topology file.
+      `lab/`. `lab/mixed/` has a policy for two routers of your own, and no topology
+      file.
 - [ ] The README's walk-through and the bastion installer still speak of junos-mcp-server
       first; `holddown init` now writes a policy for multivendor-netconf-mcp.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
