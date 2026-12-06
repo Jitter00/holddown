@@ -67,6 +67,13 @@ def test_each_router_has_the_adapter_of_its_platform(tmp_path):
         policy.adapter      # noqa: B018  there is no one adapter to ask for
 
 
+def test_the_lab_policy_loads():
+    policy = pol.load(pol.Path(__file__).parents[1] / "lab" / "mixed" / "policy.yaml")
+    assert {r: a.platform.name for r, a in policy.platforms.items()} == {
+        "vsrx1": "junos", "xe1": "iosxe"}
+    assert policy.default is None and policy.scope == "netconf_mcp"
+
+
 def test_a_policy_with_an_adapter_reads_as_before():
     policy = pol.load(pol.Path(__file__).parents[1] / "lab" / "ceos" / "policy.yaml")
     assert policy.adapter is policy.adapter_for("eos1") is policy.adapter_for("not-listed")

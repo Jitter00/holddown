@@ -1,0 +1,5 @@
+{
+  "vsrx1": {"host": "192.0.2.11", "platform": "junos", "username": "holddown"},
+  "xe1": {"host": "192.0.2.21", "platform": "iosxe", "username": "holddown", "password": "holddown-lab",
+          "host_key_check": false}
+}

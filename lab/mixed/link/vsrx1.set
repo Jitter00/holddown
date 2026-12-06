@@ -1,0 +1,15 @@
+set interfaces ge-0/0/1 description "to xe1, routed through the lab host"
+set interfaces ge-0/0/1 unit 0 family inet address 10.0.12.2/30
+set security zones security-zone lab interfaces ge-0/0/1.0 host-inbound-traffic system-services ping
+set security zones security-zone lab interfaces ge-0/0/1.0 host-inbound-traffic protocols bgp
+set routing-options static route 192.168.15.21/32 next-hop 10.0.12.1
+set protocols bgp group XE type external
+set protocols bgp group XE description "xe1 in CML, two hops away through the lab host"
+set protocols bgp group XE multihop ttl 2
+set protocols bgp group XE local-address 10.0.12.2
+set protocols bgp group XE family inet unicast loops 2
+set protocols bgp group XE export EXPORT-LO0
+set protocols bgp group XE peer-as 65001
+set protocols bgp group XE local-as 65101
+set protocols bgp group XE local-as no-prepend-global-as
+set protocols bgp group XE neighbor 192.168.15.21

@@ -121,6 +121,7 @@ The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md))
 ([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, Arista cEOS
 ([`lab/ceos/`](lab/ceos/README.md)) in containerlab, and Junos over NETCONF
 ([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
+[`lab/mixed/`](lab/mixed/README.md) puts a Junos and an IOS XE router behind one proxy.
 
 ## Use
 
@@ -392,7 +393,8 @@ each router its platform:
 - A policy with `upstream.adapter` can also give single routers another of the server's
   platforms, with the same `{platform: ...}` entry; every other router has the adapter's.
 
-Routers behind two different servers still need two proxies.
+Routers behind two different servers still need two proxies. [`lab/mixed/`](lab/mixed/README.md)
+has a policy of this kind and what it did on a Junos and an IOS XE router.
 
 ## Inventory: device facts from a source of truth
 
