@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/Jitter00/holddown/compare/v0.19.0...v0.20.0) (2026-12-06)
+
+
+### Features
+
+* a platform per router, so one proxy guards routers of more than one kind ([#41](https://github.com/Jitter00/holddown/issues/41)) ([ef89a3d](https://github.com/Jitter00/holddown/commit/ef89a3ddd7a51402a6e18a62df45c95c53f23e25))
+
 ## [0.19.0](https://github.com/Jitter00/holddown/compare/v0.18.0...v0.19.0) (2026-12-06)
 
 
