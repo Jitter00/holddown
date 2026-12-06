@@ -1,0 +1,37 @@
+# Holddown policy for a network of more than one kind of router behind one server: here a
+# Junos router and an IOS XE router. Paths are relative to the repository root, so start
+# the proxy there:  HOLDDOWN_POLICY=lab/mixed/policy.yaml holddown proxy
+
+# `server` in place of `adapter`: the server is named alone, and each router has its
+# platform under `devices`.
+upstream:
+  server: netconf_mcp
+  command: uvx
+  args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, lab/mixed/devices.json]
+
+# Platform and environment label per router. `env` is production when it is left out. A
+# router not listed here has no platform: a command, commit or confirm for it is refused.
+devices:
+  vsrx1: {platform: junos, env: production}
+  xe1: {platform: iosxe, env: production}
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config, get_facts, get_state]
+  command: [execute_command, execute_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+  # platforms:
+  #   junos: {allow_prefixes: [show, ping]}   # a platform's own list, in place of the one above
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15

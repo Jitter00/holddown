@@ -1,7 +1,7 @@
 """Junos, through Juniper's junos-mcp-server."""
 import re
 
-from . import ADDRESS, Adapter, expectations
+from . import ADDRESS, Platform, Server, expectations
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
 # Lockout is everything that decides who can reach and log in to the router: the management
@@ -138,46 +138,29 @@ def bgp_states(text):
     return states
 
 
-ADAPTER = Adapter(
-    name="junos",
+SERVER = Server(
+    name="junos_mcp_server",
     router="router_name",
     routers="router_names",
     command="command",
     config="config_text",
     format="config_format",
-    comment="commit_comment",
     dry_run="dry_run",
     timer="confirm_timeout_mins",
     timer_seconds=60,
     timer_example=5,
-    dry_run_ok="Dry run: commit check passed",
     commit_ok="Configuration successfully loaded and committed",
     confirm_ok="Pending commit on",
     failure_prefixes=("Error", "Failed", "Connection error", "An error occurred", "Router "),
     diff_of=diff_of,
     committed_diff=committed_diff,
-    # A 1-minute `commit confirmed` rolled back up to 109 seconds after the commit on a
-    # lab vSRX.
-    rollback_grace=75,
     no_change=("No configuration changes detected",),
-    bgp_command="show bgp summary",
-    bgp_states=bgp_states,
-    bgp_expect=bgp_expect,
-    findings=findings,
-    command_banned=(),
     # junos-mcp-server runs a command through PyEZ's cli(), a NETCONF call. The router
     # honours `display` and `compare` there and drops every other pipe stage, with what
     # follows it, without a word: `show bgp summary | match Establ` returned all of it on
     # a vSRX. So only those two are let through, written in full (Junos takes
     # abbreviations: "| s" is save).
     pipes=("display", "compare"),
-    command_refusal=("Only 'show' commands may be run. Operational commands that change "
-                     "state (clear, request, restart, ...) are not allowed. After a | only "
-                     "display and compare may follow, written in full and without a "
-                     "backslash: the router ignores any other pipe (match, except, count, "
-                     "...) on this path, so filter the output yourself."),
-    example_check="show bgp summary",
-    config_problem=lambda text: "",
     tools={
         "hidden": ["execute_junos_pfe_command", "render_and_apply_j2_template"],
         "read": ["get_router_list", "get_junos_config", "junos_config_diff",
@@ -186,11 +169,33 @@ ADAPTER = Adapter(
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
     },
-    allow_prefixes=("show",),
     upstream=("junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"),
     upstream_hint=(
         "  # cwd: /path/to/junos-mcp-server\n"
         "  # env:\n"
         '  #   JUNOS_LEGACY_PENDING_DETECTION: "1"   # Junos 20.4 with a patched '
         "junos-mcp-server\n"),
+    platforms={"junos": "junos"},
+)
+
+PLATFORM = Platform(
+    name="junos",
+    comment="commit_comment",
+    dry_run_ok="Dry run: commit check passed",
+    # A 1-minute `commit confirmed` rolled back up to 109 seconds after the commit on a
+    # lab vSRX.
+    rollback_grace=75,
+    bgp_command="show bgp summary",
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
+    findings=findings,
+    command_banned=(),
+    command_refusal=("Only 'show' commands may be run. Operational commands that change "
+                     "state (clear, request, restart, ...) are not allowed. After a | only "
+                     "display and compare may follow, written in full and without a "
+                     "backslash: the router ignores any other pipe (match, except, count, "
+                     "...) on this path, so filter the output yourself."),
+    example_check="show bgp summary",
+    config_problem=lambda text: "",
+    allow_prefixes=("show",),
 )

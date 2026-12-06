@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "network": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/mixed/policy.yaml"}
+    }
+  }
+}

@@ -2,7 +2,14 @@
 
 decide() is a pure function of the call, the policy, the session state and the clock. It never
 talks to a router or to a model. What differs per upstream server (argument names, reply
-texts, the diff classifier) comes from the policy's adapter: see holddown.adapters.
+texts) comes from the policy's server, and what differs per kind of router (the diff
+classifier, the command rules) from the platform the policy gives each router: see
+holddown.adapters.
+
+A policy says which platform a router is in one of two ways. `upstream.adapter` names one
+adapter for every router. `upstream.server` names the server alone, and then each router
+has its platform under `devices`; a router that is not listed there has none, and nothing
+but a read is forwarded for it.
 """
 import hashlib
 import json
@@ -33,8 +40,8 @@ class Verdict:
 @dataclass
 class Policy:
     upstream: dict
-    adapter: adapters.Adapter
-    devices: dict
+    server: adapters.Server
+    devices: dict                 # router -> environment label, from the policy file
     hidden: set
     read: set
     command: set
@@ -53,6 +60,46 @@ class Policy:
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     notify: nt.Notifier | None = None          # where a person is told of a few events
     raw: dict = field(default_factory=dict, repr=False)
+    # The adapter of every router that `devices` gives no platform: the one a policy names
+    # with `upstream.adapter`. None in a policy with `upstream.server`.
+    default: adapters.Adapter | None = None
+    platforms: dict = field(default_factory=dict)      # router -> its adapter, from `devices`
+    # platform name -> allow_prefixes, where `commands.platforms` gives it its own
+    platform_prefixes: dict = field(default_factory=dict)
+
+    @property
+    def adapter(self):
+        """The one adapter of a policy that has `upstream.adapter`."""
+        if self.default is None:
+            raise AttributeError("this policy has a platform per router: use adapter_for()")
+        return self.default
+
+    def adapter_for(self, router):
+        """The adapter for a router, or None when the policy does not say what it is."""
+        return self.platforms.get(router, self.default) if isinstance(router, str) \
+            else self.default
+
+    def adapters(self):
+        """Every adapter this policy can give a router, by platform name."""
+        found = {a.platform.name: a for a in self.platforms.values()}
+        if self.default is not None:
+            found.setdefault(self.default.platform.name, self.default)
+        return found
+
+    def prefixes(self, adapter):
+        return self.platform_prefixes.get(adapter.platform.name, self.allow_prefixes)
+
+    def grace(self, router):
+        """Seconds after a timer before the router is looked at; None for a router that is
+        not this policy's to look at."""
+        adapter = self.adapter_for(router)
+        return adapter.rollback_grace if adapter else None
+
+    @property
+    def scope(self):
+        """What keeps this policy's records on disk apart from another's. Policies for one
+        server with a platform per router share theirs."""
+        return self.default.name if self.default else self.server.name
 
     def label(self, router):
         """production unless something says otherwise. With an inventory, only the
@@ -91,24 +138,79 @@ def signers_path(policy_path, configured=None):
     return beside if beside.exists() else config_dir() / "allowed_signers"
 
 
+def _upstream(up):
+    """(server, default adapter) of a policy's `upstream` section."""
+    if "server" in up and "adapter" in up:
+        raise SystemExit("holddown: the policy's upstream has both `server` and `adapter`. "
+                         "Give `adapter` for one platform, or `server` and a platform for "
+                         "each router under `devices`.")
+    if "server" in up:
+        return adapters.server(str(up["server"])), None
+    default = adapters.get(str(up.get("adapter", "junos")))
+    return default.server, default
+
+
+def _platform(server, name, where):
+    if server.platform(name) is None:
+        raise SystemExit(f"holddown: {where}: the server {server.name} has no platform "
+                         f"'{name}' (it has: {', '.join(server.platforms)}).")
+    return server.platform(name)
+
+
+def _devices(listed, server, default):
+    """({router: label}, {router: adapter}) from the `devices` section. An entry is a label,
+    or `{platform: ..., env: ...}`; `env` is production when it is left out."""
+    labels, platforms = {}, {}
+    made = {default.platform.name: default} if default else {}     # one adapter a platform
+    for router, entry in listed.items():
+        router = str(router)
+        if not isinstance(entry, dict):
+            if default is None:
+                raise SystemExit(
+                    f"holddown: devices: {router} has no platform. With `upstream.server` "
+                    f"every router is listed as `{router}: {{platform: ..., env: ...}}` "
+                    f"(platforms: {', '.join(server.platforms)}).")
+            labels[router] = entry
+            continue
+        extra = sorted(set(entry) - {"platform", "env"})
+        if extra:
+            raise SystemExit(f"holddown: devices: {router} has {', '.join(extra)}; an entry "
+                             f"takes `platform` and `env`.")
+        labels[router] = entry.get("env", "production")
+        if "platform" in entry:
+            platform = _platform(server, str(entry["platform"]), f"devices: {router}")
+            platforms[router] = made.setdefault(
+                platform.name, adapters.Adapter(platform.name, server, platform))
+        elif default is None:
+            raise SystemExit(f"holddown: devices: {router} has no platform "
+                             f"(platforms: {', '.join(server.platforms)}).")
+    return labels, platforms
+
+
 def load(path=None):
     path = Path(path).expanduser() if path else default_path()
     if not path.exists():
         raise SystemExit(f"holddown: no policy at {path}. Run `holddown init` to create one.")
     raw = yaml.safe_load(path.read_text())
+    server, default = _upstream(raw["upstream"])
+    labels, platforms = _devices(raw.get("devices") or {}, server, default)
+    commands = raw.get("commands") or {}
+    own = {_platform(server, str(name), "commands: platforms").name:
+           tuple(p.lower() for p in (said or {}).get("allow_prefixes") or [])
+           for name, said in (commands.get("platforms") or {}).items()}
     tools, prod = raw["tools"], raw.get("production", {})
     approvals = raw.get("approvals") or {}
     signers = approvals.get("allowed_signers")
     return Policy(
         upstream=raw["upstream"],
-        adapter=adapters.get(raw["upstream"].get("adapter", "junos")),
-        devices=dict(raw.get("devices") or {}),
+        server=server,
+        devices=labels,
         hidden=set(tools.get("hidden") or []),
         read=set(tools.get("read") or []),
         command=set(tools.get("command") or []),
         commit=tools["commit"],
         confirm=tools["confirm"],
-        allow_prefixes=tuple(p.lower() for p in raw.get("commands", {}).get("allow_prefixes", [])),
+        allow_prefixes=tuple(p.lower() for p in commands.get("allow_prefixes") or []),
         deny_findings=set(prod.get("deny_findings") or []),
         allow_findings=set(prod.get("allow_findings") or []),
         allowed_signers=signers_path(path, signers),
@@ -121,6 +223,9 @@ def load(path=None):
         inventory=inv.load(raw.get("inventory")),
         notify=nt.load(raw.get("notify")),
         raw=raw,
+        default=default,
+        platforms=platforms,
+        platform_prefixes=own,
     )
 
 
@@ -164,8 +269,10 @@ def pipe_stages(text):
     return [stage.strip() for stage in stages[1:]]
 
 
-def command_allowed(policy, command):
-    adapter = policy.adapter
+def command_allowed(policy, command, adapter=None):
+    """Whether a command may be run on a router of this adapter's kind; without one, of
+    the policy's one adapter."""
+    adapter = adapter or policy.adapter
     command = command if isinstance(command, str) else ""
     # One line of plain characters. A carriage return ends the command on the router and
     # starts another one ("show version\rreload"), and a tab completes a word on its command line.
@@ -194,7 +301,7 @@ def command_allowed(policy, command):
                     word.lstrip('"').startswith("-")
                     and word.strip('"') not in adapter.pipes[first] for word in rest):
                 return False
-    return any(text == p or text.startswith(p + " ") for p in policy.allow_prefixes)
+    return any(text == p or text.startswith(p + " ") for p in policy.prefixes(adapter))
 
 
 def commit_differs(adapter, plan, committed, mgmt=()):
@@ -316,7 +423,7 @@ NEXT_DENIED = ("a person has to make it, on the router. Do not retry it, reword 
 
 def forecast(policy, router, findings):
     """What a commit of a change with these findings will meet, said at its dry run."""
-    a, label = policy.adapter, policy.label(router)
+    a, label = policy.adapter_for(router), policy.label(router)
     if label != "production":
         return f"Holddown: {router} is {label}, so this change can be committed as it is."
     what = ", ".join(findings) or "no change found"
@@ -341,15 +448,43 @@ def decide(policy, state, tool, args):
     if tool in policy.read:
         return Verdict("allow", "read")
     if tool in policy.command:
-        if command_allowed(policy, args.get(policy.adapter.command)):
-            return Verdict("allow", "show-command")
-        return Verdict("deny", "command-not-allowed", policy.adapter.command_refusal
-                       + " A command is one line of plain ASCII text.")
-    if tool == policy.confirm:
-        return _confirm(policy, state, args)
-    if tool == policy.commit:
-        return _commit(policy, state, args)
+        return _command(policy, args)
+    if tool in (policy.confirm, policy.commit):
+        router = args.get(policy.server.router, "")
+        if policy.adapter_for(router) is None:
+            return _unknown(policy, [str(router)] if router else [])
+        return (_confirm if tool == policy.confirm else _commit)(policy, state, args)
     return Verdict("deny", "unknown-tool", f"{tool} is not in the Holddown catalogue.")
+
+
+def _unknown(policy, routers):
+    """The refusal for a router whose platform the policy does not give. Without it there
+    is no telling which rules read its commands and its diffs, and a guess could be the
+    wrong classifier."""
+    what = (f"what kind of router {', '.join(routers)} is" if routers
+            else "which router this call is for (it names none)")
+    return Verdict("deny", "unknown-platform",
+                   f"Holddown's policy does not say {what}, so the call cannot be judged. "
+                   f"The routers it lists: {', '.join(sorted(policy.platforms)) or 'none'}. "
+                   f"Do not retry it; a person has to add the router, with its platform, "
+                   f"to the policy file.",
+                   policy.label(routers[0]) if len(routers) == 1 else "")
+
+
+def _command(policy, args):
+    """A command is judged by the rules of each router it is for, and has to pass them all."""
+    command, routers = args.get(policy.server.command), routers_of(policy.server, args)
+    named = {router: policy.adapter_for(router) for router in routers} or {"": policy.default}
+    strangers = [router for router, adapter in named.items() if adapter is None]
+    if strangers:
+        return _unknown(policy, [router for router in strangers if router])
+    for router, adapter in named.items():
+        if not command_allowed(policy, command, adapter):
+            where = "" if policy.default is adapter else \
+                f"{router} is {adapter.platform.name}. "
+            return Verdict("deny", "command-not-allowed", where + adapter.command_refusal
+                           + " A command is one line of plain ASCII text.")
+    return Verdict("allow", "show-command")
 
 
 def _whose(user):
@@ -357,8 +492,8 @@ def _whose(user):
 
 
 def _confirm(policy, state, args):
-    a = policy.adapter
-    router = args.get(a.router, "")
+    router = args.get(policy.server.router, "")
+    a = policy.adapter_for(router)
     label = policy.label(router)
     pending = state.pending.get(router)
     if label != "production":
@@ -399,8 +534,8 @@ def _confirm(policy, state, args):
 
 
 def _commit(policy, state, args):
-    a = policy.adapter
-    router = args.get(a.router, "")
+    router = args.get(policy.server.router, "")
+    a = policy.adapter_for(router)
     label = policy.label(router)
     digest = change_hash(a, router, args)
     problem = mistyped(a, args) or a.config_problem(args.get(a.config) or "")

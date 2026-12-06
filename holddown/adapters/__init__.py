@@ -1,19 +1,83 @@
-"""Adapters: everything Holddown has to know about one upstream MCP server.
+"""Adapters: everything Holddown has to know about one upstream MCP server and the routers
+behind it.
 
-The rules in holddown.policy are the same for every vendor. An adapter supplies what differs:
-the names of the upstream's arguments, how its replies read, how a device diff is classified,
-and the defaults `holddown init` writes. The policy picks one with `upstream.adapter`.
+The rules in holddown.policy are the same for every vendor. What differs comes in two parts.
+A Server is the dialect of one MCP server: the names of its arguments and how its replies
+read. A Platform is one kind of router as that server shows it: how a device diff is
+classified, which commands are refused, how its BGP sessions read. A server can have several
+platforms (multivendor-netconf-mcp serves IOS XE, IOS XR, Junos and EOS), and the policy
+names one per router. The same router software behind another server is another Platform:
+the classifier reads the diff as the server prints it.
+
+An Adapter is the two together, for one router: what the rules are given. The names in
+ADAPTERS are the older way to choose one, `upstream.adapter` in a policy that has one
+platform for all its routers.
 """
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 
-NAMES = ("junos", "srlinux", "ios", "iosxe", "iosxr", "junos_netconf", "eos")
+# The older adapter names: (server, platform).
+ADAPTERS = {
+    "junos": ("junos_mcp_server", "junos"),
+    "srlinux": ("holddown_srlinux_mcp", "srlinux"),
+    "ios": ("holddown_ios_mcp", "ios"),
+    "iosxe": ("netconf_mcp", "iosxe"),
+    "iosxr": ("netconf_mcp", "iosxr"),
+    "junos_netconf": ("netconf_mcp", "junos"),
+    "eos": ("netconf_mcp", "eos"),
+}
+NAMES = tuple(ADAPTERS)
+# The module that holds each server.
+SERVERS = {
+    "netconf_mcp": "iosxe",
+    "junos_mcp_server": "junos",
+    "holddown_ios_mcp": "ios",
+    "holddown_srlinux_mcp": "srlinux",
+}
 
 
 @dataclass(frozen=True)
-class Adapter:
+class Platform:
+    name: str
+    # How the text of a successful dry-run reply starts.
+    dry_run_ok: str
+    # The findings in a device diff. findings() takes the diff and, optionally, the names
+    # of the router's management interfaces as an inventory gives them; without them the
+    # platform falls back on its own idea of which interface that is.
+    findings: Callable[..., tuple]
+    # Commands: text that is never allowed, and what to tell the agent on a refusal.
+    command_banned: tuple
+    command_refusal: str
+    example_check: str
+    # Why this config text cannot be judged by its diff alone ("" when it can).
+    config_problem: Callable[[str], str]
+    # The default for `commands.allow_prefixes`, which `holddown init` writes.
+    allow_prefixes: tuple
+    # The argument that takes a commit comment, where the upstream has one. Holddown adds
+    # its own tag there, so the router's commit log points back to the audit log.
+    comment: str | None = None
+    # Seconds after a timer ran out before the router is asked whether it rolled back.
+    rollback_grace: int = 30
+    # The BGP sessions of a router, read by the proxy before a commit and before a confirm.
+    # bgp_command is the show command, bgp_states turns its output into {neighbour: True
+    # when Established} (None when it cannot be read), and bgp_expect turns a diff into
+    # what the change does to each neighbour it touches (see expectations()) and whether
+    # it takes down sessions it does not name. No command: no such check.
+    bgp_command: str = ""
+    bgp_states: Callable[[str], dict | None] | None = None
+    bgp_expect: Callable[[str], tuple] | None = None
+    # Keywords that make a show command write, clear or disturb something. Refused in full
+    # and cut short.
+    command_keywords: tuple = ()
+    # The server's tools as `holddown init` lists them for a policy with this platform
+    # alone, where that is not all of the server's.
+    tools: dict | None = None
+
+
+@dataclass(frozen=True)
+class Server:
     name: str
     # Argument names of the upstream's tools.
     router: str
@@ -26,33 +90,21 @@ class Adapter:
     timer_seconds: int            # seconds in one unit of `timer`
     timer_example: int
     # How the text of a successful reply starts, and how a failed one does.
-    dry_run_ok: str
     commit_ok: str
     confirm_ok: str
     failure_prefixes: tuple
-    # The device diff inside a dry-run reply, and the findings in that diff. findings() takes
-    # the diff and, optionally, the names of the router's management interfaces as an
-    # inventory gives them; without them the adapter falls back on its own idea of which
-    # interface that is.
+    # The device diff inside a dry-run reply.
     diff_of: Callable[[str], str]
-    findings: Callable[..., tuple]
-    # Commands: text that is never allowed, and what to tell the agent on a refusal.
-    command_banned: tuple
-    command_refusal: str
-    example_check: str
-    # Why this config text cannot be judged by its diff alone ("" when it can).
-    config_problem: Callable[[str], str]
     # Defaults for `holddown init`.
     tools: dict
-    allow_prefixes: tuple
     upstream: tuple
     upstream_hint: str
-    # The argument that takes a commit comment, where the upstream has one. Holddown adds
-    # its own tag there, so the router's commit log points back to the audit log.
-    comment: str | None = None
+    # Its platforms: the name a policy uses, and the module that holds each.
+    platforms: dict
     # The words that may follow a | in a command, written in full. None: the upstream's
-    # commands have no pipe that this adapter lets through (see command_banned). A dict
-    # gives, for each of those words, the options (words starting with a dash) it may take.
+    # commands have no pipe that Holddown lets through (see Platform.command_banned). A
+    # dict gives, for each of those words, the options (words starting with a dash) it may
+    # take.
     pipes: tuple | dict | None = None
     # The change list inside the reply to a commit, or None when the reply has none. The
     # proxy compares it with the diff of the dry run.
@@ -62,26 +114,39 @@ class Adapter:
     # the two lists can differ line by line for one and the same change. They are then
     # compared by their findings.
     predicted_diff: bool = False
-    # Seconds after a timer ran out before the router is asked whether it rolled back.
-    rollback_grace: int = 30
     # How a dry-run reply starts when the upstream found nothing to change, where that is
     # not a reply of the dry_run_ok kind with an empty diff.
     no_change: tuple = ()
-    # The BGP sessions of a router, read by the proxy before a commit and before a confirm.
-    # bgp_command is the show command, bgp_states turns its output into {neighbour: True
-    # when Established} (None when it cannot be read), and bgp_expect turns a diff into
-    # what the change does to each neighbour it touches (see expectations()) and whether
-    # it takes down sessions it does not name. No command: no such check.
-    bgp_command: str = ""
-    bgp_states: Callable[[str], dict | None] | None = None
-    bgp_expect: Callable[[str], tuple] | None = None
-    # Keywords that make a show command write, clear or disturb something. Refused in full
-    # and cut short.
-    command_keywords: tuple = ()
     # For a command tool that takes a list of routers: its reply as {router: that router's
     # output, or None where the reply does not say}. Without it the reply is one answer
     # for every router named.
     batch_results: Callable[[str], dict] | None = None
+
+    def platform(self, name):
+        """One of this server's platforms, or None when it has none of that name."""
+        module = self.platforms.get(name)
+        return import_module(f"{__name__}.{module}").PLATFORM if module else None
+
+
+@dataclass(frozen=True)
+class Adapter:
+    """A platform and its server, for one router. A field of either reads as its own:
+    `a.findings`, `a.timer`."""
+    name: str                     # the older adapter name where the policy gave one, else
+    server: Server                # the platform's
+    platform: Platform
+
+    @property
+    def tools(self):
+        return self.platform.tools or self.server.tools
+
+    def __getattr__(self, field):
+        if field in ("server", "platform") or field.startswith("__"):
+            raise AttributeError(field)
+        try:
+            return getattr(self.platform, field)
+        except AttributeError:
+            return getattr(self.server, field)
 
 
 ADDRESS = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$")
@@ -109,7 +174,15 @@ def expectations(touches):
     return expect
 
 
+def server(name):
+    if name not in SERVERS:
+        raise SystemExit(f"holddown: unknown server '{name}' (known: {', '.join(SERVERS)})")
+    return import_module(f"{__name__}.{SERVERS[name]}").SERVER
+
+
 def get(name):
-    if name not in NAMES:
+    """The adapter of an older adapter name."""
+    if name not in ADAPTERS:
         raise SystemExit(f"holddown: unknown adapter '{name}' (known: {', '.join(NAMES)})")
-    return import_module(f"{__name__}.{name}").ADAPTER
+    which, platform = ADAPTERS[name]
+    return Adapter(name, server(which), server(which).platform(platform))
