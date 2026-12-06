@@ -44,7 +44,7 @@ host that is the agent's only route to the network, which is what makes the rule
     holddown init --adapter <adapter> --lab <lab-router>
 
 `holddown init` writes `~/.config/holddown/policy.yaml` for one of the adapters under
-[Vendors](#vendors) (`junos` when none is named). Edit it: the command that starts the upstream
+[Vendors](#vendors) (`junos_netconf` when none is named). Edit it: the command that starts the upstream
 server, and which routers are `lab`. Every router not listed is treated as production.
 
 The policy `init` writes starts the upstream server with the device list
@@ -52,7 +52,7 @@ The policy `init` writes starts the upstream server with the device list
 the format that server reads, or name another file. With `--upstream` you give the whole
 command yourself:
 
-    holddown init --lab <lab-router> --upstream <command that starts junos-mcp-server>
+    holddown init --adapter junos --lab <lab-router> --upstream <command that starts junos-mcp-server>
 
 Register the proxy with your MCP client in place of the upstream server itself:
 
@@ -121,6 +121,7 @@ The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md))
 ([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, Arista cEOS
 ([`lab/ceos/`](lab/ceos/README.md)) in containerlab, and Junos over NETCONF
 ([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
+[`lab/mixed/`](lab/mixed/README.md) puts a Junos and an IOS XE router behind one proxy.
 
 ## Use
 
@@ -293,18 +294,21 @@ its rollback works and how the platform behaved: [srlinux](docs/srlinux.md),
 [ios](docs/ios.md), [iosxe](docs/iosxe.md), [iosxr](docs/iosxr.md),
 [junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md).
 
-What Holddown knows about one upstream server is an adapter (`holddown/adapters/`): the names
-of its arguments, how its replies read, how the device's diff is classified into findings, and
-which commands are never allowed. The policy names it with `upstream.adapter`.
+What Holddown knows about an upstream server and the routers behind it is in
+`holddown/adapters/`, in two parts. A server is the names of an MCP server's arguments and how
+its replies read. A platform is one kind of router as that server shows it: how its diff is
+classified into findings, which commands are never allowed, how its BGP sessions read. An
+adapter is one server with one platform, and a policy for routers of one kind names it with
+`upstream.adapter`.
 
 | Adapter | Upstream server | Rollback |
 |---|---|---|
-| `junos` (default) | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
+| `junos` | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
 | `srlinux` | `holddown-srlinux-mcp`, which comes with Holddown | `commit confirmed`, in seconds |
 | `ios` | `holddown-ios-mcp`, which comes with Holddown | `configure terminal revert timer`, in minutes |
 | `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
-| `junos_netconf` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
+| `junos_netconf` (default) | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
 | `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
 
 Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
@@ -327,10 +331,11 @@ starts one as its own process and guards it through the `srlinux` or `ios` adapt
 applies any rules. Connected to an agent directly, it commits whatever it is given. [docs/srlinux.md](docs/srlinux.md) and [docs/ios.md](docs/ios.md) say what each takes in
 `devices.json` and how it behaves.
 
-`junos_netconf` is a second adapter for Junos. With it the change list is not the text of
-`show | compare` but the configuration compared as XML, one line per leaf with its path,
-as for IOS XE and IOS XR; a change may be XML or set commands. See
-[docs/junos-netconf.md](docs/junos-netconf.md).
+There are two adapters for Junos. With `junos_netconf`, the default, the change list is the
+configuration compared as XML, one line per leaf with its path, as for IOS XE and IOS XR; a
+change may be XML or set commands. See [docs/junos-netconf.md](docs/junos-netconf.md). `junos`
+is for those who run Juniper's own junos-mcp-server: there the change list is the text of
+`show | compare`, and the findings are read from that text.
 
 The Cisco adapters differ in how a change is written and checked:
 
@@ -348,6 +353,48 @@ The Cisco adapters differ in how a change is written and checked:
 models. EOS has no confirmed commit over NETCONF, so the timer is a job the server sets in the
 switch's own scheduler, in the same commit as the change: the switch still rolls back by
 itself. See [docs/eos.md](docs/eos.md).
+
+### Routers of more than one kind behind one server
+
+multivendor-netconf-mcp serves IOS XE, IOS XR, Junos and EOS from one device list, so one
+proxy can guard a network that mixes them. Name the server in place of an adapter, and give
+each router its platform:
+
+    upstream:
+      server: netconf_mcp
+      command: uvx
+      args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, devices.json]
+    devices:
+      edge1: {platform: iosxe, env: production}
+      edge2: {platform: junos, env: lab}
+    commands:
+      allow_prefixes: [show]
+      platforms:
+        junos: {allow_prefixes: [show, ping]}    # optional: a platform's own list
+
+| `server` | Platforms |
+|---|---|
+| `netconf_mcp` | `iosxe`, `iosxr`, `junos`, `eos` |
+| `junos_mcp_server` | `junos` |
+| `holddown_ios_mcp` | `ios` |
+| `holddown_srlinux_mcp` | `srlinux` |
+
+- **Each router is judged by its own platform**: its diff classifier, its command rules, its
+  BGP check, and how long it is given to roll back. A command sent to several routers has
+  to pass the rules of each.
+- **A router that is not listed has no platform**, and a command, commit or confirm for it
+  is refused (`unknown-platform`). Holddown does not guess: the wrong platform would read a
+  diff with the wrong classifier. Reads are still forwarded. `env` is `production` when it
+  is left out.
+- **The platform comes from the policy file**, also where an inventory gives the
+  environment and the management interfaces.
+- **Policies of this kind for one server share their records** of unconfirmed commits, dry
+  runs and approval requests. A policy with `upstream.adapter` keeps its own, as before.
+- A policy with `upstream.adapter` can also give single routers another of the server's
+  platforms, with the same `{platform: ...}` entry; every other router has the adapter's.
+
+Routers behind two different servers still need two proxies. [`lab/mixed/`](lab/mixed/README.md)
+has a policy of this kind and what it did on a Junos and an IOS XE router.
 
 ## Inventory: device facts from a source of truth
 

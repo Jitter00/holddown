@@ -127,8 +127,20 @@ already listed further down, this names its section and the item stays there.
 - [ ] The IOS XE watchdog dies with its machine. A rollback the router itself holds (an
       EEM applet or `configure replace` armed on the router) would not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
-- [ ] Several upstreams behind one proxy; today a proxy guards one server, so two vendors
-      means two proxies.
+- [ ] Several upstreams behind one proxy; today a proxy guards one server. Routers of
+      several platforms behind one server share a proxy (`upstream.server`); two servers
+      still means two proxies.
+- [ ] A policy with a platform per router was run on 2026-12-06 against a vSRX (Junos 20.4)
+      and a Catalyst 8000V (IOS XE 17.13) behind one multivendor-netconf-mcp, with an eBGP
+      session between the two. Not run there: an approval, IOS XR and EOS in the same
+      policy, and a BGP change that the far router's sessions are checked for.
+- [ ] Take a router's platform from the inventory, and check it against what the router
+      says it is (`get_facts`); today it is what the policy file says.
+- [ ] One lab topology that mixes the platforms, in place of one folder per vendor under
+      `lab/`. `lab/mixed/` has a policy and a link for two routers on two hypervisors, and
+      no topology file.
+- [ ] The README's walk-through and the bastion installer still speak of junos-mcp-server
+      first; `holddown init` now writes a policy for multivendor-netconf-mcp.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
       that Holddown is not only guarding this repository's own lab server there.
 - [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with

@@ -121,9 +121,9 @@ def bgp_expect(diff):
     return expectations(touches), wide
 
 
-ADAPTER = dataclasses.replace(
-    iosxe.ADAPTER,
-    name="junos_netconf",
+PLATFORM = dataclasses.replace(
+    iosxe.PLATFORM,
+    name="junos",
     comment="comment",
     findings=findings,
     # A 1-minute confirmed commit rolled back 64 seconds after the commit on a lab vSRX;
@@ -136,7 +136,6 @@ ADAPTER = dataclasses.replace(
     # no pipe at all and filters the output itself.
     command_banned=("|",),
     command_keywords=(),
-    pipes=None,
     command_refusal=("Only 'show' commands may be run, without a pipe. To filter the output "
                      "use the tool's include, exclude, head, tail and count arguments; for "
                      "the configuration use get_config (format, compare_rollback). "
@@ -147,7 +146,5 @@ ADAPTER = dataclasses.replace(
     # same whether it was written as XML or as set commands.
     config_problem=lambda text: "",
     # get_state is for the Cisco platforms: on Junos every show command has XML output.
-    tools={**iosxe.ADAPTER.tools, "read": ["get_router_list", "get_config", "get_facts"]},
-    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "~/.config/holddown/devices.json"),
+    tools={**iosxe.SERVER.tools, "read": ["get_router_list", "get_config", "get_facts"]},
 )

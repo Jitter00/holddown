@@ -3,7 +3,7 @@
 import re
 import xml.etree.ElementTree as ET
 
-from . import ADDRESS, Adapter, expectations
+from . import ADDRESS, Platform, Server, expectations
 from .ios import KEYWORDS, bgp_states
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
@@ -219,8 +219,8 @@ def batch_results(text):
     return found
 
 
-ADAPTER = Adapter(
-    name="iosxe",
+SERVER = Server(
+    name="netconf_mcp",
     router="router_name",
     routers="router_names",
     command="command",
@@ -230,18 +230,33 @@ ADAPTER = Adapter(
     timer="confirm_timeout_secs",
     timer_seconds=1,
     timer_example=120,
-    dry_run_ok="Dry run: validated by",
     commit_ok="Configuration committed on",
     confirm_ok="Commit confirmed on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
+    batch_results=batch_results,
+    tools={
+        "hidden": [],
+        "read": ["get_router_list", "get_config", "get_facts", "get_state"],
+        "command": ["execute_command", "execute_command_batch"],
+        "commit": "load_and_commit_config",
+        "confirm": "confirm_commit",
+    },
+    upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
+              "~/.config/holddown/devices.json"),
+    upstream_hint="",
+    platforms={"iosxe": "iosxe", "iosxr": "iosxr", "junos": "junos_netconf", "eos": "eos"},
+)
+
+PLATFORM = Platform(
+    name="iosxe",
+    dry_run_ok="Dry run: validated by",
     findings=findings,
     bgp_command="show ip bgp summary",
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_keywords=KEYWORDS,
-    batch_results=batch_results,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
                      "'| tee' and '| append' write files): to filter the output use the tool's "
                      "include, exclude, head, tail and count arguments. Commands that change state "
@@ -251,15 +266,5 @@ ADAPTER = Adapter(
                      "file, reset counters or disturb the router."),
     example_check="show ip bgp summary",
     config_problem=config_problem,
-    tools={
-        "hidden": [],
-        "read": ["get_router_list", "get_config", "get_facts", "get_state"],
-        "command": ["execute_command", "execute_command_batch"],
-        "commit": "load_and_commit_config",
-        "confirm": "confirm_commit",
-    },
     allow_prefixes=("show",),
-    upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "~/.config/holddown/devices.json"),
-    upstream_hint="",
 )

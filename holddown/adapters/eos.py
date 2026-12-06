@@ -117,8 +117,8 @@ def config_problem(text):
                              "an element of an OpenConfig model")
 
 
-ADAPTER = dataclasses.replace(
-    iosxe.ADAPTER,
+PLATFORM = dataclasses.replace(
+    iosxe.PLATFORM,
     name="eos",
     dry_run_ok="Dry run: accepted by",
     findings=findings,
@@ -142,6 +142,4 @@ ADAPTER = dataclasses.replace(
                      "cut short."),
     example_check="show ip bgp summary",
     config_problem=config_problem,
-    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "~/.config/holddown/devices.json"),
 )

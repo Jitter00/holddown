@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import Adapter, expectations
+from . import Platform, Server, expectations
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -108,8 +108,8 @@ def config_problem(text):
     return ""
 
 
-ADAPTER = Adapter(
-    name="srlinux",
+SERVER = Server(
+    name="holddown_srlinux_mcp",
     router="router_name",
     routers=None,
     command="command",
@@ -119,19 +119,10 @@ ADAPTER = Adapter(
     timer="confirm_timeout_secs",
     timer_seconds=1,
     timer_example=120,
-    dry_run_ok="Dry run: commit validate passed",
     commit_ok="Configuration committed on",
     confirm_ok="Commit confirmed on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
-    findings=findings,
-    # > and >> write the output to a file on the router. A single quote is refused because
-    # the router reads it as a quote and Holddown's reading of a command knows only ".
-    bgp_command=("info from state / network-instance * protocols bgp neighbor * "
-                 "session-state | as json"),
-    bgp_states=bgp_states,
-    bgp_expect=bgp_expect,
-    command_banned=(">", "'"),
     # The router hands grep its options as they are, so only ones that cannot name a file.
     # Not jq or yq: both read any file the login can (jq --rawfile, yq 'load(...)'), and
     # yq -s writes files.
@@ -143,6 +134,29 @@ ADAPTER = Adapter(
         "wc": ("--lines", "--words", "--chars", "--bytes", "--max-line-length"),
         "as": (), "filter": (), "more": (), "no-more": (),
     },
+    tools={
+        "hidden": [],
+        "read": ["get_router_list", "get_config"],
+        "command": ["execute_command"],
+        "commit": "load_and_commit_config",
+        "confirm": "confirm_commit",
+    },
+    upstream=("holddown-srlinux-mcp", "-f", "~/.config/holddown/devices.json"),
+    upstream_hint="",
+    platforms={"srlinux": "srlinux"},
+)
+
+PLATFORM = Platform(
+    name="srlinux",
+    dry_run_ok="Dry run: commit validate passed",
+    findings=findings,
+    # > and >> write the output to a file on the router. A single quote is refused because
+    # the router reads it as a quote and Holddown's reading of a command knows only ".
+    bgp_command=("info from state / network-instance * protocols bgp neighbor * "
+                 "session-state | as json"),
+    bgp_states=bgp_states,
+    bgp_expect=bgp_expect,
+    command_banned=(">", "'"),
     command_refusal=("Only 'show' and 'info' commands may be run, and their output may not "
                      "be redirected to a file. Commands that change state (tools, enter "
                      "candidate, ...) are not allowed. After a | only grep, head, tail, wc, "
@@ -151,14 +165,5 @@ ADAPTER = Adapter(
                      "read and write files on the router. Quote with \", not with '."),
     example_check="show network-instance default protocols bgp neighbor",
     config_problem=config_problem,
-    tools={
-        "hidden": [],
-        "read": ["get_router_list", "get_config"],
-        "command": ["execute_command"],
-        "commit": "load_and_commit_config",
-        "confirm": "confirm_commit",
-    },
     allow_prefixes=("show", "info"),
-    upstream=("holddown-srlinux-mcp", "-f", "~/.config/holddown/devices.json"),
-    upstream_hint="",
 )

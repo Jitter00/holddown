@@ -56,13 +56,14 @@ class Pending:
 
 
 class DiskPending(MutableMapping):
-    """The unconfirmed commits on one adapter's routers, kept on disk: one file per router
-    in the state directory, read again at every use.
+    """The unconfirmed commits on the routers of one scope (a policy's adapter, or its
+    server where it has a platform per router: Policy.scope), kept on disk: one file per
+    router in the state directory, read again at every use.
 
     In memory an unconfirmed commit is known to one agent connection. On disk it holds for
     all of them: a second engineer's agent cannot commit on top of it, a reconnect does not
     forget it, and when its timer runs out whichever proxy is running then looks at the
-    router. Proxies for other adapters share the directory and do not see these files.
+    router. Proxies of another scope share the directory and do not see these files.
     """
 
     def __init__(self, adapter):
@@ -121,7 +122,7 @@ class DiskPending(MutableMapping):
 
 
 class DiskRecords(MutableMapping):
-    """The dry-run plans or the approval requests of one person's agent on one adapter,
+    """The dry-run plans or the approval requests of one person's agent in one scope,
     kept on disk so that a dropped connection does not cost a new dry run and a new
     approval. Keyed by change hash; one file each.
 
@@ -213,7 +214,7 @@ def _read_pending(path):
 
 
 def list_pending():
-    """Every unconfirmed commit on record, whichever adapter's, as (router, Pending)."""
+    """Every unconfirmed commit on record, whichever scope's, as (router, Pending)."""
     found = []
     try:
         for path in sorted((state_dir() / "pending").glob("*.json")):
@@ -250,13 +251,20 @@ class Session:
     alerts: list = field(default_factory=list)     # what to tell the agent at its next call
     notices: list = field(default_factory=list)    # audit records a person may have to hear of
 
-    def expire(self, grace=0, now=None):
-        """Drop commits whose confirm timer ran out `grace` seconds ago or longer; return
-        them by router. Until then the commit stays pending: the router's rollback can
-        come late, and nothing else should be committed on top of it."""
+    def due(self, grace=0, now=None):
+        """The routers whose confirm timer ran out `grace` seconds ago or longer. `grace`
+        can be a function of the router; a router it gives None for is left alone, as one
+        that is another policy's to look at."""
         now = now or time.time()
-        due = [r for r, p in list(self.pending.items())
-               if p.deadline + grace <= now and p.look_at <= now]
+        after = grace if callable(grace) else lambda router: grace
+        return [r for r, p in list(self.pending.items())
+                if after(r) is not None and p.deadline + after(r) <= now and p.look_at <= now]
+
+    def expire(self, grace=0, now=None):
+        """Drop commits whose confirm timer ran out `grace` seconds ago or longer (see
+        due()); return them by router. Until then the commit stays pending: the router's
+        rollback can come late, and nothing else should be committed on top of it."""
+        due = self.due(grace, now)
         # pop() and not del: with the commits on disk, another proxy may take one first.
         taken = {router: self.pending.pop(router, None) for router in due}
         return {router: pending for router, pending in taken.items() if pending is not None}
@@ -281,7 +289,7 @@ RESERVE_WAIT = 15   # seconds to wait for a router that another call has reserve
 
 @contextlib.asynccontextmanager
 async def reserved(pending, router):
-    """Hold a router for one call of the commit tool, across every proxy of its adapter.
+    """Hold a router for one call of the commit tool, across every proxy of its scope.
 
     A commit is judged, forwarded and then put on record as unconfirmed. Without this, a
     second commit that arrives while the first is on its way to the router is judged

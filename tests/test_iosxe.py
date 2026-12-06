@@ -195,7 +195,7 @@ def test_a_batch_reply_is_read_per_router():
 def test_only_a_router_that_answered_a_batch_was_checked():
     from holddown import policy
     from holddown.adapters import iosxe
-    adapter = iosxe.ADAPTER
+    adapter = iosxe.SERVER
     args = {"router_names": ["xe1", "xe2", "xe4"], "command": "show ip bgp summary"}
     text = "=== xe1 ===\n10.0.2.2 4 65002\n\n=== xe2 ===\nError on xe2: refused"
     assert policy.answered(adapter, args, text) == ["xe1"]
