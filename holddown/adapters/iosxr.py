@@ -79,8 +79,8 @@ def config_problem(text):
                              "an element of a Cisco-IOS-XR-um-* model")
 
 
-ADAPTER = dataclasses.replace(
-    iosxe.ADAPTER,
+PLATFORM = dataclasses.replace(
+    iosxe.PLATFORM,
     name="iosxr",
     findings=findings,
     bgp_command="show bgp summary",
@@ -96,6 +96,4 @@ ADAPTER = dataclasses.replace(
                      "the router's disk every time it runs."),
     example_check="show bgp summary",
     config_problem=config_problem,
-    upstream=("uvx", "--from", iosxe.NETCONF_MCP, "multivendor-netconf-mcp", "-f",
-              "~/.config/holddown/devices.json"),
 )

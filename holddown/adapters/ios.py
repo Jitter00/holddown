@@ -2,7 +2,7 @@
 (holddown/servers/ios.py)."""
 import re
 
-from . import ADDRESS, Adapter, expectations
+from . import ADDRESS, Platform, Server, expectations
 
 
 def kw(word, least):
@@ -168,8 +168,8 @@ def config_problem(text):
     return ""
 
 
-ADAPTER = Adapter(
-    name="ios",
+SERVER = Server(
+    name="holddown_ios_mcp",
     router="router_name",
     routers=None,
     command="command",
@@ -179,12 +179,26 @@ ADAPTER = Adapter(
     timer="confirm_timeout_mins",
     timer_seconds=60,
     timer_example=2,
-    dry_run_ok="Dry run: changes worked out",
     commit_ok="Configuration committed on",
     confirm_ok="Commit confirmed on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
     predicted_diff=True,
+    tools={
+        "hidden": [],
+        "read": ["get_router_list", "get_config"],
+        "command": ["execute_command"],
+        "commit": "load_and_commit_config",
+        "confirm": "confirm_commit",
+    },
+    upstream=("holddown-ios-mcp", "-f", "~/.config/holddown/devices.json"),
+    upstream_hint="",
+    platforms={"ios": "ios"},
+)
+
+PLATFORM = Platform(
+    name="ios",
+    dry_run_ok="Dry run: changes worked out",
     bgp_command="show ip bgp summary",
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
@@ -199,14 +213,5 @@ ADAPTER = Adapter(
                      "file, reset counters or disturb the router."),
     example_check="show ip bgp summary",
     config_problem=config_problem,
-    tools={
-        "hidden": [],
-        "read": ["get_router_list", "get_config"],
-        "command": ["execute_command"],
-        "commit": "load_and_commit_config",
-        "confirm": "confirm_commit",
-    },
     allow_prefixes=("show",),
-    upstream=("holddown-ios-mcp", "-f", "~/.config/holddown/devices.json"),
-    upstream_hint="",
 )

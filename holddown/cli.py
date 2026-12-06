@@ -19,9 +19,11 @@ TEMPLATE = """\
 # Holddown policy. Rules are fixed in the code; this file holds the facts they use.
 
 # The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
-# (junos: Juniper's junos-mcp-server; srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp,
-# both installed with Holddown; iosxe, iosxr, junos_netconf and eos:
-# multivendor-netconf-mcp, https://github.com/Jitter00/multivendor-netconf-mcp).
+# (iosxe, iosxr, junos_netconf and eos: multivendor-netconf-mcp,
+# https://github.com/Jitter00/multivendor-netconf-mcp; junos: Juniper's junos-mcp-server;
+# srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown).
+# For routers of more than one kind behind one server, give `server:` in place of
+# `adapter:` and a platform for each router (see "Vendors" in the README).
 upstream:
   adapter: {adapter}
   command: {command}
@@ -320,8 +322,9 @@ def main():
                    help="command that starts the MCP server to guard (must come last)")
     p.add_argument("--lab", action="append", default=[], metavar="ROUTER",
                    help="router to label lab (repeatable); all others are production")
-    p.add_argument("--adapter", choices=adapters.NAMES, default="junos",
-                   help="which upstream server the policy is for (default: junos)")
+    p.add_argument("--adapter", choices=adapters.NAMES, default="junos_netconf",
+                   help="which upstream server and platform the policy is for (default: "
+                        "junos_netconf, Junos through multivendor-netconf-mcp)")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)
     sub.add_parser("pending", help="changes waiting for approval").set_defaults(fn=cmd_pending)

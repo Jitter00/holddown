@@ -141,7 +141,7 @@ async def rolled_back(upstream, policy, session, router, pending):
     the router could not be asked and it will be tried again. Another commit
     on a router can confirm a pending one, so the timer running out does not say that the
     change is gone."""
-    a = policy.adapter
+    a = policy.adapter_for(router)
     try:
         async with st.reserved(session.pending, router):    # not into an agent's commit
             reply = await upstream.call_tool(policy.commit, {**pending.args, a.dry_run: True})
@@ -180,7 +180,7 @@ async def look_after_timers(upstream, policy, session):
     """Look at every router whose unconfirmed commit has outlived its timer and the grace
     period, tell who has to be told, and return {router: state}."""
     states = {}
-    for router, pending in session.expire(policy.adapter.rollback_grace).items():
+    for router, pending in session.expire(policy.grace).items():
         states[router] = await rolled_back(upstream, policy, session, router, pending)
     await tell_people(policy, session)
     return states
@@ -218,7 +218,7 @@ async def refresh_inventory(policy, source):
 def build(upstream, policy, session, source=None):
     """`source` is the MCP session to the inventory's server, when the policy has one."""
     server = Server("holddown")
-    a = policy.adapter
+    s = policy.server       # what is the same for every router; a router's adapter has the rest
 
     schemas = {}        # tool name -> the input schema the upstream declares
 
@@ -241,7 +241,17 @@ def build(upstream, policy, session, source=None):
         not take."""
         if tool.name not in policy.command:
             return tool
-        rules = f"Through Holddown: {a.command_refusal}"
+        kinds = policy.adapters()
+        if len(kinds) == 1:
+            rules = f"Through Holddown: {next(iter(kinds.values())).command_refusal}"
+        else:
+            # The rules are those of the router a command is for.
+            def routers(a):
+                mine = sorted(r for r, its in policy.platforms.items() if its is a)
+                return ", ".join(mine) or "every other router"
+            rules = "Through Holddown, by the kind of router:" + "".join(
+                f"\n- {name} ({routers(a)}): {a.command_refusal}"
+                for name, a in sorted(kinds.items()))
         return tool.model_copy(update={
             "description": f"{tool.description}\n\n{rules}" if tool.description else rules})
 
@@ -250,6 +260,7 @@ def build(upstream, policy, session, source=None):
     async def bgp_sessions(router):
         """{neighbour: Established} on a router, read with the adapter's own command; None
         when that cannot be done."""
+        a = policy.adapter_for(router)
         try:
             reply = await upstream.call_tool(policy.raw["tools"]["command"][0],
                                              {a.router: router, a.command: a.bgp_command})
@@ -269,7 +280,7 @@ def build(upstream, policy, session, source=None):
     async def watch(router, pending):
         """Look at the router when the timer has run out, also if the agent has gone
         quiet by then."""
-        await asyncio.sleep(max(0, pending.deadline + a.rollback_grace - time.time()) + 1)
+        await asyncio.sleep(max(0, pending.deadline + policy.grace(router) - time.time()) + 1)
         now = session.pending.get(router)
         if now is not None and now.token == pending.token:
             await expire()
@@ -297,7 +308,7 @@ def build(upstream, policy, session, source=None):
         # One call of the commit tool per router at a time, from any proxy: the call is
         # judged against the unconfirmed commits on record, and the one before it has to
         # have written its own first.
-        router = str(args.get(a.router, ""))
+        router = str(args.get(s.router, ""))
         try:
             async with st.reserved(session.pending, router):
                 return await judged(name, args)
@@ -307,7 +318,7 @@ def build(upstream, policy, session, source=None):
                       f"sent to {router}. Try the identical call again in a moment.")
             st.audit("decision", tool=name, routers=[router], label=policy.label(router),
                      verdict="deny", rule="router-busy", reason=reason, hash="", findings=[],
-                     command=None, dry_run=bool(args.get(a.dry_run)))
+                     command=None, dry_run=bool(args.get(s.dry_run)))
             raise Refused(f"Holddown refused this call (router-busy). {reason}") from None
 
     async def judged(name, args):
@@ -324,21 +335,30 @@ def build(upstream, policy, session, source=None):
                 verdict.label, verdict.change_hash)
         if verdict.decision == "ask":
             verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
-                                     policy, a.timer_seconds * int(args.get(a.timer) or 0))
-        routers = pol.routers_of(a, args)
+                                     policy, s.timer_seconds * int(args.get(s.timer) or 0))
+        routers = pol.routers_of(s, args)
         st.audit("decision", tool=name, routers=routers, label=verdict.label,
                  verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
                  hash=verdict.change_hash[:8], findings=list(verdict.findings),
-                 command=args.get(a.command), dry_run=bool(args.get(a.dry_run)))
+                 command=args.get(s.command), dry_run=bool(args.get(s.dry_run)))
         if verdict.decision != "allow":
             raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
+        if name not in (policy.commit, policy.confirm):
+            return await sent(name, args, verdict, s)
+        # A commit or a confirm that was allowed is for a router whose platform is known.
+        return await sent(name, args, verdict, policy.adapter_for(args.get(s.router, "")))
 
+    async def sent(name, args, verdict, a):
+        """Forward a call that was allowed, and keep the record of what it did. `a` is
+        the adapter of the router a commit or a confirm is for, and the server for any
+        other call."""
         if name == policy.commit and a.comment and not args.get(a.dry_run):
             tag = pol.commit_tag(verdict.change_hash, session.user, verdict.request,
                                  verdict.approver)
             args = {**args, a.comment: f"{args.get(a.comment) or ''} {tag}".strip()}
         router = args.get(a.router, "")
-        watched = bool(a.bgp_command and policy.bgp_check and verdict.label == "production")
+        watched = bool(name in (policy.commit, policy.confirm) and a.bgp_command
+                       and policy.bgp_check and verdict.label == "production")
         before = None
         if watched and name == policy.commit and not args.get(a.dry_run):
             before = await bgp_sessions(router)     # to see afterwards what the change cost
@@ -452,11 +472,8 @@ async def sweep():
     how many unconfirmed commits still have time."""
     policy = pol.load()
     st.context["by"] = "sweep"
-    session = st.Session(pending=st.DiskPending(policy.adapter.name))
-    grace, now = policy.adapter.rollback_grace, time.time()
-    due = [router for router, held in session.pending.items()
-           if held.deadline + grace <= now and held.look_at <= now]
-    if not due:
+    session = st.Session(pending=st.DiskPending(policy.scope))
+    if not session.due(policy.grace):
         return {}, len(session.pending)     # the usual case: the upstream is not started
     params, _ = upstream_command(policy)
     async with contextlib.AsyncExitStack() as stack:
@@ -511,9 +528,9 @@ async def run(user=""):
         # Unconfirmed commits are kept on disk, so that they hold across agent connections.
         # So are dry-run plans and approval requests, per person: a reconnect goes on where
         # the connection dropped.
-        mine = (policy.adapter.name, user)
+        mine = (policy.scope, user)
         session = st.Session(
-            user=user, pending=st.DiskPending(policy.adapter.name),
+            user=user, pending=st.DiskPending(policy.scope),
             plans=st.DiskRecords("plans", mine, st.Plan, policy.plan_ttl),
             requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl))
         server = build(upstream, policy, session, source)
