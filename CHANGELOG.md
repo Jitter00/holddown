@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/Jitter00/holddown/compare/v0.18.0...v0.19.0) (2026-12-06)
+
+
+### Features
+
+* an adapter for Arista EOS ([#39](https://github.com/Jitter00/holddown/issues/39)) ([7f158d9](https://github.com/Jitter00/holddown/commit/7f158d9ce7d3b5a767544f89ecf4d01452c91c16))
+
 ## [0.18.0](https://github.com/Jitter00/holddown/compare/v0.17.0...v0.18.0) (2026-12-05)
 
 
