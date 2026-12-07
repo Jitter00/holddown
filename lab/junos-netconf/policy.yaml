@@ -7,7 +7,7 @@
 upstream:
   adapter: junos_netconf
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, lab/junos-netconf/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.4.3", multivendor-netconf-mcp, -f, lab/junos-netconf/devices.json]
 
 # Environment label per router. A router not listed here is production.
 devices:

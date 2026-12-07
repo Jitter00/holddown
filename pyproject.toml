@@ -28,7 +28,7 @@ dev = [
     "ruff>=0.17",
     "netmiko>=4.3,<5",      # the built-in IOS server, for its tests
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
-    "multivendor-netconf-mcp==0.4.1",
+    "multivendor-netconf-mcp==0.4.3",
 ]
 
 # The README as PyPI shows it: a link to a file of the repository is made a link to that

@@ -2,7 +2,7 @@
   "mcpServers": {
     "network": {
       "command": "uvx",
-      "args": ["--from", "multivendor-netconf-mcp==0.4.1",
+      "args": ["--from", "multivendor-netconf-mcp==0.4.3",
                "multivendor-netconf-mcp", "-f", "lab/mixed/devices.json"]
     }
   }
