@@ -363,7 +363,7 @@ each router its platform:
     upstream:
       server: netconf_mcp
       command: uvx
-      args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, devices.json]
+      args: [--from, "multivendor-netconf-mcp==0.4.3", multivendor-netconf-mcp, -f, devices.json]
     devices:
       edge1: {platform: iosxe, env: production}
       edge2: {platform: junos, env: lab}

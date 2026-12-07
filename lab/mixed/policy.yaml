@@ -7,7 +7,7 @@
 upstream:
   server: netconf_mcp
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.4.1", multivendor-netconf-mcp, -f, lab/mixed/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.4.3", multivendor-netconf-mcp, -f, lab/mixed/devices.json]
 
 # Platform and environment label per router. `env` is production when it is left out. A
 # router not listed here has no platform: a command, commit or confirm for it is refused.

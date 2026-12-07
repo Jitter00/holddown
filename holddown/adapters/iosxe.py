@@ -9,7 +9,7 @@ from .ios import KEYWORDS, bgp_states
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
 # its replies, so a later release is taken on here, with the tests, and not by itself.
-NETCONF_MCP = "multivendor-netconf-mcp==0.4.1"
+NETCONF_MCP = "multivendor-netconf-mcp==0.4.3"
 
 # The upstream's dry run compares the candidate with the running configuration and prints
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
