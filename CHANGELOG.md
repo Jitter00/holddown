@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/Jitter00/holddown/compare/v0.20.0...v0.20.1) (2026-12-07)
+
+
+### Bug fixes
+
+* **deps:** run multivendor-netconf-mcp 0.4.3 ([#43](https://github.com/Jitter00/holddown/issues/43)) ([bad0322](https://github.com/Jitter00/holddown/commit/bad03225f555a3dfe6d8279e17df5d97b0dbc77f))
+
 ## [0.20.0](https://github.com/Jitter00/holddown/compare/v0.19.0...v0.20.0) (2026-12-06)
 
 
