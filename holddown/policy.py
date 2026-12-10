@@ -22,6 +22,7 @@ from pathlib import Path
 import yaml
 
 from . import adapters
+from . import events as ev
 from . import inventory as inv
 from . import notify as nt
 
@@ -58,6 +59,16 @@ class Policy:
     break_glass: bool = False     # ... unless they say why, and that is logged
     max_timer: int = 900          # longest rollback timer on a production router, seconds
     plan_ttl: int = 3600          # seconds a dry run stays good for its commit
+    # Whether a change on a production router has to say why: the change request a
+    # person put on file, or a reason in the agent's own words.
+    reason_required: bool = False
+    # Whether a reason has to come with evidence Holddown can read from a router, and
+    # the program that judges a reason, where the policy names one.
+    evidence_required: bool = False
+    summary_required: bool = False      # ... and with a summary and what it could affect
+    reason_validator: tuple = ()
+    # The monitoring systems an agent's evidence may name a query on: see events.py.
+    events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     notify: nt.Notifier | None = None          # where a person is told of a few events
@@ -149,6 +160,147 @@ def signers_path(policy_path, configured=None):
         return Path(configured).expanduser()
     beside = Path(policy_path).parent / "allowed_signers"
     return beside if beside.exists() else config_dir() / "allowed_signers"
+
+
+# The reason an agent gives for a change it decided on itself: an argument Holddown adds
+# to the commit tool and to its own change-set tool, and never passes on to the router.
+REASON = "reason"
+REASON_MAX = 400
+REASON_HELP = ("Why this change is made, in a sentence or two, when no change request "
+               "covers it: what you saw and what the change is meant to do. The human who "
+               "reviews the change reads it next to the diff, and it goes to the audit "
+               "log. Leave it out for a change a person asked for through a change "
+               "request.")
+
+
+def reason_problem(value):
+    """Why a reason cannot be taken as it is; nothing when it can. It is shown in a
+    person's terminal, so it is one paragraph of printable text."""
+    if not isinstance(value, str) or not value.strip():
+        return f"`{REASON}` is a sentence or two of text."
+    if len(value) > REASON_MAX:
+        return f"`{REASON}` is {REASON_MAX} characters at most; this one has {len(value)}."
+    if not all(c.isprintable() for c in value):
+        return f"`{REASON}` is one paragraph of plain text: no line breaks or control characters."
+    return ""
+
+
+# What the change does and what it could affect, in the agent's words: for a change that
+# is more than a line or two, the approver reads this before the diff.
+SUMMARY, AFFECTED = "summary", "affected"
+SUMMARY_MAX = 800
+AFFECTED_MAX = 12           # entries
+AFFECTED_ITEM_MAX = 120     # characters of one
+SUMMARY_HELP = ("With a `reason`: what the change does, in plain words, for the human who "
+                "approves it: which parts of the configuration it touches and what will "
+                "behave differently afterwards. A few sentences; it is shown above the "
+                "diff, as your words.")
+AFFECTED_HELP = ("With a `reason`: what could be affected if the change goes wrong or "
+                 "while it takes effect, one entry each, up to {most}: a device, a link, "
+                 "a BGP session, a customer or a service, with a word on how (for example "
+                 "`vsrx2: its session to 10.0.2.1 goes down`). Name what you know, and do "
+                 "not leave out what you are unsure of.")
+
+
+def impact_problem(summary, affected):
+    """Why a summary and a list of what a change could affect cannot be taken as they
+    are; nothing when they can."""
+    if summary is not None:
+        if not isinstance(summary, str) or not summary.strip():
+            return f"`{SUMMARY}` is a few sentences of text."
+        if len(summary) > SUMMARY_MAX:
+            return (f"`{SUMMARY}` is {SUMMARY_MAX} characters at most; this one has "
+                    f"{len(summary)}.")
+        if not summary.isprintable():
+            return f"`{SUMMARY}` is one paragraph of plain text: no line breaks."
+    if affected is not None:
+        if (not isinstance(affected, list) or not 0 < len(affected) <= AFFECTED_MAX
+                or not all(isinstance(one, str) and one.strip() and one.isprintable()
+                           and len(one) <= AFFECTED_ITEM_MAX for one in affected)):
+            return (f"`{AFFECTED}` is a list of 1 to {AFFECTED_MAX} entries, each a line "
+                    f"of plain text of {AFFECTED_ITEM_MAX} characters at most.")
+    return ""
+
+
+def _reason_rule(value, name="reason"):
+    if value not in (None, "required", "optional"):
+        raise SystemExit(f"holddown: the policy's `production: {name}` is `required` or "
+                         f"`optional`.")
+    return value == "required"
+
+
+def _validator(command):
+    if command is None:
+        return ()
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(word, str) and word for word in command)):
+        raise SystemExit("holddown: the policy's `production: reason_validator` is a list: "
+                         "the program and its arguments. It is not run by a shell.")
+    return (str(Path(command[0]).expanduser()), *command[1:])
+
+
+EVIDENCE = "evidence"
+EVIDENCE_MAX = 5            # pieces of evidence with one reason
+SHOWS_MAX = 200             # characters of the text a command's output has to hold
+LINES_KEPT = 3              # matching lines of the output shown to the approver
+VALIDATOR_SECONDS = 30
+EVIDENCE_HELP = ("What the reason rests on, as something Holddown can read for itself: "
+                 "up to {most} entries. An entry is {router}, `command` (a show command "
+                 "you have run there) and `shows` (a piece of text from its output that "
+                 "proves your point, such as an error counter or a session's state). "
+                 "Holddown runs each command again and refuses the dry run if the output "
+                 "does not hold that text; the lines that do are shown to the human with "
+                 "the reason.")
+EVENTS_HELP = (" Or, for an alert, a metric or a log line you acted on, an entry is "
+               "`source` (one of: {sources}) and `query`: Holddown runs the query there "
+               "itself and refuses the dry run if it returns nothing right now, so put "
+               "the condition in the query; what it returns is shown to the human.")
+
+
+def evidence_help(policy):
+    sources = ", ".join(f"{name}, a {source.kind} query"
+                        for name, source in policy.events.items())
+    return (EVIDENCE_HELP.format(most=EVIDENCE_MAX, router=policy.server.router)
+            + (EVENTS_HELP.format(sources=sources) if sources else ""))
+
+
+def evidence_problem(policy, claims):
+    """Why the evidence given with a reason cannot be used as it is; nothing when it
+    can. A piece is a show command on a router of this policy, held to the command
+    rules like any other, and a text its output has to hold; or a query on one of the
+    policy's `events` sources."""
+    key = policy.server.router
+    shape = (f"`{EVIDENCE}` is a list of 1 to {EVIDENCE_MAX} entries, each with {key}, "
+             f"`command` and `shows`, and nothing else"
+             + (", or with `source` and `query`." if policy.events else "."))
+    if not isinstance(claims, list) or not 0 < len(claims) <= EVIDENCE_MAX:
+        return shape
+    for claim in claims:
+        if not isinstance(claim, dict) or not all(
+                isinstance(value, str) for value in claim.values()):
+            return shape
+        if set(claim) == {"source", "query"}:
+            if claim["source"] not in policy.events:
+                return ("This policy has no source of events to ask."
+                        if not policy.events else
+                        f"`source` is one of: {', '.join(policy.events)}.")
+            query = claim["query"].strip()
+            if not 3 <= len(query) <= ev.QUERY_MAX or not query.isprintable():
+                return f"`query` is 3 to {ev.QUERY_MAX} characters on one line."
+            continue
+        if set(claim) != {key, "command", "shows"}:
+            return shape
+        shows = claim["shows"].strip()
+        if not 3 <= len(shows) <= SHOWS_MAX or not shows.isprintable():
+            return (f"`shows` is 3 to {SHOWS_MAX} characters of plain text from one line "
+                    f"of the command's output.")
+        adapter = policy.adapter_for(claim[key])
+        if adapter is None:
+            return f"{claim[key] or 'That router'} is not a router of this policy."
+        if not command_allowed(policy, claim["command"], adapter):
+            return (f"The command of a piece of evidence is held to the command rules. "
+                    f"{adapter.command_refusal}")
+    return ""
 
 
 def _upstream(up):
@@ -261,6 +413,7 @@ def read_change(policy, name):
         if check and minutes and check >= 60 * minutes:
             raise ValueError("check_seconds is shorter than the timer of timer_minutes")
         change = {"name": name, "routers": routers, "timer": 60 * minutes, "check": check,
+                  "summary": " ".join(str(raw.get("summary") or "").split()),
                   "established": sessions(raw.get("established"), "established"),
                   "down": sessions(raw.get("down"), "down")}
     except ValueError as error:
@@ -325,6 +478,10 @@ def load(path=None):
         allow_prefixes=tuple(p.lower() for p in commands.get("allow_prefixes") or []),
         deny_findings=set(prod.get("deny_findings") or []),
         allow_findings=set(prod.get("allow_findings") or []),
+        reason_required=_reason_rule(prod.get("reason")),
+        evidence_required=_reason_rule(prod.get("evidence"), "evidence"),
+        summary_required=_reason_rule(prod.get("summary"), "summary"),
+        reason_validator=_validator(prod.get("reason_validator")),
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         four_eyes=approvals.get("four_eyes") is True,
@@ -332,6 +489,7 @@ def load(path=None):
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
         plan_ttl=60 * int(prod.get("plan_ttl_minutes", 60)),
         bgp_check=prod.get("bgp_check") is not False,
+        events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
         notify=nt.load(raw.get("notify")),
         raw=raw,

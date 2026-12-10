@@ -75,6 +75,25 @@ already listed further down, this names its section and the item stays there.
 - [ ] `rollback_commit` of multivendor-netconf-mcp was run on EOS, Junos, IOS XE and IOS XR
       and is not released: raise the version `holddown init` pins (`NETCONF_MCP` in
       `adapters/iosxe.py`) when it is, and run the early rollback through Holddown there.
+- [ ] The reason for a change (`reason`, `production: reason: required`), its `evidence`
+      and the `reason_validator` program were run against a stand-in server only: run
+      them on the lab routers, with a validator that looks something up. Evidence from
+      the policy's `events` sources was run against a Prometheus and a Loki in
+      containers on 2026-12-10 (a firing alert, a log line, a query that returns
+      nothing, one that does not parse), with the stand-in server for the routers.
+      On 2026-12-10 an agent on watch was run against the two vSRX with junos-mcp-server:
+      loss on one of two links, an alert, and a BGP neighbor deactivated with a reason,
+      a summary, what is affected and five pieces of evidence, up to the approval
+      request. The approval, the commit and the confirm were not run.
+      Then: a change request for one change without a set of one; the reason or the
+      change request in the router's commit comment; `holddown log` showing it.
+- [ ] What a change could affect, worked out by Holddown and not only said by the agent
+      (`summary`, `affected`): the BGP sessions and interfaces a diff names on each
+      platform (the `touches` line is Junos `[edit]` paths only), and from the source
+      of truth, what hangs off them (the far end of a link, a customer, a service).
+- [ ] More sources of events than Prometheus and Loki (`holddown/events.py`): an alert
+      manager, Elastic, Splunk, a telemetry database. And a check that what a query
+      returns concerns the routers of the change, which is the approver's to see today.
 - [ ] `holddown sweep` does not look when a check window ends: only the proxy that made
       the commit does.
 - [ ] Change files (`changes/CR-1234.yaml`) and standing checks were run against a

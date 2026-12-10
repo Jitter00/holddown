@@ -29,6 +29,14 @@ class Plan:
     findings: tuple
     config_text: str
     created_at: float = field(default_factory=time.time)
+    reason: str = ""        # why, in the agent's words, where it gave a reason
+    # What Holddown read from the routers for that reason, and what the policy's
+    # validator said of it: see policy.evidence_problem and proxy.build.
+    evidence: list = field(default_factory=list)
+    note: str = ""
+    # What the change does and what it could affect, in the agent's words.
+    summary: str = ""
+    affected: list = field(default_factory=list)
 
     def __post_init__(self):
         self.findings = tuple(self.findings)        # a list, when read back from disk
@@ -83,6 +91,11 @@ class ChangeSet:
     down: dict = field(default_factory=dict)
     timer: int = 0
     check: int = 0          # seconds the checks get to pass, from the change file
+    reason: str = ""        # why, in the agent's words, where it gave a reason
+    evidence: list = field(default_factory=list)    # as in a Plan
+    note: str = ""
+    summary: str = ""
+    affected: list = field(default_factory=list)
     committed: list = field(default_factory=list)   # member hashes committed, once each
     confirmed: list = field(default_factory=list)   # member hashes the router confirmed
 
@@ -122,14 +135,26 @@ class ChangeSet:
         return "\n\n".join(parts)
 
 
-def set_hash(members, established=None, change="", down=None, timer=0, check=0):
-    """Identity of a change set: its members' change hashes, in order, and what it is
-    held to: the sessions, the change request and its timer."""
+def claims(evidence):
+    """What an agent claimed with its evidence, without what the routers, or the
+    monitoring systems, answered."""
+    return [["source", e["source"], e["query"]] if "source" in e else
+            [e["router"], e["command"], e["shows"]] for e in evidence]
+
+
+def set_hash(members, established=None, change="", down=None, timer=0, check=0, reason="",
+             evidence=(), note="", summary="", affected=()):
+    """Identity of a change set: its members' change hashes, in order, what it is held
+    to (the sessions, the change request and its timer) and the reason given for it."""
     body = ["change-set", *members, sorted((established or {}).items())]
     if change:
         body += [change, sorted((down or {}).items()), timer]
     if check:
         body.append(check)
+    if reason:
+        body += ["reason", reason, claims(evidence)]
+    if summary or affected:
+        body += ["impact", summary, list(affected)]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 

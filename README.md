@@ -394,6 +394,138 @@ session (removes the neighbour or shuts it down) that the change is held to have
 Established, the commit is refused (`contradicts-check`) and nothing reaches the router.
 A change file that lists the session under `down` is how a person says it is meant.
 
+### Why a change is made: a change request, or the agent's reason
+
+A change that a person asked for has a change request, and the agent names it
+(`change: CR-1234` on `holddown_change_set`, where its change file is). A change the agent
+decided on itself, to fix something it found, say, has no change request: the agent says
+why in `reason`, an argument Holddown adds to the commit tool and to
+`holddown_change_set`. It is given with the dry run, and Holddown never passes it on to
+the router.
+
+Whoever approves the change is shown which of the two it is, above the diff:
+
+    for       change request CR-1234, on file: move the peering with AS65002
+    reason    the agent's own words, which nobody has checked:
+                  xe1 drops packets on Gi2 since 09:10: readdressing it to the spare /30
+
+- The reason is part of what is signed. An approval counts for the change with the reason
+  its signer was shown; a dry run with another reason needs its own approval.
+- It goes to the audit log with the dry run, the approval request and the commit, and
+  into the notice of an approval request.
+- It is one paragraph of plain text, 400 characters at most.
+- `reason: required` under `production` in the policy makes it a rule: a change on a
+  production router is refused at its dry run (`reason-required`) unless it has a change
+  request or a reason. Without that line a change may have neither, and the approver is
+  told so ("none given, and no change request").
+
+**A summary, and what could be affected.** For a change that is more than a line or
+two, the agent can give two more things with its reason: `summary`, what the change
+does in plain words (800 characters), and `affected`, up to twelve lines naming what
+could be affected: a device, a link, a session, a customer or a service. Both are
+shown above the diff, labelled as the agent's account, with the parts of the
+configuration the diff touches as Holddown reads them (for a Junos diff, its `[edit]`
+paths):
+
+    summary   the agent's own account of the change, which nobody has checked:
+                  Takes the eBGP session to 10.0.2.2 out of service; routes stay on link 1.
+    affected  what the agent says the change could affect; the list may not be complete:
+                  - vsrx2: its session to 10.0.2.1 goes down
+                  - traffic to 10.255.0.2/32: stays on ge-0/0/0
+    touches   as Holddown reads the diff:
+                  protocols bgp group EBGP
+
+They belong to the dry run, are signed into the approval like the reason, and go to the
+validator. `summary: required` under `production` makes a reason without both a refusal
+(`summary-required`).
+
+The reason is the agent's claim: the diff and the findings are what the router and
+Holddown say about the change, the reason is what the agent says. Two things can be
+held against it.
+
+**Evidence, read by Holddown.** With a reason the agent can give `evidence`: up to five
+show commands, each with a router and a piece of text from the output that the reason
+rests on.
+
+    evidence:
+      - router_name: xe1
+        command: show interfaces GigabitEthernet2
+        shows: input errors
+
+Holddown runs each command itself, under the command rules, before the dry run. If a
+line of the output holds the text, that line is kept and shown to the approver; if none
+does, or the command cannot be run, the dry run is refused (`evidence-not-found`,
+`evidence-not-read`) and nothing is put on record.
+
+    evidence  read by Holddown itself at the dry run; it shows that this was there to read,
+              not that the change is the right answer to it:
+                  xe1, `show interfaces GigabitEthernet2`, holds "input errors":
+                      1234 input errors, 1200 CRC
+
+An agent that acts on an alert, a metric or a log line cites that instead. The policy
+lists the monitoring systems Holddown may ask, Prometheus and Loki for now:
+
+    events:
+      prometheus:
+        url: http://prometheus.example.net:9090
+      logs:
+        kind: loki                 # the entry's name, when it is not given
+        url: https://loki.example.net
+        token_env: LOKI_TOKEN      # the environment variable with a bearer token
+        minutes: 30                # how far back a log query looks; 60 by default
+
+and a piece of evidence is then a source and a query, PromQL or LogQL:
+
+    evidence:
+      - source: prometheus
+        query: ALERTS{alertname="RouterUnreachable", alertstate="firing", router="xe1"}
+      - source: logs
+        query: '{host="xe1"} |= "ADJCHANGE"'
+
+Holddown runs the query with its own access; the agent gives no address and no token,
+and needs its own read access to the system only to notice the event. A query holds
+when it returns something right now: series for Prometheus (so a threshold goes in the
+query, `rate(ifInErrors[5m]) > 10`), log lines or series in the last `minutes` for
+Loki. The first three results are shown to the approver, and the count of the rest:
+
+                  prometheus (prometheus), `ALERTS{alertname="RouterUnreachable", ...}`, returns:
+                      ALERTS{alertname="RouterUnreachable", alertstate="firing", router="xe1"} = 1
+                  logs (loki), `{host="xe1"} |= "ADJCHANGE"`, returns:
+                      2026-12-10 17:52:55Z {host="xe1"} %BGP-5-ADJCHANGE: neighbor 10.0.0.2 Down
+
+A query that returns nothing, a source that does not answer in ten seconds, and a query
+that returns a single value (`time()`), are refusals like the ones above.
+
+`evidence: required` under `production` makes a reason without evidence a refusal
+(`evidence-required`). A change with a change request needs neither.
+
+**A validator of your own.** `reason_validator` under `production` names a program
+(a list: the program and its arguments, not run by a shell). For every change on a
+production router that comes with a reason, Holddown runs it after the dry run and
+gives it one JSON object on standard input:
+
+    {"routers": ["xe1"], "label": "production", "findings": ["other"], "diff": "...",
+     "reason": "...", "evidence": [{"router": "xe1", "command": "...", "shows": "...",
+     "lines": ["..."], "at": 1765357200}], "user": "alice"}
+
+(a piece from a monitoring system has `source`, `kind`, `query`, `lines`, `total` and
+`at`)
+
+- Exit status 0 accepts the reason. What the program prints (300 characters are kept) is
+  shown to the approver under the reason.
+- Any other status refuses the change (`reason-rejected`); what it prints is given to
+  the agent. The dry run is not kept, so the change cannot be committed.
+- A program that cannot be started, or has not answered after 30 seconds, refuses as
+  well (`validator-failed`).
+
+What the program checks is yours to decide: that the monitoring system has an open
+alert for the router, that the change is inside a maintenance window, or what a second
+model makes of the reason and the diff. It runs as the user the proxy runs as, with
+what that user can reach. Holddown's own rules stay as they are whatever it answers: it
+can refuse a change, not allow one.
+
+Evidence, the validator's answer and the reason are all part of what the approver signs.
+
 Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
 `allowed_signers` (see [Approval setup](#approval-setup)); state in
 `~/.local/state/holddown/` (`audit.jsonl`, `approvals/`, `upstream.log`), or `$HOLDDOWN_STATE`.

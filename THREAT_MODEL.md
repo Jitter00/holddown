@@ -136,6 +136,43 @@ production, an unknown tool is refused.
   Holddown shows the router's diff and its findings and takes a signature. It does not judge
   whether the change is a good idea. An approver who signs without reading, or who is
   talked into it by the agent's account of the change, approves it.
+- **The reason for a change is the agent's word.** An agent can give a `reason` with a
+  change, and the approver reads it above the diff. Holddown labels it as the agent's own
+  words, keeps it to one paragraph of printable text, signs it into the approval and
+  writes it to the audit log. It does not check that the reason is true or that the diff
+  does what the reason says: a compromised agent writes a persuasive one. A change
+  request on file is a person's; a reason is not.
+- **The summary and the list of what is affected are the agent's too.** They are there
+  to make a long diff readable, and an approver who reads them in place of the diff
+  approves what the agent says the change is. Holddown does not check them against the
+  diff, and a list of affected devices that leaves one out looks the same as a complete
+  one. What Holddown adds itself, the findings and the parts of the configuration the
+  diff touches, is read from the router's own diff.
+- **Evidence shows that a text is on the router, and no more.** Holddown runs the
+  commands of an agent's `evidence` itself and keeps the lines that hold the text the
+  agent named, so the approver reads the router's output and not the agent's account of
+  it. The agent still chooses the command and the text: it can cite something true and
+  beside the point, and it can only cite what a show command prints, which an attacker
+  with another way onto the network may have caused. The commands are held to the
+  command rules; they are read-only, and they are run without being asked for by a
+  person.
+- **Evidence from a monitoring system is as good as that system.** For a piece of
+  evidence that names a query on one of the policy's `events` sources, Holddown asks
+  Prometheus or Loki itself, at the policy's address and with the policy's token, and
+  shows the approver what came back. The agent writes the query: it can cite an alert
+  that fires for another router, or a query that is true of any network, and Holddown
+  does not check that the result concerns the routers of the change; the approver, or
+  the validator, has to. Whoever can write to the monitoring system (a forged syslog
+  message, a pushed metric) can make the evidence, so its write access is part of what
+  protects the routers. The query is the agent's and runs with Holddown's token: give
+  that token read access and no more, and expect a costly query to be tried; an answer
+  is waited for ten seconds, and five pieces of evidence is the most.
+- **A reason validator is a program Holddown trusts to say no.** It is run by the proxy,
+  as the proxy's user, with the diff and the agent's text as its input: it has to treat
+  both as data. Its answer can refuse a change and add a line for the approver; it
+  cannot allow what the rules refuse or stand in for an approval. A validator that asks
+  a model for its opinion can be talked round by the text it is judging, which is why
+  its answer is shown to the approver as that program's and not as Holddown's.
 - **The lockout list is a list.** Since 2026-12-01 it covers, per vendor, the management
   interface, logins and AAA, the management servers, every packet filter and where one is
   applied, control-plane policing, security zones (Junos), VRFs and the management routing

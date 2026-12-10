@@ -13,16 +13,30 @@ from pathlib import Path
 NAMESPACE = "holddown-approval"
 
 
-def message(digest, nonce, decision, router, diff, alone=""):
+def message(digest, nonce, decision, router, diff, alone="", reason="", evidence=(),
+            note="", summary="", affected=()):
     """The exact bytes that are signed. The nonce ties a signature to one request.
 
     `alone` is the reason the signer gave for approving their own request (break-glass).
     It is signed too, so nobody can add it to, or take it off, somebody's approval.
+    `reason` is what the agent gave as its reason for the change, which the signer was
+    shown: an answer counts only for the change with that reason. `evidence` is what
+    Holddown read from the routers for it and `note` what the policy's validator said,
+    both shown to the signer as well; so are `summary` and `affected`, the agent's
+    account of what the change does and what it could affect.
     """
     body = {"v": 1, "hash": digest, "nonce": nonce, "decision": decision, "router": router,
             "diff_sha256": hashlib.sha256(diff.encode()).hexdigest()}
     if alone:
         body["alone"] = alone
+    if reason:
+        body["reason"] = reason
+    if evidence or note:
+        shown = json.dumps([list(evidence), note], sort_keys=True)
+        body["evidence_sha256"] = hashlib.sha256(shown.encode()).hexdigest()
+    if summary or affected:
+        shown = json.dumps([summary, list(affected)])
+        body["impact_sha256"] = hashlib.sha256(shown.encode()).hexdigest()
     return json.dumps(body, sort_keys=True).encode()
 
 
