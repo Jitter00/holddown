@@ -50,6 +50,16 @@ production:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`
+  # reason: required              # a change says why: a change request on file, or
+  #                               # the agent's reason, shown to whoever approves it
+  # evidence: required            # a reason comes with show commands whose output
+  #                               # Holddown reads itself and finds the agent's text in,
+  #                               # or with a query on one of the `events` below
+  # summary: required             # a reason comes with a summary of the change and a
+  #                               # list of what it could affect, in the agent's words
+  # reason_validator: [/usr/local/bin/judge-reason]   # a program that is given the
+  #                               # change and its reason as JSON, and refuses it by
+  #                               # exiting with another status than 0
   # max_timer_minutes: 15         # longest rollback timer a commit may ask for
   # plan_ttl_minutes: 60          # how long a dry run stays good for its commit
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
@@ -69,6 +79,17 @@ production:
 # held to its routers, its checks and its timer.
 # changes:
 #   required: true                # no change set without a change file
+
+# Monitoring systems an agent's evidence may name a query on (PromQL, LogQL). Holddown
+# runs the query itself and shows the approver what it returns.
+# events:
+#   prometheus:
+#     url: http://prometheus.example.net:9090
+#   logs:
+#     kind: loki
+#     url: https://loki.example.net
+#     token_env: LOKI_TOKEN       # the environment variable that holds a bearer token
+#     minutes: 60                 # how far back a log query looks
 
 # Tell a person when break-glass is used, when a commit changed something else than its
 # dry run, or when an unconfirmed change was not rolled back. Try it: holddown notify-test
@@ -139,6 +160,22 @@ def _disconnected(record):
     return False
 
 
+def _touched(diff, most=20):
+    """The parts of the configuration a Junos-style diff changes: its `[edit ...]`
+    paths, under the router's name where the diff is a change set's. Nothing for a diff
+    of another form."""
+    found, router = [], ""
+    for line in diff.splitlines():
+        line = line.strip()
+        if line.startswith("== ") and line.endswith(" =="):
+            router = line.strip("= ").split(". ", 1)[-1] + ": "
+        elif line.startswith("[edit") and line.endswith("]"):
+            where = router + (line[5:-1].strip() or "the top level")
+            if where not in found:
+                found.append(where)
+    return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
+
+
 def _describe(record):
     age = int(time.time() - record.get("requested_at", time.time()))
     print(f"request   {_rid(record)}   status: {record['status']}   requested {age}s ago")
@@ -153,6 +190,47 @@ def _describe(record):
         print(f"change    {record['hash'][:8]}")
         print(f"router    {record['router']} ({record['label']})")
         print(f"findings  {', '.join(record['findings'])}")
+    request = record.get("change") or {}
+    if request:
+        print(f"for       change request {request.get('name')}, on file"
+              + (f": {request['summary']}" if request.get("summary") else ""))
+    if record.get("summary"):
+        print(f"summary   the agent's own account of the change, which nobody has checked:\n"
+              f"              {record['summary']}")
+    if record.get("affected"):
+        print("affected  what the agent says the change could affect; the list may not "
+              "be complete:")
+        for one in record["affected"]:
+            print(f"              - {one}")
+    touched = _touched(record.get("diff", ""))
+    if touched:
+        print("touches   as Holddown reads the diff:")
+        for where in touched:
+            print(f"              {where}")
+    if record.get("reason"):
+        print(f"reason    the agent's own words, which nobody has checked:\n"
+              f"              {record['reason']}")
+    elif not request:
+        print("reason    none given, and no change request")
+    if record.get("evidence"):
+        print("evidence  read by Holddown itself at the dry run; it shows that this was "
+              "there to read,\n          not that the change is the right answer to it:")
+        for piece in record["evidence"]:
+            if "source" in piece:
+                more = piece.get("total", 0) - len(piece["lines"])
+                print(f"              {piece['source']} ({piece.get('kind', 'events')}), "
+                      f"`{piece['query']}`, returns:")
+            else:
+                more = 0
+                print(f"              {piece['router']}, `{piece['command']}`, "
+                      f"holds \"{piece['shows']}\":")
+            for line in piece["lines"]:
+                print(f"                  {line}")
+            if more > 0:
+                print(f"                  and {more} more")
+    if record.get("validator"):
+        print(f"validator the policy's program accepted the reason, and said:\n"
+              f"              {record['validator']}")
     if record.get("requester"):
         print(f"asked by  {record['requester']}'s agent"
               + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
@@ -247,7 +325,9 @@ def _resolve(args, status):
         sys.exit("left pending")
     key = _signing_key(args)
     msg = signing.message(record["hash"], record.get("nonce", ""), status, record["router"],
-                          record["diff"], alone)
+                          record["diff"], alone, record.get("reason", ""),
+                          record.get("evidence") or (), record.get("validator", ""),
+                          record.get("summary", ""), record.get("affected") or ())
     signature = signing.sign(key, msg)
     signer = signing.verify(signers, msg, signature)
     if signer is None:
