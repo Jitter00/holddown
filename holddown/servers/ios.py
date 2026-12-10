@@ -221,6 +221,17 @@ def confirm_commit(router_name: str) -> str:
     return f"Commit confirmed on {router_name}."
 
 
+@mcp.tool()
+def rollback_commit(router_name: str) -> str:
+    """Take a pending timed commit back now, without waiting for its timer: the router
+    restores the configuration it held before the commit."""
+    with Router(router_name) as router:
+        out = router.run("configure revert now")
+        if "%" in out:
+            return f"Error on {router_name}: {out.strip()}"
+    return f"Rolled back on {router_name}: the configuration before the commit is restored."
+
+
 def main():
     parser = argparse.ArgumentParser(prog="holddown-ios-mcp", description=__doc__.split("\n\n")[0])
     parser.add_argument("-f", "--devices", required=True, help="JSON file listing the routers")

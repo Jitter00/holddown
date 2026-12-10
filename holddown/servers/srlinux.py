@@ -142,6 +142,15 @@ def confirm_commit(router_name: str) -> str:
     return f"Commit confirmed on {router_name}."
 
 
+@mcp.tool()
+def rollback_commit(router_name: str) -> str:
+    """Take a pending confirmed commit back now, without waiting for its timer."""
+    out = " ".join(cli(router_name, ["tools system configuration confirmed-reject"])).strip()
+    if "rror" in out:
+        return f"Error on {router_name}: {out}"
+    return f"Rolled back on {router_name}: the configuration before the commit is restored."
+
+
 def main():
     parser = argparse.ArgumentParser(prog="holddown-srlinux-mcp",
                                      description=__doc__.split("\n\n")[0])

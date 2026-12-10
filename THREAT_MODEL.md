@@ -109,6 +109,29 @@ production, an unknown tool is refused.
 - **An approved change is live at once.** The rollback timer bounds how long a bad change
   lasts if nobody confirms it; it does not prevent the outage, and BGP sessions or traffic
   that dropped do not come back the instant the configuration does.
+- **The early rollback is a second commit path, and it is Holddown's alone.** When a
+  change's check window ends and its checks have not passed, the proxy calls the
+  upstream's rollback tool. The agent cannot: the tool is not listed for it and a call
+  of it is refused as an unknown tool. It only ever restores what the router held before
+  an unconfirmed commit, which is where the router's own timer would take it. It depends
+  on the proxy being alive and on the upstream having the tool; the router's timer does
+  not, and stays the last resort. A person who can edit the policy can set
+  `checks: seconds` so short that good changes are rolled back, which costs a retry and
+  not a wrong configuration.
+- **A change set is all or nothing only up to the confirm.** One signature covers every
+  router's diff, no member is confirmed before all have passed the checks, and a set that
+  is not confirmed rolls back router by router. The confirms themselves go out one at a
+  time, so a router lost at that moment rolls back while the others keep the change; this
+  is reported (`change-set-split`), not prevented. A commit on one member can also cut the
+  path to another: the commit of the set then stops, or the look at every member before
+  the confirm fails, and the set rolls back; the outage lasts as long as the timer. The
+  lockout rules read each router's diff alone and do not see this. The sessions a set is
+  held to (`established`) are the caller's list: the approver sees and signs it, and a
+  session that is left out is not checked, unless a standing check of the policy or the
+  set's change file names it. Those two are a person's, and are as safe as the policy
+  file: on one machine the agent's shell can write a change file, on a bastion it cannot.
+  A change file can set a standing check aside (`down`), so whoever may write to the
+  changes folder can relax the policy for one change; the approver is shown that line.
 - **The approver is the control for everything that is neither refused nor allowlisted.**
   Holddown shows the router's diff and its findings and takes a signature. It does not judge
   whether the change is a good idea. An approver who signs without reading, or who is

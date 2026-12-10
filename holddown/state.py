@@ -53,6 +53,84 @@ class Pending:
     look_at: float = 0      # when the next one may be tried
     token: str = field(default_factory=lambda: secrets.token_hex(8))    # this commit, not
                                                                         # a later one
+    change_set: str = ""    # the hash of the change set this commit is a member of, if any
+    # When the checks have to have passed: after it, a change that is not in the state it
+    # is held to is rolled back at once. 0: it has until its timer.
+    check_by: float = 0
+
+
+@dataclass
+class ChangeSet:
+    """Changes on two or more routers that are approved as one and confirmed as one.
+
+    Each member is {"router", "hash", "args", "diff", "findings", "config_text"}: one
+    change as its dry run showed it, in the order the members are committed, with the
+    arguments the commit tool is given for it. The set is the proxy's own record: an
+    approval is signed over these diffs, and a member is committed only while its dry run
+    still shows the diff recorded here.
+    """
+    hash: str
+    members: list
+    user: str = ""
+    created_at: float = field(default_factory=time.time)
+    # router -> the BGP neighbours that have to be Established on it before the set is
+    # confirmed, as whoever made the set said. Part of what is approved.
+    established: dict = field(default_factory=dict)
+    # From the change file the set was made for, where there is one: its name, the
+    # sessions it means to be down (which sets aside a standing check of the policy for
+    # this change), and its rollback timer in seconds.
+    change: str = ""
+    down: dict = field(default_factory=dict)
+    timer: int = 0
+    check: int = 0          # seconds the checks get to pass, from the change file
+    committed: list = field(default_factory=list)   # member hashes committed, once each
+    confirmed: list = field(default_factory=list)   # member hashes the router confirmed
+
+    @property
+    def id(self):
+        """What the agent and the audit log call the set."""
+        return self.hash[:8]
+
+    @property
+    def routers(self):
+        return [member["router"] for member in self.members]
+
+    @property
+    def findings(self):
+        """The findings of every member, each once, in the order they come up."""
+        return tuple(dict.fromkeys(f for member in self.members for f in member["findings"]))
+
+    def text(self, part):
+        """One part of every member under its router's name, in commit order: what an
+        approver is shown and signs."""
+        parts = [f"== {index}. {member['router']} ==\n{member[part]}"
+                 for index, member in enumerate(self.members, 1)]
+        def order(sessions):
+            return [*(r for r in self.routers if r in sessions),
+                    *sorted(set(sessions) - set(self.routers))]
+        said = [f"for change request {self.change}"] if self.change else []
+        said += [f"on {router}, the BGP session with {peer} has to be Established"
+                 for router in order(self.established) for peer in self.established[router]]
+        said += [f"on {router}, the BGP session with {peer} is meant to be down; a "
+                 f"standing check of the policy for it is set aside"
+                 for router in order(self.down) for peer in self.down[router]]
+        if self.check:
+            said.append(f"if the checks do not pass within {self.check} seconds of the "
+                        f"commit, Holddown rolls the set back at once")
+        if part == "diff" and said:
+            parts.append("== before the confirm ==\n" + "\n".join(said))
+        return "\n\n".join(parts)
+
+
+def set_hash(members, established=None, change="", down=None, timer=0, check=0):
+    """Identity of a change set: its members' change hashes, in order, and what it is
+    held to: the sessions, the change request and its timer."""
+    body = ["change-set", *members, sorted((established or {}).items())]
+    if change:
+        body += [change, sorted((down or {}).items()), timer]
+    if check:
+        body.append(check)
+    return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 
 class DiskPending(MutableMapping):
@@ -246,6 +324,7 @@ class Session:
     plans: dict = field(default_factory=dict)      # change hash -> Plan
     pending: dict = field(default_factory=dict)    # router -> Pending
     requests: dict = field(default_factory=dict)   # change hash -> Request
+    sets: dict = field(default_factory=dict)       # set hash -> ChangeSet
     used: set = field(default_factory=set)         # change hashes whose plan a commit used
     user: str = ""                                 # who the agent works for (proxy --user)
     alerts: list = field(default_factory=list)     # what to tell the agent at its next call

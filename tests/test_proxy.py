@@ -205,7 +205,8 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
                                      case["command_tool"], policy.confirm]
     assert calls[1][1][policy.adapter.command] == policy.adapter.bgp_command
     assert not session.pending and not session.plans
-    assert set(listed) == policy.read | policy.command | {policy.commit, policy.confirm}
+    assert set(listed) == policy.read | policy.command | {
+        policy.commit, policy.confirm, pol.SET_TOOL, pol.SET_COMMIT, pol.SET_CONFIRM}
 
 
 @pytest.mark.parametrize("name", CASES)
@@ -281,7 +282,7 @@ def test_the_agent_is_told_the_command_rules_with_the_tool(name):
     for tool, description in told.items():
         if tool in policy.command:
             assert description == f"What {tool} does.\n\nThrough Holddown: {a.command_refusal}"
-        else:
+        elif not tool.startswith("holddown_"):     # Holddown's own tools
             assert description == f"What {tool} does."
 
 

@@ -232,6 +232,7 @@ SERVER = Server(
     timer_example=120,
     commit_ok="Configuration committed on",
     confirm_ok="Commit confirmed on",
+    rollback_ok="Rolled back on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
     batch_results=batch_results,
@@ -241,6 +242,8 @@ SERVER = Server(
         "command": ["execute_command", "execute_command_batch"],
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
+        # In multivendor-netconf-mcp after 0.4.3; the proxy uses it where the upstream lists it.
+        "rollback": "rollback_commit",
     },
     upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
               "~/.config/holddown/devices.json"),

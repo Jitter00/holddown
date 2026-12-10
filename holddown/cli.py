@@ -39,6 +39,8 @@ tools:
   command: [{command_tools}]
   commit: {commit}
   confirm: {confirm}
+  # rollback: rollback_commit     # the server's tool that takes an unconfirmed change back
+                                  # now, where it is not the adapter's own name for it
 
 # CLI commands the agent may run. Everything else is denied.
 commands:
@@ -52,12 +54,30 @@ production:
   # plan_ttl_minutes: 60          # how long a dry run stays good for its commit
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
 
+# Standing checks: BGP sessions that have to be Established before any change on a router
+# is confirmed. A change file can set one aside for its own change.
+# `seconds` is how long a change gets to pass its checks: after it, Holddown rolls a change
+# back at once that is not in the state it is held to, where the server has a tool for that.
+# Without it a change has until its rollback timer.
+# checks:
+#   established:
+#     router-name: [192.0.2.1]
+#   seconds: 60
+
+# Change files: one per change request, written by a person in the `changes` folder next
+# to this file (or `dir`). An agent names one when it makes a change set, and the set is
+# held to its routers, its checks and its timer.
+# changes:
+#   required: true                # no change set without a change file
+
 # Tell a person when break-glass is used, when a commit changed something else than its
 # dry run, or when an unconfirmed change was not rolled back. Try it: holddown notify-test
 # notify:
 #   webhook: https://hooks.example.com/...      # gets {{"text": "..."}} as JSON
 #   command: [/usr/local/bin/holddown-notify]   # gets the event as JSON on stdin
-#   events: [break-glass, commit-differs, not-rolled-back]   # also: approval-requested
+#   events: [break-glass, commit-differs, not-rolled-back, change-set-split,
+#            change-set-stopped, rolled-back-early]
+#   # also: approval-requested
 
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
@@ -122,9 +142,17 @@ def _disconnected(record):
 def _describe(record):
     age = int(time.time() - record.get("requested_at", time.time()))
     print(f"request   {_rid(record)}   status: {record['status']}   requested {age}s ago")
-    print(f"change    {record['hash'][:8]}")
-    print(f"router    {record['router']} ({record['label']})")
-    print(f"findings  {', '.join(record['findings'])}")
+    members = record.get("change_set")
+    if members:
+        print(f"change set {record['hash'][:8]}: {len(members)} routers, committed in this "
+              f"order and confirmed all together or not at all")
+        for index, member in enumerate(members, 1):
+            print(f"  {index}. {member['router']} ({member['label']}): "
+                  f"{', '.join(member['findings']) or 'no change found'}")
+    else:
+        print(f"change    {record['hash'][:8]}")
+        print(f"router    {record['router']} ({record['label']})")
+        print(f"findings  {', '.join(record['findings'])}")
     if record.get("requester"):
         print(f"asked by  {record['requester']}'s agent"
               + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
@@ -132,9 +160,11 @@ def _describe(record):
         print("agent     not connected right now; an approval waits for it to reconnect and "
               "retry, until the request lapses")
     if record.get("timer_seconds"):
-        print(f"timer     the router takes the change back after {record['timer_seconds']} "
+        print(f"timer     {'each router' if record.get('change_set') else 'the router'} "
+              f"takes the change back after {record['timer_seconds']} "
               f"seconds unless the agent confirms it")
-    print("change the router reported in the dry run:\n")
+    print("changes the routers reported in their dry runs; your one signature is for all "
+          "of them:\n" if members else "change the router reported in the dry run:\n")
     print("    " + record["diff"].replace("\n", "\n    ") + "\n")
 
 
@@ -182,6 +212,7 @@ def cmd_pending(_):
                 + (f" ({commit.looks} tries failed)" if commit.looks else ""))
         who = f"{commit.user}'s agent" if commit.user else "an agent"
         flags = "".join(f"; {flag}" for flag in (
+            f"part of change set {commit.change_set[:8]}" if commit.change_set else "",
             "" if commit.checked else "not looked at by the agent",
             f"will not be confirmed: {commit.differs}" if commit.differs else "") if flag)
         print(f"unconfirmed change on {router}: {commit.change_hash[:8]} by {who}, "

@@ -227,13 +227,16 @@ tell a person:
     notify:
       webhook: https://hooks.example.com/...        # gets {"text": "..."} as JSON
       command: [/usr/local/bin/holddown-notify]     # gets the event as JSON on stdin
-      events: [break-glass, commit-differs, not-rolled-back]
+      events: [break-glass, commit-differs, not-rolled-back, change-set-split,
+               change-set-stopped]
 
 | Event | When |
 |---|---|
 | `break-glass` | a requester approved their own agent's change alone, and it was committed |
 | `commit-differs` | what a commit changed is not what its dry run showed |
 | `not-rolled-back` | an unconfirmed change was still on the router after its timer, or Holddown could not tell |
+| `change-set-split` | some routers of a change set were confirmed and one could not be |
+| `change-set-stopped` | the commit of a change set failed part of the way; what was committed rolls back |
 | `approval-requested` | a change waits for `holddown approve` (not sent unless listed) |
 
 Give a webhook, a command, or both. The webhook body is one `text` field, which Slack,
@@ -281,6 +284,115 @@ adapter.
   8. `confirm_commit` is refused when the change list in the commit's reply is not the one
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
      upstream did something else. The router then rolls back when the timer runs out.
+
+### A change on more than one router
+
+Both ends of a link, or a filter and the routers that use it, are one change to the person
+who approves it. A change set makes them one to Holddown. The proxy adds three tools of
+its own to the upstream's:
+
+1. `holddown_change_set` takes `changes`: one entry per router, in the order to commit
+   them, each with the arguments the commit tool takes for it. Holddown dry-runs every
+   entry and records the set. If one dry run fails or is refused, no set is made. It also
+   takes `established`: BGP sessions, each a router of the set and a neighbour's address,
+   that have to be Established before the set is confirmed.
+2. `holddown_commit_change_set` commits the set. Holddown holds every router of it,
+   judges the set as one, and commits the members itself, in order:
+   - one member that touches management access on a production router refuses them all;
+   - if any member needs an approval, the call asks for one, for the whole set.
+     `holddown approve` shows every router, every diff, the timer and the sessions the set
+     is held to, and the one signature covers them all;
+   - every member gets the same rollback timer, a lab router too. Holddown sizes it from
+     the number of members: 30 seconds for each commit, two minutes for the checks and 5
+     seconds for each confirm, in whole minutes, given to each router in its own unit. The
+     agent can ask for longer with `timer_seconds`. A set that needs more than
+     `production.max_timer_minutes` is refused before anything is committed;
+   - the first member whose commit fails, or changes something else than its dry run
+     showed, stops the rest (`change-set-stopped`). Nothing of the set is then confirmed.
+   The commit tool refuses a member of a set by itself.
+3. `holddown_confirm_change_set` confirms every member or none. Before the first confirm is
+   sent, every member has to be committed and still unconfirmed, unchanged from its dry
+   run, looked at with a `show` command (production routers) and with time left on its
+   timer. Then Holddown looks itself:
+   - it runs a command on every member, up to three times, and refuses the confirm when
+     one does not answer (`member-unreachable`): a change on one router that cut the path
+     to another is found here;
+   - it reads the BGP sessions each member's own change touches, as for any change, and
+     the sessions listed under `established` (`state-not-reached`).
+   `confirm_commit` for one member alone is refused.
+
+A set that is not confirmed is taken back by the routers themselves, each when its own
+timer runs out. The routers of a set are of one kind. Hide any of the three tools by
+listing it under `tools: hidden`.
+
+### What a change is held to: standing checks and change files
+
+A check decides whether a change is confirmed. It does not stop the commit: the change is
+on the router, under its rollback timer, and a check that does not pass leaves it to roll
+back. There are two kinds, and neither is the agent's to write.
+
+**Standing checks** are in the policy file and hold for every change, one router's or a
+set's: BGP sessions that have to be Established before a confirm on that router.
+
+    checks:
+      established:
+        vsrx1: [10.0.1.2]
+      seconds: 60               # how long a change gets to pass its checks
+
+**A change file** is for one change request. A person writes it in the `changes` folder
+next to the policy file (`/etc/holddown/changes/CR-1234.yaml` on a bastion; `changes: dir`
+names another folder), and the agent gives its name as `change` to `holddown_change_set`.
+
+    summary: move the peering with AS65002 to the new link
+    routers: [vsrx1, vsrx2]     # the only routers the change may touch
+    timer_minutes: 5            # the router's own rollback timer: the last resort
+    check_seconds: 60           # how long the checks get to pass
+    established:                # sessions that have to be Established
+      vsrx1: [10.0.9.2]
+    down:                       # sessions meant to be down
+      vsrx1: [10.0.1.2]
+
+- Every field is optional. `routers` refuses a set that names any other router.
+- `established` adds to the standing checks and to what the agent listed; it may name a
+  router that is not in the set.
+- `down` is the one way to set a standing check aside: the session is taken off the list
+  for this change, a session lost by the change is not held against it, and the confirm
+  waits until the session is down.
+- `timer_minutes` is the rollback timer of every member, in place of the one Holddown
+  works out. It has to cover the commits and may not be longer than
+  `production.max_timer_minutes`.
+- `check_seconds` is the check window of this change, in place of the policy's
+  `checks: seconds`. It is shorter than the timer.
+- The file is read when the set is made, and what it says is part of what the approver is
+  shown and signs. A change to the file afterwards does not reach that set.
+- With a change file a set can be one router. `changes: required: true` refuses a change
+  set that names no change file. A commit of one change by itself has no change file.
+
+**Two timers.** The router's rollback timer is the last resort: it acts when nobody can
+reach the router any more, and it is the only one that needs nothing from Holddown. The
+check window is shorter and is Holddown's: a session can drop and come back after a
+change, so a check that fails inside the window only refuses the confirm. When the window
+is over, Holddown reads the checks itself, whether or not the agent has asked for a
+confirm, and a change that is not in the state it is held to is rolled back at once, a
+set on every member, the last one committed first. A confirm after the window that fails
+its checks does the same (`checks-failed`). A change that passes is left for the agent to
+confirm, as before.
+
+- Rolling back before the timer needs a tool for it in the upstream server, named under
+  `tools: rollback` (`rollback_commit` by default). `holddown-ios-mcp` and
+  `holddown-srlinux-mcp` have one, and multivendor-netconf-mcp has one in the releases
+  after 0.4.3. Juniper's junos-mcp-server does not: without the tool the check window
+  changes nothing, the refusal says so, and the change is left to its timer. The agent
+  is never shown the tool.
+- The proxy that made the commit does the looking. If it is gone when the window ends,
+  the timer is what is left.
+- A router that cannot be reached when the window ends counts as a failed check: the
+  members that can be reached are rolled back, and the one that cannot has its timer.
+
+**A change that could never pass is not committed.** If a change's diff takes down a BGP
+session (removes the neighbour or shuts it down) that the change is held to have
+Established, the commit is refused (`contradicts-check`) and nothing reaches the router.
+A change file that lists the session under `down` is how a person says it is meant.
 
 Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
 `allowed_signers` (see [Approval setup](#approval-setup)); state in
@@ -580,6 +692,15 @@ the MCP configuration.
   the check.
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
+- **A change set is confirmed router by router.** There is no commit across routers. All
+  the checks pass before the first confirm is sent, but the confirms then go out one at a
+  time: a router that cannot be reached at that moment rolls back while the others keep
+  the change. Holddown reports the split (`change-set-split`) and a second call tries the
+  rest; it does not undo what was confirmed. Holddown does not know how the routers
+  are connected: the commit order is the caller's, a wrong one makes the set fail and roll
+  back, and the only checks across routers are that each one answers and the BGP sessions
+  the caller listed. A commit that takes longer than the 30 seconds the timers allow for
+  eats into the time for the checks.
 - **Another user's commit confirms a pending change.** On Junos any commit confirms a pending
   `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
   change again, and reports a change that is still on the router to the agent and in the
