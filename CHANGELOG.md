@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/Jitter00/holddown/compare/v0.20.1...v0.21.0) (2026-12-10)
+
+
+### Features
+
+* change sets, checks a change is held to, and a rollback before the timer ([#45](https://github.com/Jitter00/holddown/issues/45)) ([cf4d660](https://github.com/Jitter00/holddown/commit/cf4d6608f83c39d472b36757c82f1887bca60179))
+
 ## [0.20.1](https://github.com/Jitter00/holddown/compare/v0.20.0...v0.20.1) (2026-12-07)
 
 
