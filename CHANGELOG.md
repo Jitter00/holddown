@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/Jitter00/holddown/compare/v0.21.0...v0.22.0) (2026-12-10)
+
+
+### Features
+
+* a reason for a change, with evidence Holddown reads itself ([#47](https://github.com/Jitter00/holddown/issues/47)) ([d36dfcb](https://github.com/Jitter00/holddown/commit/d36dfcb069ff2f24a64b9c17c41db49379472fb6))
+
 ## [0.21.0](https://github.com/Jitter00/holddown/compare/v0.20.1...v0.21.0) (2026-12-10)
 
 
