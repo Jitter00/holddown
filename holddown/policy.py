@@ -14,6 +14,7 @@ but a read is forwarded for it.
 import hashlib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,7 @@ class Verdict:
     findings: tuple = ()
     request: str = ""             # the approval request that let it through, and who
     approver: str = ""            # signed it
+    change_set: str = ""          # the hash of the change set the call is part of, if any
 
 
 @dataclass
@@ -66,6 +68,17 @@ class Policy:
     platforms: dict = field(default_factory=dict)      # router -> its adapter, from `devices`
     # platform name -> allow_prefixes, where `commands.platforms` gives it its own
     platform_prefixes: dict = field(default_factory=dict)
+    # Standing checks: router -> the BGP neighbours that have to be Established before
+    # any change on it is confirmed.
+    established: dict = field(default_factory=dict)
+    # Change files: the folder a person keeps them in, and whether a change set needs one.
+    changes_dir: Path = Path("changes")
+    changes_required: bool = False
+    # The upstream's tool that takes an unconfirmed change back now, where it has one, and
+    # the seconds a change gets for its checks to pass before Holddown uses it. 0: a change
+    # has until its timer, and the router rolls it back.
+    rollback: str = ""
+    check_seconds: int = 0
 
     @property
     def adapter(self):
@@ -187,6 +200,96 @@ def _devices(listed, server, default):
     return labels, platforms
 
 
+def sessions(listed, where):
+    """{router: [neighbour addresses]} from a `router: [addresses]` section of a policy
+    or change file; ValueError when it is not one."""
+    if listed is None:
+        return {}
+    if not isinstance(listed, dict):
+        raise ValueError(f"{where} lists BGP neighbour addresses per router")
+    found = {}
+    for router, peers in listed.items():
+        peers = [peers] if isinstance(peers, str) else peers
+        if not isinstance(peers, list) or not peers or not all(
+                isinstance(peer, str) and adapters.ADDRESS.match(peer) for peer in peers):
+            raise ValueError(f"{where}: {router} takes a list of BGP neighbour addresses")
+        found[str(router)] = list(dict.fromkeys(peers))
+    return found
+
+
+CHANGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+CHANGE_FIELDS = {"summary", "routers", "established", "down", "timer_minutes",
+                 "check_seconds"}
+
+
+def read_change(policy, name):
+    """(change, problem) for the change file of this name in the policy's changes folder.
+
+    A change file is written by a person, for one change request, where the agent cannot
+    write. It says what that change is held to before it is confirmed:
+
+        summary: move the peering with AS65002 to the new link
+        routers: [vsrx1, vsrx2]         # the only routers the change may touch
+        timer_minutes: 5                # the router's own rollback timer, the last resort
+        check_seconds: 60               # the checks pass within this, or Holddown rolls
+                                        # the change back at once
+        established:                    # sessions that have to be Established
+          vsrx1: [10.0.9.2]
+        down:                           # sessions meant to be down, also where the
+          vsrx1: [10.0.1.2]             # policy's standing checks want them up
+    """
+    if not isinstance(name, str) or not CHANGE_NAME.fullmatch(name):
+        return None, "`change` is the name of a change request, such as CR-1234."
+    try:
+        raw = yaml.safe_load((policy.changes_dir / f"{name}.yaml").read_text())
+    except FileNotFoundError:
+        return None, (f"Holddown has no change file for {name}. A person has to write one "
+                      f"before an agent can work on that change; do not retry.")
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        return None, f"The change file of {name} cannot be read ({type(error).__name__})."
+    try:
+        if not isinstance(raw, dict) or set(raw) - CHANGE_FIELDS:
+            raise ValueError(f"it takes {', '.join(sorted(CHANGE_FIELDS))}")
+        routers, minutes = raw.get("routers") or [], raw.get("timer_minutes") or 0
+        if not isinstance(routers, list) or not all(isinstance(r, str) for r in routers):
+            raise ValueError("routers is a list of router names")
+        if isinstance(minutes, bool) or not isinstance(minutes, int) or minutes < 0:
+            raise ValueError("timer_minutes is a whole number")
+        check = raw.get("check_seconds") or 0
+        if isinstance(check, bool) or not isinstance(check, int) or check < 0:
+            raise ValueError("check_seconds is a whole number")
+        if check and minutes and check >= 60 * minutes:
+            raise ValueError("check_seconds is shorter than the timer of timer_minutes")
+        change = {"name": name, "routers": routers, "timer": 60 * minutes, "check": check,
+                  "established": sessions(raw.get("established"), "established"),
+                  "down": sessions(raw.get("down"), "down")}
+    except ValueError as error:
+        return None, (f"The change file of {name} is not one Holddown can use ({error}). "
+                      f"A person has to correct it; do not retry.")
+    for router in {*change["established"], *change["down"]}:
+        a = policy.adapter_for(router)
+        if a is None or not (a.bgp_command and a.bgp_states):
+            return None, (f"The change file of {name} holds the change to BGP sessions of "
+                          f"{router}, which Holddown cannot read. A person has to correct "
+                          f"it; do not retry.")
+    return change, ""
+
+
+def held_to(policy, routers, change_set=None):
+    """{router: (neighbours that have to be Established, neighbours meant to be down)}
+    before a confirm. The policy's standing checks hold for the routers a change is on;
+    a change set adds its own sessions, and what its change file means to be down is
+    taken off the list and has to be down."""
+    up = {router: list(policy.established.get(router, ())) for router in routers}
+    down = dict(change_set.down) if change_set else {}
+    for router, peers in (change_set.established if change_set else {}).items():
+        up[router] = list(dict.fromkeys([*up.get(router, ()), *peers]))
+    for router, peers in down.items():
+        up[router] = [peer for peer in up.get(router, ()) if peer not in peers]
+    return {router: (up.get(router, []), down.get(router, []))
+            for router in dict.fromkeys([*up, *down]) if up.get(router) or down.get(router)}
+
+
 def load(path=None):
     path = Path(path).expanduser() if path else default_path()
     if not path.exists():
@@ -200,7 +303,16 @@ def load(path=None):
            for name, said in (commands.get("platforms") or {}).items()}
     tools, prod = raw["tools"], raw.get("production", {})
     approvals = raw.get("approvals") or {}
+    changes = raw.get("changes") or {}
+    try:
+        standing = sessions((raw.get("checks") or {}).get("established"),
+                            "checks: established")
+    except ValueError as error:
+        raise SystemExit(f"holddown: {error}") from None
     signers = approvals.get("allowed_signers")
+    window = (raw.get("checks") or {}).get("seconds") or 0
+    if isinstance(window, bool) or not isinstance(window, int) or window < 0:
+        raise SystemExit("holddown: checks: seconds is a whole number of seconds")
     return Policy(
         upstream=raw["upstream"],
         server=server,
@@ -226,6 +338,12 @@ def load(path=None):
         default=default,
         platforms=platforms,
         platform_prefixes=own,
+        established=standing,
+        changes_dir=(Path(changes["dir"]).expanduser() if changes.get("dir")
+                     else path.parent / "changes"),
+        changes_required=changes.get("required") is True,
+        rollback=str(tools.get("rollback", server.tools.get("rollback")) or ""),
+        check_seconds=window,
     )
 
 
@@ -325,14 +443,42 @@ def commit_differs(adapter, plan, committed, mgmt=()):
     return ""
 
 
-def state_problems(pending, now):
+def clashes(adapter, diff, up):
+    """The BGP neighbours a change takes down that it is held to have Established: such a
+    change can never be confirmed, which is known before it is committed."""
+    if not (adapter and adapter.bgp_expect and diff and up):
+        return []
+    expect, _ = adapter.bgp_expect(diff)
+    return [peer for peer in up if expect.get(peer) == "down"]
+
+
+def set_clashes(policy, change_set):
+    """{router: neighbours} for the members of a set whose change takes down a session
+    the set is held to have Established."""
+    held = held_to(policy, change_set.routers, change_set)
+    found = {member["router"]: clashes(policy.adapter_for(member["router"]), member["diff"],
+                                       held.get(member["router"], ((), ()))[0])
+             for member in change_set.members}
+    return {router: peers for router, peers in found.items() if peers}
+
+
+CLASH = ("It could never be confirmed, so nothing was committed. Do not retry it or split "
+         "it. If the session is meant to go down, a person has to say so in a change file "
+         "(`down`); tell the human.")
+
+
+def state_problems(pending, now, down=()):
     """Why the BGP sessions are not what the change waiting to be confirmed means them to
     be; empty when they are. `now` is {neighbour: Established}, or None when the sessions
-    could not be read."""
+    could not be read. `down` holds the neighbours a change file means to be down: what
+    the diff or the sessions before the change say of those is left out, and the change
+    file's own check stands in for it."""
     if now is None:
         return ["the BGP sessions could not be read"]
     problems = []
     for peer, want in sorted(pending.expect.items()):
+        if peer in down:
+            continue
         up = now.get(peer, False)
         if want == "up" and not up:
             problems.append(f"{peer} is not Established, and the change means it to be")
@@ -340,7 +486,8 @@ def state_problems(pending, now):
             problems.append(f"{peer} is still Established, and the change takes it down")
     if not pending.wide:
         for peer, was in sorted((pending.bgp_before or {}).items()):
-            if was and peer not in pending.expect and not now.get(peer, False):
+            if (was and peer not in pending.expect and peer not in down
+                    and not now.get(peer, False)):
                 problems.append(f"{peer} was Established before the change and is not now")
     return problems
 
@@ -445,6 +592,8 @@ def decide(policy, state, tool, args):
     """Verdict for one tool call. `state` is a holddown.state.Session."""
     if tool in policy.hidden:
         return Verdict("deny", "hidden-tool", f"{tool} is not available through Holddown.")
+    if tool in (SET_COMMIT, SET_CONFIRM):
+        return (_commit_set if tool == SET_COMMIT else _confirm_set)(policy, state, args)
     if tool in policy.read:
         return Verdict("allow", "read")
     if tool in policy.command:
@@ -496,6 +645,12 @@ def _confirm(policy, state, args):
     a = policy.adapter_for(router)
     label = policy.label(router)
     pending = state.pending.get(router)
+    if pending is not None and pending.change_set:
+        return Verdict("deny", "change-set-member",
+                       f"The unconfirmed change on {router} is part of change set "
+                       f"{pending.change_set[:8]}, which is confirmed as a whole or not at "
+                       f"all: call {SET_CONFIRM} with change_set={pending.change_set[:8]}.",
+                       label, pending.change_hash, change_set=pending.change_set)
     if label != "production":
         return Verdict("allow", "confirm", label=label)
     if pending is None:
@@ -557,6 +712,14 @@ def _commit(policy, state, args):
                        f"back.", label, digest)
     if args.get(a.dry_run):
         return Verdict("allow", "dry-run", label=label, change_hash=digest)
+    change_set = set_member(state, router, digest)
+    if change_set is not None:
+        return Verdict("deny", "change-set-member",
+                       f"This change on {router} is a member of change set {change_set.id}, "
+                       f"and Holddown commits a set as a whole: call {SET_COMMIT} with "
+                       f"change_set={change_set.id}. To commit it as one change after all, "
+                       f"dry-run it again by itself first.",
+                       label, digest, change_set=change_set.hash)
     if label != "production":
         return Verdict("allow", "lab", label=label, change_hash=digest)
 
@@ -588,6 +751,13 @@ def _commit(policy, state, args):
                        f"({', '.join(denied)}). It is not allowed through the agent, with or "
                        f"without approval: {NEXT_DENIED}",
                        label, digest, found)
+    clash = clashes(a, plan.diff, policy.established.get(router))
+    if clash:
+        return Verdict("deny", "contradicts-check",
+                       f"This change takes down the BGP session with {', '.join(clash)} on "
+                       f"{router}, and the policy's standing checks hold every change on "
+                       f"{router} to that session being Established. {CLASH}",
+                       label, digest, found)
     if not args.get(a.timer):
         return Verdict("deny", "rollback-not-armed",
                        f"{router} is production. Commit with {a.timer} (for example "
@@ -606,3 +776,265 @@ def _commit(policy, state, args):
     return Verdict("ask", "approval-required",
                    f"{router} is production and this change ({', '.join(found)}) needs a human "
                    f"approval.", label, digest, found)
+
+
+# Change sets: changes on two or more routers, approved as one, committed by Holddown in
+# one go and confirmed as one. The three tools are Holddown's own; the upstream has no
+# such thing.
+SET_TOOL = "holddown_change_set"
+SET_COMMIT = "holddown_commit_change_set"
+SET_CONFIRM = "holddown_confirm_change_set"
+# What a set's timers are sized from, in seconds: the time one commit may take, the time
+# the agent gets to check the routers, and the timer each member must have left when the
+# confirms start.
+SET_COMMIT_SECONDS = 30
+SET_CHECK_SECONDS = 120
+CONFIRM_MARGIN = 5
+
+
+def set_member(state, router, digest):
+    """The open set that has this change on this router as a member, or None."""
+    for key in list(state.sets):
+        change_set = state.sets.get(key)
+        for member in change_set.members if change_set else ():
+            if member["router"] == router and member["hash"] == digest:
+                return change_set
+    return None
+
+
+def set_label(policy, change_set):
+    """production if any member is; else what the first one is."""
+    labels = [policy.label(router) for router in change_set.routers]
+    return "production" if "production" in labels else labels[0]
+
+
+def set_denied(policy, change_set):
+    """{router: findings} for the production members whose change is never allowed."""
+    found = {member["router"]: sorted(set(member["findings"]) & policy.deny_findings)
+             for member in change_set.members if policy.label(member["router"]) == "production"}
+    return {router: denied for router, denied in found.items() if denied}
+
+
+def set_needs_approval(policy, change_set):
+    return any(policy.label(member["router"]) == "production"
+               and not set(member["findings"]) <= policy.allow_findings
+               for member in change_set.members)
+
+
+def set_seconds(change_set):
+    """The shortest timer a set can be committed with: time for every commit, for the
+    checks and for every confirm, in whole minutes (a router that counts in minutes
+    rounds up anyway)."""
+    count = len(change_set.members)
+    least = count * (SET_COMMIT_SECONDS + CONFIRM_MARGIN) + SET_CHECK_SECONDS
+    return -(-least // 60) * 60
+
+
+def set_timers(policy, change_set, asked=None):
+    """(seconds, {router: the timer in its adapter's unit}, rule, reason) for the commit
+    of a set. Every member gets the same time. `asked` is the timer the agent asked for,
+    which may be longer than the shortest one; rule and reason say why the set cannot be
+    committed with it, and are empty when it can."""
+    least = set_seconds(change_set)
+    fixed = change_set.timer        # from the set's change file, where it gives one
+    if fixed and asked not in (None, fixed):
+        return least, {}, "bad-argument", (
+            f"Change request {change_set.change} sets the rollback timer of this set, to "
+            f"{fixed} seconds. Leave timer_seconds out.")
+    asked = fixed or asked
+    if asked is not None and (isinstance(asked, bool) or not isinstance(asked, int)
+                              or asked % 60 or asked < least):
+        return least, {}, "bad-argument", (
+            f"The rollback timer of this set is a whole number of minutes in seconds, "
+            f"{least} or more (time for {len(change_set.members)} commits, the checks and "
+            f"the confirms), not {asked!r}. " + (
+                f"The change file of {change_set.change} gives it; a person has to "
+                f"correct that." if fixed else f"Leave timer_seconds out for {least}."))
+    seconds = asked or least
+    timers = {router: seconds // policy.adapter_for(router).timer_seconds
+              for router in change_set.routers}
+    if seconds > policy.max_timer and set_label(policy, change_set) == "production":
+        why = (f"the timer may be {policy.max_timer} seconds at most" if seconds > least else
+               f"a set of {len(change_set.members)} routers needs {least} seconds")
+        return seconds, timers, "timer-too-long", (
+            f"On a production router a change may stay unconfirmed for "
+            f"{policy.max_timer // 60} minutes at most, and {why}. " + (
+                "" if seconds > least else
+                "Make smaller sets, or have a person raise production.max_timer_minutes."))
+    return seconds, timers, "", ""
+
+
+def set_forecast(policy, change_set):
+    """What the commit of a change set will meet, said when the set is made."""
+    name = change_set.id
+    denied = set_denied(policy, change_set)
+    if denied:
+        where = "; ".join(f"{router}: {', '.join(found)}" for router, found in denied.items())
+        return (f"Holddown: the commit of change set {name} will be refused, all of it. "
+                f"It could cut management access ({where}): {NEXT_DENIED}")
+    clash = set_clashes(policy, change_set)
+    if clash:
+        where = "; ".join(f"{peer} on {r}" for r, peers in clash.items() for peer in peers)
+        return (f"Holddown: the commit of change set {name} will be refused. It takes down "
+                f"a BGP session it is held to have Established ({where}), so it could "
+                f"never be confirmed. If the session is meant to go down, a person has to "
+                f"say so in a change file (`down`); tell the human.")
+    seconds, _, _, problem = set_timers(policy, change_set)
+    if problem:
+        return f"Holddown: the commit of change set {name} will be refused. {problem}"
+    window = change_set.check or policy.check_seconds
+    soon = (f" If the checks Holddown makes have not passed {window} seconds after the "
+            f"commit, it rolls the set back at once." if window else "")
+    approval = (" The call will be refused with an approval request for the whole set; "
+                "give its id to the human and retry when it is approved."
+                if set_needs_approval(policy, change_set) else " It needs no approval.")
+    return (f"Holddown: change set {name} is recorded. Next: call {SET_COMMIT} with "
+            f"change_set={name}.{approval} Holddown then commits the members itself, in "
+            f"this order: {', '.join(change_set.routers)}, each with a rollback timer of "
+            f"{seconds} seconds. After that, check every router with a show command and "
+            f"call {SET_CONFIRM} with change_set={name}. Holddown confirms all the members "
+            f"or none; a member that is not confirmed rolls back by itself when its timer "
+            f"runs out.{soon}")
+
+
+def _waiting(state, change_set, member):
+    """The unconfirmed commit of a member of a set, or None when the router does not hold
+    it (not committed yet, rolled back, or something else is on the router)."""
+    held = state.pending.get(member["router"])
+    if (held is None or held.change_set != change_set.hash
+            or held.change_hash != member["hash"]):
+        return None
+    return held
+
+
+def _commit_set(policy, state, args):
+    """The commit of a whole change set. The set is judged as one: a member that is never
+    allowed refuses them all, one approval is for them all, and nothing is committed
+    unless every member can be."""
+    change_set = find_set(state, args.get("change_set"))
+    if change_set is None:
+        return Verdict("deny", "no-such-change-set",
+                       f"Holddown has no change set '{args.get('change_set')}' of this "
+                       f"agent. Give the id that {SET_TOOL} returned.")
+    name, label, found = change_set.id, set_label(policy, change_set), change_set.findings
+    again = f"Make the set again with {SET_TOOL}"
+
+    def deny(rule, reason):
+        return Verdict("deny", rule, reason, label, change_set.hash, found,
+                       change_set=change_set.hash)
+
+    if change_set.committed:
+        return deny("change-set-used",
+                    f"Change set {name} was committed already, in full or in part, and a "
+                    f"set serves one commit. {again} once every router of it has rolled "
+                    f"back.")
+    for member in change_set.members:
+        router = member["router"]
+        if state.pending.get(router) is not None:
+            return deny("unconfirmed-change-pending",
+                        f"{router} has an unconfirmed change. Nothing of change set {name} "
+                        f"is committed until that change is confirmed or rolled back and "
+                        f"Holddown has looked at the router.")
+        plan = state.plans.get(member["hash"])
+        if (plan is None or time.time() - plan.created_at > policy.plan_ttl
+                or plan.diff != member["diff"]):
+            return deny("plan-first",
+                        f"The dry run of {router}'s change in change set {name} is gone, "
+                        f"older than {policy.plan_ttl // 60} minutes, or was made again and "
+                        f"shows another change than the set holds. {again}.")
+    denied = set_denied(policy, change_set)
+    if denied:
+        where = "; ".join(f"{r}: {', '.join(f)}" for r, f in denied.items())
+        return deny("deny-finding",
+                    f"Change set {name} could cut management access ({where}). It is not "
+                    f"allowed through the agent, with or without approval, and no member "
+                    f"of it is committed: {NEXT_DENIED}")
+    clash = set_clashes(policy, change_set)
+    if clash:
+        where = "; ".join(f"{peer} on {r}" for r, peers in clash.items() for peer in peers)
+        return deny("contradicts-check",
+                    f"Change set {name} takes down a BGP session it is held to have "
+                    f"Established ({where}), by the policy's standing checks or its own. "
+                    f"{CLASH}")
+    _, _, rule, problem = set_timers(policy, change_set, args.get("timer_seconds"))
+    if problem:
+        return deny(rule, problem)
+    if not set_needs_approval(policy, change_set):
+        return Verdict("allow", "change-set-commit", label=label,
+                       change_hash=change_set.hash, findings=found,
+                       change_set=change_set.hash)
+    return Verdict("ask", "approval-required",
+                   f"Change set {name} ({', '.join(change_set.routers)}) has production "
+                   f"routers and changes ({', '.join(found)}) that need a human approval, "
+                   f"one for the whole set.", label, change_set.hash, found,
+                   change_set=change_set.hash)
+
+
+def find_set(state, name):
+    """The one open change set whose hash starts with `name`, or None."""
+    name = name if isinstance(name, str) else ""
+    keys = [key for key in list(state.sets) if len(name) >= 8 and key.startswith(name)]
+    return state.sets.get(keys[0]) if len(keys) == 1 else None
+
+
+def _confirm_set(policy, state, args):
+    """The confirm of a whole change set. It is allowed only when every member that is
+    still to be confirmed can be: committed, unchanged from its dry run, looked at, and
+    with time left on its timer."""
+    change_set = find_set(state, args.get("change_set"))
+    if change_set is None:
+        return Verdict("deny", "no-such-change-set",
+                       f"Holddown has no change set '{args.get('change_set')}' of this "
+                       f"agent. Give the id that {SET_TOOL} returned.")
+    name, label = change_set.id, set_label(policy, change_set)
+
+    def deny(rule, reason):
+        return Verdict("deny", rule, reason, label, findings=change_set.findings,
+                       change_set=change_set.hash)
+
+    rolls = "What was committed rolls back by itself when its timer runs out."
+    left = [m for m in change_set.members if m["hash"] not in change_set.confirmed]
+    if not left:
+        return deny("nothing-to-confirm", f"Every member of change set {name} is confirmed.")
+    missing = [m["router"] for m in left if m["hash"] not in change_set.committed]
+    if missing and not change_set.committed:
+        return deny("change-set-incomplete",
+                    f"Change set {name} is not committed yet: call {SET_COMMIT} first.")
+    if missing:
+        return deny("change-set-incomplete",
+                    f"Change set {name} was not committed on {', '.join(missing)}: its "
+                    f"commit stopped before. Holddown confirms nothing of the set. {rolls}")
+    held = {m["router"]: _waiting(state, change_set, m) for m in left}
+    gone = [router for router, pending in held.items() if pending is None]
+    if gone:
+        return deny("change-set-broken",
+                    f"The change of change set {name} on {', '.join(gone)} is no longer "
+                    f"waiting to be confirmed: its timer ran out or it was rolled back. "
+                    f"Holddown confirms nothing of the set. {rolls} Tell the human.")
+    if any(pending.user != state.user for pending in held.values()):
+        return deny("not-yours", f"Change set {name} was committed by another agent "
+                                 f"connection, and only that agent can confirm it.")
+    need = CONFIRM_MARGIN * len(left)
+    short = [router for router, pending in held.items()
+             if pending.deadline - time.time() < need]
+    if short:
+        return deny("timer-ran-out",
+                    f"The timer on {', '.join(short)} has less than {need} seconds left, "
+                    f"which is not enough to confirm all {len(left)} members before it "
+                    f"runs out. Holddown confirms nothing of change set {name}. {rolls}")
+    differs = {router: pending.differs for router, pending in held.items() if pending.differs}
+    if differs:
+        what = "; ".join(f"{router}: {why}" for router, why in differs.items())
+        return deny("commit-differs",
+                    f"What a router changed at the commit is not what the dry run showed "
+                    f"({what}), so Holddown confirms nothing of change set {name}. {rolls} "
+                    f"Tell the human; do not commit again before they have looked.")
+    unseen = [router for router, pending in held.items()
+              if not pending.checked and policy.label(router) == "production"]
+    if unseen:
+        return deny("check-before-confirm",
+                    f"Check the result first: run a show command on {', '.join(unseen)}, "
+                    f"then call {SET_CONFIRM} again. If the set is not confirmed, every "
+                    f"member rolls back by itself.")
+    return Verdict("allow", "change-set-confirm", label=label, findings=change_set.findings,
+                   change_set=change_set.hash)

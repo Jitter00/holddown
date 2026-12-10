@@ -121,6 +121,7 @@ SERVER = Server(
     timer_example=120,
     commit_ok="Configuration committed on",
     confirm_ok="Commit confirmed on",
+    rollback_ok="Rolled back on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
     # The router hands grep its options as they are, so only ones that cannot name a file.
@@ -140,6 +141,7 @@ SERVER = Server(
         "command": ["execute_command"],
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
+        "rollback": "rollback_commit",
     },
     upstream=("holddown-srlinux-mcp", "-f", "~/.config/holddown/devices.json"),
     upstream_hint="",

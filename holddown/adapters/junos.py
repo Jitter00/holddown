@@ -151,6 +151,7 @@ SERVER = Server(
     timer_example=5,
     commit_ok="Configuration successfully loaded and committed",
     confirm_ok="Pending commit on",
+    rollback_ok="Rolled back the pending commit on",
     failure_prefixes=("Error", "Failed", "Connection error", "An error occurred", "Router "),
     diff_of=diff_of,
     committed_diff=committed_diff,
@@ -168,6 +169,8 @@ SERVER = Server(
         "command": ["execute_junos_command", "execute_junos_command_batch"],
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
+        # Not in Juniper's junos-mcp-server; the proxy uses it where the upstream lists it.
+        "rollback": "rollback_commit",
     },
     upstream=("junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"),
     upstream_hint=(

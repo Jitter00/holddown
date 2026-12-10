@@ -57,6 +57,30 @@ already listed further down, this names its section and the item stays there.
 
 ## Gaps in the proxy
 
+- [ ] Change sets (`holddown_change_set`) were run against a stand-in server only: run one
+      on two lab routers, with an approval, a session under `established`, a member that
+      fails and a timer that runs out. Measure how long a commit takes on each platform:
+      the timers allow 30 seconds for one.
+- [ ] Change sets: find the sessions between two members without being told (needs each
+      router's own addresses), and checks for more than BGP.
+- [ ] Change sets: routers of more than one kind in one set.
+- [ ] The check window and the early rollback of one change were run on SR Linux 26.7 and
+      on vSRX 20.4 behind a patched junos-mcp-server (2026-12-10): a change whose check
+      failed was rolled back when the window ended, 30 seconds into a 300-second timer
+      and 60 seconds into a 5-minute one. Not run on a router: a change set rolled back
+      on several members, a confirm that comes after the window, and `rollback_commit`
+      of `holddown-ios-mcp` (`configure revert now`).
+- [ ] `rollback_commit` for junos-mcp-server is a local patch so far (rollback 1 and
+      commit, refused unless a commit confirmed is pending): propose it to Juniper.
+- [ ] `rollback_commit` of multivendor-netconf-mcp was run on EOS, Junos, IOS XE and IOS XR
+      and is not released: raise the version `holddown init` pins (`NETCONF_MCP` in
+      `adapters/iosxe.py`) when it is, and run the early rollback through Holddown there.
+- [ ] `holddown sweep` does not look when a check window ends: only the proxy that made
+      the commit does.
+- [ ] Change files (`changes/CR-1234.yaml`) and standing checks were run against a
+      stand-in server only. Then: `changes: required` for a commit of one change too;
+      the change request's name in the commit comment; change requests read from
+      ServiceNow or Jira in place of a file; checks for more than BGP sessions.
 - [ ] A notification that cannot be sent is logged and the change goes on. Decide whether
       break-glass should be refused when nobody can be told.
 - [ ] Send a break-glass notification from a real `holddown approve --alone`, and one to a

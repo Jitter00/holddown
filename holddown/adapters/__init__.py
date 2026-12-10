@@ -121,6 +121,10 @@ class Server:
     # output, or None where the reply does not say}. Without it the reply is one answer
     # for every router named.
     batch_results: Callable[[str], dict] | None = None
+    # How the reply of the server's rollback tool starts when the router took its
+    # unconfirmed change back; the tool is named under `rollback` in `tools`. Empty: the
+    # server cannot roll a change back before its timer, and the timer is all there is.
+    rollback_ok: str = ""
 
     def platform(self, name):
         """One of this server's platforms, or None when it has none of that name."""

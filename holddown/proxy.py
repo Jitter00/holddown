@@ -6,6 +6,7 @@ Every tools/call is decided by holddown.policy.decide() before it is forwarded.
 """
 import asyncio
 import contextlib
+import dataclasses
 import os
 import re
 import secrets
@@ -17,8 +18,8 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from . import adapters, signing
 from . import policy as pol
-from . import signing
 from . import state as st
 
 
@@ -30,7 +31,7 @@ def _text(result):
     return "\n".join(c.text for c in result.content if getattr(c, "text", None))
 
 
-def _approval_gate(verdict, plan, session, policy, timer=0):
+def _approval_gate(verdict, plan, session, policy, timer=0, members=None):
     """Turn an `ask` verdict into allow (signed approval, used once) or a refusal.
 
     The request's nonce, router and diff come from this proxy's memory, never from the
@@ -119,7 +120,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
             "label": verdict.label, "findings": list(verdict.findings),
             "requester": session.user, "four_eyes": policy.four_eyes,
             "timer_seconds": timer,
-            "diff": plan.diff, "config_text": plan.config_text})
+            "diff": plan.diff, "config_text": plan.config_text,
+            **({"change_set": members} if members else {})})
         session.notices.append(st.audit("approval-requested", request=request.id,
                                         hash=change, router=plan.router))
     who = ("Ask the human to have another approver" if policy.four_eyes
@@ -131,7 +133,29 @@ def _approval_gate(verdict, plan, session, policy, timer=0):
                   f"refusal. You cannot approve it yourself.")
 
 
+def _set_gate(verdict, session, policy, timer):
+    """The approval gate for the commit of a change set. One request and one signature
+    are for the whole set: what is signed is the set's hash and the diff of every member,
+    under its router's name and in commit order, with the sessions the set is held to, as
+    this proxy recorded them."""
+    change_set = session.sets[verdict.change_set]
+    whole = st.Plan(", ".join(change_set.routers), change_set.text("diff"),
+                    change_set.findings, change_set.text("config_text"))
+    members = [{"router": m["router"], "label": policy.label(m["router"]),
+                "findings": list(m["findings"])} for m in change_set.members]
+    answer = _approval_gate(verdict, whole, session, policy, timer, members)
+    return dataclasses.replace(answer, change_set=change_set.hash)
+
+
+def _in_set(value):
+    """The change set of a verdict or an unconfirmed commit, as a field for an audit
+    line; nothing where there is none."""
+    return {"change_set": value.change_set[:8]} if value.change_set else {}
+
+
 LOOKS = 5           # tries at looking at a router after a timer, before giving up
+PROBES = 3          # tries at reaching a member of a change set before its confirm
+PROBE_AGAIN = 5     # seconds between two tries
 LOOK_AGAIN = 60     # seconds between two tries
 
 
@@ -154,12 +178,12 @@ async def rolled_back(upstream, policy, session, router, pending):
         pending.looks, pending.look_at = pending.looks + 1, time.time() + LOOK_AGAIN
         session.pending[router] = pending
         st.audit("look-failed", router=router, hash=pending.change_hash[:8],
-                 owner=pending.user, attempt=pending.looks, note=note)
+                 owner=pending.user, attempt=pending.looks, note=note, **_in_set(pending))
         return "unseen"
     state = "unclear" if state == "unseen" else state
     session.notices.append(st.audit(
         "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
-        owner=pending.user,
+        owner=pending.user, **_in_set(pending),
         note=note or {"rolled-back": "a dry run of the change shows its diff again",
                       "still-in-place": "a dry run of the change changes nothing"}[state]))
     if state == "still-in-place":
@@ -231,8 +255,74 @@ def build(upstream, policy, session, source=None):
     @server.list_tools()
     async def list_tools():
         known = policy.read | policy.command | {policy.commit, policy.confirm}
-        return [told(t) for t in await upstream_tools()
-                if t.name in known and t.name not in policy.hidden]
+        listed = [told(t) for t in await upstream_tools()
+                  if t.name in known and t.name not in policy.hidden]
+        # Holddown's own tools, where the agent has the commit and the confirm tool.
+        if {policy.commit, policy.confirm} <= {t.name for t in listed}:
+            listed += [t for t in own_tools() if t.name not in policy.hidden]
+        return listed
+
+    def own_tools():
+        change = {"type": "object", "required": [s.router, s.config], "properties": {
+            name: {"type": "string"} for name in (s.router, s.config, s.format) if name}}
+        session_ = {"type": "object", "required": [s.router, "neighbor"], "properties": {
+            s.router: {"type": "string"}, "neighbor": {"type": "string"}}}
+        name_ = {"type": "string", "description": f"The id {pol.SET_TOOL} returned."}
+        return [
+            types.Tool(
+                name=pol.SET_TOOL,
+                description=(
+                    f"Make a change set: changes on two or more routers that belong "
+                    f"together (both ends of a link, say). Holddown dry-runs every change "
+                    f"and records the set; nothing is committed. A human approves the set "
+                    f"as one, seeing every router's diff. {pol.SET_COMMIT} then commits "
+                    f"every member, and {pol.SET_CONFIRM} confirms them all or none; what "
+                    f"is not confirmed rolls back by itself. The routers of a set are of "
+                    f"one kind, and each is in the set once. Do not commit a member with "
+                    f"{policy.commit}."),
+                inputSchema={"type": "object", "required": ["changes"], "properties": {
+                    "change": {
+                        "type": "string",
+                        "description": "The change request this set is for, such as "
+                                       "CR-1234, where a person has put one on file. "
+                                       "Holddown then holds the set to what that file "
+                                       "says: its routers, its checks and its timer."},
+                    "changes": {"type": "array", "minItems": 1, "items": change,
+                                "description": f"One entry per router, in the order to "
+                                               f"commit them (the router farthest from "
+                                               f"you first), with the arguments "
+                                               f"{policy.commit} takes for it."},
+                    "established": {
+                        "type": "array", "items": session_,
+                        "description": "BGP sessions that have to be Established before "
+                                       "the set is confirmed: a router of the set and the "
+                                       "neighbour's address as that router knows it. Give "
+                                       "both ends of a session between two routers of the "
+                                       "set. Holddown reads the sessions itself."}}}),
+            types.Tool(
+                name=pol.SET_COMMIT,
+                description=(
+                    f"Commit a change set made with {pol.SET_TOOL}. Holddown holds every "
+                    f"router of the set, commits the members in the set's order, each "
+                    f"with a rollback timer it sizes itself, and stops at the first one "
+                    f"that fails; what was committed then rolls back by itself."),
+                inputSchema={"type": "object", "required": ["change_set"], "properties": {
+                    "change_set": name_,
+                    "timer_seconds": {
+                        "type": "integer",
+                        "description": "A longer rollback timer than the one Holddown "
+                                       "works out, in seconds, a whole number of minutes. "
+                                       "Leave it out unless the checks need more time."}}}),
+            types.Tool(
+                name=pol.SET_CONFIRM,
+                description=(
+                    f"Confirm a change set committed with {pol.SET_COMMIT}, once every "
+                    f"router is checked with a show command. Holddown reaches every "
+                    f"router and reads its BGP sessions first, and confirms every member, "
+                    f"or none when one of them cannot be."),
+                inputSchema={"type": "object", "required": ["change_set"],
+                             "properties": {"change_set": name_}}),
+        ]
 
     def told(tool):
         """A command tool with the command rules added to its description, so that an
@@ -302,7 +392,11 @@ def build(upstream, policy, session, source=None):
             return [*content[0], *alerts], content[1]
         return [*content, *alerts]
 
-    async def forward(name, args):
+    async def forward(name, args, alone=True):
+        """`alone` is False for the dry run of a member of a change set."""
+        own = {pol.SET_TOOL: make_set, pol.SET_COMMIT: commit_set, pol.SET_CONFIRM: confirm_set}
+        if name in own and name not in policy.hidden:
+            return await own[name](name, args)
         if name != policy.commit:
             return await judged(name, args)
         # One call of the commit tool per router at a time, from any proxy: the call is
@@ -311,7 +405,7 @@ def build(upstream, policy, session, source=None):
         router = str(args.get(s.router, ""))
         try:
             async with st.reserved(session.pending, router):
-                return await judged(name, args)
+                return await judged(name, args, alone)
         except st.Busy:
             reason = (f"Another commit or dry run is being made on {router} right now, and "
                       f"it has not finished within {st.RESERVE_WAIT} seconds. Nothing was "
@@ -321,7 +415,7 @@ def build(upstream, policy, session, source=None):
                      command=None, dry_run=bool(args.get(s.dry_run)))
             raise Refused(f"Holddown refused this call (router-busy). {reason}") from None
 
-    async def judged(name, args):
+    async def judged(name, args, alone=True):
         verdict = pol.decide(policy, session, name, args)
         if not schemas:
             await upstream_tools()
@@ -340,45 +434,594 @@ def build(upstream, policy, session, source=None):
         st.audit("decision", tool=name, routers=routers, label=verdict.label,
                  verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
                  hash=verdict.change_hash[:8], findings=list(verdict.findings),
-                 command=args.get(s.command), dry_run=bool(args.get(s.dry_run)))
+                 command=args.get(s.command), dry_run=bool(args.get(s.dry_run)),
+                 **_in_set(verdict))
         if verdict.decision != "allow":
             raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
         if name not in (policy.commit, policy.confirm):
             return await sent(name, args, verdict, s)
         # A commit or a confirm that was allowed is for a router whose platform is known.
-        return await sent(name, args, verdict, policy.adapter_for(args.get(s.router, "")))
+        a = policy.adapter_for(args.get(s.router, ""))
+        if name == policy.confirm:
+            async with acting:
+                return await sent(name, args, verdict, a, alone)
+        return await sent(name, args, verdict, a, alone)
 
-    async def sent(name, args, verdict, a):
+    def watched_on(router, a, label):
+        """Whether the proxy reads the BGP sessions of a router around a change."""
+        return bool(a.bgp_command and policy.bgp_check and label == "production")
+
+    async def bgp_problems(router, held, down=()):
+        """Why the BGP sessions of a router are not what its unconfirmed change means them
+        to be; empty when they are, or when the change says nothing about them. A look by
+        the agent says that it looked, not what it saw: before a confirm the proxy reads
+        the sessions itself."""
+        if not (held.expect or any((held.bgp_before or {}).values())):
+            return []
+        now = await bgp_sessions(router)
+        problems = pol.state_problems(held, now, down)
+        st.audit("state-checked", router=router, hash=held.change_hash[:8],
+                 before=held.bgp_before, now=now, expect=held.expect, problems=problems,
+                 **_in_set(held))
+        return problems
+
+    async def sessions_held(router, up, down, **where):
+        """Why the BGP sessions of a router are not what a change is held to: `up` has to
+        be Established and `down` may not be. Read by the proxy itself."""
+        now = await bgp_sessions(router)
+        problems = [f"{peer} is not Established, and has to be" for peer in up
+                    if not (now or {}).get(peer)]
+        problems += [f"{peer} is not down, and the change means it to be" for peer in down
+                     if now is None or now.get(peer)]
+        st.audit("sessions-checked", router=router, established=up, down=down, now=now,
+                 problems=problems, **where)
+        return problems
+
+    # One confirm or one early rollback at a time in this proxy: the look at a change
+    # when its checks are due does not run into the agent's confirm of it.
+    acting = asyncio.Lock()
+
+    async def change_problems(router, held):
+        """Why one change on a router is not in the state it is held to: what its diff
+        means for the BGP sessions, and the policy's standing checks."""
+        a = policy.adapter_for(router)
+        problems = []
+        if held is not None and watched_on(router, a, policy.label(router)):
+            problems += await bgp_problems(router, held)
+        standing = policy.established.get(router)
+        if standing:
+            problems += await sessions_held(router, standing, [])
+        return problems
+
+    async def roll_back(router, why, tell=True):
+        """Have a router take its unconfirmed change back now, with the upstream's tool
+        for that. Returns "" when it did, else why not: the change is then left to the
+        router's own timer."""
+        a, held = policy.adapter_for(router), session.pending.get(router)
+        if held is None:
+            return "its change is no longer waiting to be confirmed"
+        note = ""
+        try:
+            if not schemas:
+                await upstream_tools()
+            tool = policy.rollback if a.rollback_ok and policy.rollback in schemas else ""
+            if not tool:
+                note = "its server has no tool that rolls a change back before its timer"
+            else:
+                args = {a.router: router}
+                if a.comment and a.comment in (schemas[tool].get("properties") or {}):
+                    args[a.comment] = ("checks not passed, rolled back "
+                                       + pol.commit_tag(held.change_hash, session.user))
+                async with st.reserved(session.pending, router):
+                    result = await upstream.call_tool(tool, args)
+                text = _text(result)
+                if result.isError or not text.lstrip().startswith(a.rollback_ok):
+                    note = " ".join(text.split())[:300] or "the rollback failed"
+        except Exception as error:      # noqa: BLE001  busy, or the upstream is gone
+            note = f"{type(error).__name__}: {error}"
+        if note:
+            st.audit("rollback-failed", router=router, hash=held.change_hash[:8], note=note,
+                     why=why, **_in_set(held))
+            return note
+        session.pending.pop(router, None)
+        record = st.audit("rolled-back-now", router=router, hash=held.change_hash[:8],
+                          owner=held.user, why=why, **_in_set(held))
+        if tell:
+            session.notices.append(record)
+        return ""
+
+    def left_of(router):
+        held = session.pending.get(router)
+        return max(0, int(held.deadline - time.time())) if held else 0
+
+    async def check_later(router, pending):
+        """Look at a change when its checks are due, also if the agent has gone quiet:
+        one that is not in the state it is held to is rolled back now."""
+        await asyncio.sleep(max(0, pending.check_by - time.time()))
+        try:
+            async with acting:
+                now = session.pending.get(router)
+                if now is None or now.token != pending.token:
+                    return                  # confirmed, rolled back, or another commit
+                problems = await change_problems(router, now)
+                if not problems:
+                    return
+                why = "; ".join(problems)
+                st.audit("checks-failed", router=router, hash=now.change_hash[:8],
+                         problems=problems)
+                note = await roll_back(router, why)
+                session.alerts.append(
+                    f"Holddown: the change on {router} was not in the state it is held "
+                    f"to when its checks were due ({why}). " + (
+                        f"Holddown could not roll it back early ({note}); {router} rolls "
+                        f"back by itself in {left_of(router)} seconds." if note else
+                        f"Holddown rolled it back on {router} now.")
+                    + " Tell the human; do not make the change again before they have "
+                      "looked.")
+            await tell()
+        except Exception as error:      # noqa: BLE001  the router's timer still stands
+            st.audit("checks-not-run", router=router, note=f"{type(error).__name__}: {error}")
+
+    def said(lost, unsettled):
+        return "; ".join([*(f"{router}: cannot be reached" for router in lost),
+                          *(f"{router}: {', '.join(problems)}"
+                            for router, problems in unsettled.items())])
+
+    def set_check_by(change_set):
+        """When the checks of a committed set are due: its window, from the last commit."""
+        times = [held.check_by for held in map(session.pending.get, change_set.routers)
+                 if held is not None and held.change_set == change_set.hash]
+        return max(times) if times and all(times) else 0
+
+    async def undo_set(change_set, why):
+        """Roll back every member of a set that is committed and not confirmed, the last
+        one committed first. Returns (routers rolled back, {router: why not})."""
+        done, failed = [], {}
+        for member in reversed(change_set.members):
+            router = member["router"]
+            held = session.pending.get(router)
+            if (member["hash"] in change_set.confirmed or held is None
+                    or held.change_set != change_set.hash):
+                continue
+            note = await roll_back(router, why, tell=False)
+            if note:
+                failed[router] = note
+            else:
+                done.append(router)
+        session.notices.append(st.audit(
+            "change-set-rolled-back", change_set=change_set.id, rolled_back=done,
+            failed=failed, why=why, owner=change_set.user))
+        if not failed:
+            session.sets.pop(change_set.hash, None)
+        return done, failed
+
+    def undone(change_set, why, done, failed):
+        """What to say of a set that was rolled back early."""
+        kept = (f" It could not roll back {', '.join(failed)} "
+                f"({'; '.join(failed.values())}): what is left rolls back by itself when "
+                f"its timer runs out." if failed else "")
+        return (f"Change set {change_set.id} was not in the state it is held to when its "
+                f"checks were due ({why}). Holddown rolled it back now on "
+                f"{', '.join(done) or 'no router'}.{kept} Tell the human; do not make the "
+                f"set again before they have looked.")
+
+    async def check_set_later(key, by):
+        """Look at a committed set when its checks are due, as check_later() does."""
+        await asyncio.sleep(max(0, by - time.time()))
+        try:
+            async with acting:
+                change_set = session.sets.get(key)
+                if change_set is None:
+                    return                  # confirmed, or rolled back
+                left = [m for m in change_set.members if m["hash"] not in change_set.confirmed]
+                if not left or any(pol._waiting(session, change_set, m) is None for m in left):
+                    return
+                lost, unsettled = await set_problems(change_set, left)
+                if not (lost or unsettled):
+                    return
+                why = said(lost, unsettled)
+                st.audit("checks-failed", change_set=change_set.id, problems=unsettled,
+                         unreachable=lost)
+                done, failed = await undo_set(change_set, why)
+                session.alerts.append("Holddown: " + undone(change_set, why, done, failed))
+            await tell()
+        except Exception as error:      # noqa: BLE001  the routers' timers still stand
+            st.audit("checks-not-run", change_set=key[:8],
+                     note=f"{type(error).__name__}: {error}")
+
+    async def set_problems(change_set, left):
+        """(members that cannot be reached, {router: why its sessions are not what the set
+        is held to}) for the members of a set that are still to be confirmed."""
+        # With every change in place, can each router still be reached? A member that a
+        # change on another member cut off is found here, and not by a confirm that fails.
+        lost = [m["router"] for m in left if not await reached(m["router"])]
+        st.audit("change-set-probed", change_set=change_set.id,
+                 routers=[m["router"] for m in left], unreachable=lost)
+        if lost:
+            return lost, {}
+        unsettled = {}
+        for member in left:
+            router = member["router"]
+            problems = []
+            if watched_on(router, policy.adapter_for(router), policy.label(router)):
+                held = session.pending.get(router)
+                problems = (await bgp_problems(router, held, change_set.down.get(router, ()))
+                            if held is not None else
+                            ["its change is no longer waiting to be confirmed"])
+            if problems:
+                unsettled[router] = problems
+        # The sessions the change is held to: the policy's standing checks, the set's own,
+        # and what its change file says, on the routers of the set or on any other.
+        for router, (up, down) in pol.held_to(policy, change_set.routers, change_set).items():
+            problems = await sessions_held(router, up, down, change_set=change_set.id)
+            if problems:
+                unsettled[router] = [*unsettled.get(router, ()), *problems]
+        return [], unsettled
+
+    def refuse(name, rule, reason, routers=(), label="", change_set=""):
+        """Refuse a call of one of Holddown's own tools, on the record."""
+        st.audit("decision", tool=name, routers=list(routers), label=label, verdict="deny",
+                 rule=rule, reason=reason, hash="", findings=[], command=None,
+                 dry_run=False, **({"change_set": change_set[:8]} if change_set else {}))
+        raise Refused(f"Holddown refused this call ({rule}). {reason}")
+
+    async def make_set(name, args):
+        """Dry-run every member of a change set and put the set on record. Each dry run
+        goes the way of any other: reserved, judged, forwarded, its plan recorded. One
+        that fails refuses the set, and nothing was committed."""
+        changes, sessions = args.get("changes"), args.get("established") or []
+        fields = {name for name in (s.router, s.config, s.format) if name}
+        # A set of one router is for a change that has a change file to be held to.
+        fewest = 1 if args.get("change") else 2
+        if (not set(args) <= {"changes", "established", "change"}
+                or not isinstance(changes, list) or len(changes) < fewest
+                or not all(isinstance(c, dict) and set(c) <= fields
+                           and isinstance(c.get(s.router), str) and c[s.router]
+                           and isinstance(c.get(s.config), str) for c in changes)):
+            refuse(name, "bad-argument",
+                   f"{name} takes `changes`: a list of two or more entries (one will do "
+                   f"with `change`), each with "
+                   f"{s.router} and {s.config}"
+                   + (f", and {s.format} where it is not the default" if s.format else "")
+                   + ", and nothing else; and optionally `established` and `change`.")
+        routers = [change[s.router] for change in changes]
+        request = None
+        if policy.changes_required and not args.get("change"):
+            refuse(name, "change-required",
+                   "This policy takes a change set only for a change request a person "
+                   "has put on file: give its name as `change`. Ask the human for it.",
+                   routers)
+        if args.get("change"):
+            request, problem = pol.read_change(policy, args["change"])
+            if problem:
+                refuse(name, "no-such-change", problem, routers)
+            outside = [router for router in routers if router not in request["routers"]]
+            if request["routers"] and outside:
+                refuse(name, "outside-the-change",
+                       f"Change request {request['name']} is for "
+                       f"{', '.join(request['routers'])}, and not for "
+                       f"{', '.join(outside)}. Do not retry it with other routers; tell "
+                       f"the human.", routers)
+        if len(set(routers)) != len(routers):
+            refuse(name, "bad-argument",
+                   "A router is in a change set once: put all of its changes in one entry.",
+                   routers)
+        kinds = {router: policy.adapter_for(router) for router in routers}
+        strangers = [router for router, a in kinds.items() if a is None]
+        if strangers:
+            verdict = pol._unknown(policy, strangers)
+            refuse(name, verdict.rule, verdict.reason, routers)
+        if len({a.platform.name for a in kinds.values()}) > 1:
+            said = ", ".join(f"{router} is {a.platform.name}" for router, a in kinds.items())
+            refuse(name, "change-set-mixed",
+                   f"The routers of a change set are of one kind, and these are not: {said}. "
+                   f"Make one set per kind, or commit the changes one by one.", routers)
+        established = {}
+        for entry in sessions if isinstance(sessions, list) else [None]:
+            a = kinds.get(entry.get(s.router)) if isinstance(entry, dict) else None
+            peer = entry.get("neighbor") if isinstance(entry, dict) else None
+            if (a is None or set(entry) != {s.router, "neighbor"} or not isinstance(peer, str)
+                    or not adapters.ADDRESS.match(peer)):
+                refuse(name, "bad-argument",
+                       f"`established` is a list of entries with {s.router}, a router of "
+                       f"the set, and `neighbor`, the address of a BGP neighbour.", routers)
+            if not (a.bgp_command and a.bgp_states):
+                refuse(name, "bad-argument",
+                       f"Holddown cannot read the BGP sessions of {entry[s.router]}, so it "
+                       f"cannot hold the set to one.", routers)
+            established.setdefault(entry[s.router], [])
+            if peer not in established[entry[s.router]]:
+                established[entry[s.router]].append(peer)
+        for router, peers in (request["established"] if request else {}).items():
+            established[router] = list(dict.fromkeys([*established.get(router, ()), *peers]))
+        members, content, started = [], [], time.time()
+        for change in changes:
+            router, a = change[s.router], kinds[change[s.router]]
+            try:
+                reply = await forward(policy.commit, {**change, a.dry_run: True},
+                                      alone=False)
+            except Refused as refusal:
+                refuse(name, "change-set-dry-run-failed",
+                       f"The dry run on {router} was refused or failed, so no set was made "
+                       f"and nothing was committed. {refusal}", routers, policy.label(router))
+            reply = reply[0] if isinstance(reply, tuple) else reply
+            digest = pol.change_hash(a, router, change)
+            plan = session.plans.get(digest)
+            if plan is None or plan.created_at < started:
+                refuse(name, "change-set-dry-run-failed",
+                       f"The dry run on {router} did not show a change, so no set was "
+                       f"made and nothing was committed. {router} answered: "
+                       f"{_text(types.CallToolResult(content=reply))[:500]}", routers,
+                       policy.label(router))
+            members.append({"router": router, "hash": digest, "args": dict(change),
+                            "diff": plan.diff,
+                            "findings": list(plan.findings), "config_text": plan.config_text})
+            content += [types.TextContent(type="text", text=f"== {len(members)}. {router} =="),
+                        *reply]
+        about = ({"change": request["name"], "down": request["down"],
+                  "timer": request["timer"], "check": request["check"]} if request else {})
+        change_set = st.ChangeSet(
+            st.set_hash([m["hash"] for m in members], established, **about), members,
+            session.user, established=established, **about)
+        # A change on a router is a member of one open set: an older set of this agent
+        # that names one of these routers is dropped.
+        for key in list(session.sets):
+            older = session.sets.get(key)
+            if older is not None and set(older.routers) & set(routers):
+                del session.sets[key]
+        session.sets[change_set.hash] = change_set
+        label = pol.set_label(policy, change_set)
+        st.audit("decision", tool=name, routers=routers, label=label, verdict="allow",
+                 rule="change-set", reason="", hash="", findings=list(change_set.findings),
+                 command=None, dry_run=True, change_set=change_set.id)
+        st.audit("change-set-recorded", change_set=change_set.id, routers=routers,
+                 members=[m["hash"][:8] for m in members],
+                 findings=list(change_set.findings), established=established, **about)
+        content.append(types.TextContent(type="text",
+                                         text=pol.set_forecast(policy, change_set)))
+        return content
+
+    async def commit_set(name, args):
+        """Commit every member of a change set, in its order. Every router of the set is
+        held first, so that the set is judged against what is on the routers and nothing
+        else is committed in between. Each member is committed as any change is, with the
+        timer the set was sized for. The first member that fails stops the rest: what was
+        committed is then not confirmed and rolls back by itself."""
+        change_set = pol.find_set(session, args.get("change_set"))
+        routers = change_set.routers if change_set else []
+        async with contextlib.AsyncExitStack() as held:
+            for router in sorted(routers):      # one order for every proxy: no deadlock
+                try:
+                    await held.enter_async_context(st.reserved(session.pending, router))
+                except st.Busy:
+                    refuse(name, "router-busy",
+                           f"Another commit or dry run is being made on {router} right "
+                           f"now. Nothing of the set was committed. Try again in a moment.",
+                           routers, change_set=change_set.hash)
+            verdict = pol.decide(policy, session, name, args)
+            if verdict.decision != "deny" and not set(args) <= {"change_set", "timer_seconds"}:
+                verdict = pol.Verdict("deny", "bad-argument",
+                                      f"{name} takes `change_set` and `timer_seconds`.",
+                                      verdict.label, change_set=verdict.change_set)
+            seconds, timers = 0, {}
+            if verdict.decision != "deny":
+                seconds, timers, _, _ = pol.set_timers(policy, change_set,
+                                                       args.get("timer_seconds"))
+            if verdict.decision == "ask":
+                verdict = _set_gate(verdict, session, policy, seconds)
+            st.audit("decision", tool=name, routers=routers, label=verdict.label,
+                     verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
+                     hash=verdict.change_hash[:8], findings=list(verdict.findings),
+                     command=None, dry_run=False, **_in_set(verdict))
+            if verdict.decision != "allow":
+                raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
+            content, started, done = [], time.time(), []
+            for member in change_set.members:
+                router = member["router"]
+                a = policy.adapter_for(router)
+                late = time.time() - started > len(routers) * pol.SET_COMMIT_SECONDS
+                problem = ("the commits before it took longer than the set's timers allow "
+                           "for" if late else "")
+                if not problem:
+                    one = pol.Verdict(
+                        "allow", verdict.rule, label=policy.label(router),
+                        change_hash=member["hash"], findings=tuple(member["findings"]),
+                        request=verdict.request, approver=verdict.approver,
+                        change_set=change_set.hash)
+                    try:
+                        reply = await sent(policy.commit,
+                                           {**member["args"], a.timer: timers[router]}, one, a)
+                        reply = reply[0] if isinstance(reply, tuple) else reply
+                    except Exception as error:      # noqa: BLE001  refused, or the upstream is gone
+                        reply = [types.TextContent(type="text", text=str(error))]
+                    content += [types.TextContent(type="text", text=f"== {router} =="), *reply]
+                    now = session.pending.get(router)
+                    if (now is None or now.change_hash != member["hash"]
+                            or now.change_set != change_set.hash):
+                        problem = "the commit failed"
+                    elif now.differs:
+                        problem = f"what it changed is not what its dry run showed ({now.differs})"
+                if problem:
+                    change_set = session.sets.get(change_set.hash, change_set)
+                    if not change_set.committed:    # a set serves one commit, begun or not
+                        change_set.committed.append("")
+                        session.sets[change_set.hash] = change_set
+                    session.notices.append(st.audit(
+                        "change-set-stopped", change_set=change_set.id, router=router,
+                        note=problem, committed=done))
+                    raise Refused(
+                        f"Holddown: the commit of change set {change_set.id} stopped at "
+                        f"{router}: {problem}. Committed before it: "
+                        f"{', '.join(done) or 'nothing'}. Holddown will confirm nothing of "
+                        f"this set, and what was committed rolls back by itself within "
+                        f"{seconds} seconds. Tell the human; do not make the set again "
+                        f"before the routers have rolled back.\n\n"
+                        + "\n".join(item.text for item in content if getattr(item, "text", "")))
+                done.append(router)
+            st.audit("change-set-committed", change_set=change_set.id, routers=routers,
+                     timer_seconds=seconds, request=verdict.request,
+                     approver=verdict.approver)
+            by, soon = set_check_by(change_set), ""
+            if by:
+                task = asyncio.create_task(check_set_later(change_set.hash, by))
+                watchers.add(task)
+                task.add_done_callback(watchers.discard)
+                soon = (f" Holddown looks at the set itself in {int(by - time.time())} "
+                        f"seconds, and rolls it back at once if it is not in the state "
+                        f"it is held to by then.")
+            content.append(types.TextContent(type="text", text=(
+                f"Holddown: change set {change_set.id} is committed on every router: "
+                f"{', '.join(routers)}. Each rolls back by itself in {seconds} seconds "
+                f"unless the set is confirmed.{soon} Next: check every router with a show "
+                f"command, then call {pol.SET_CONFIRM} with change_set={change_set.id}.")))
+            return content
+
+    async def reached(router):
+        """Whether a router answers a command now, asked a few times: after a change on
+        its neighbour a router can be out of reach for some seconds."""
+        a = policy.adapter_for(router)
+        for attempt in range(PROBES):
+            if attempt:
+                await asyncio.sleep(PROBE_AGAIN)
+            try:
+                reply = await upstream.call_tool(
+                    policy.raw["tools"]["command"][0],
+                    {a.router: router, a.command: a.bgp_command or a.example_check})
+            except Exception:           # noqa: BLE001  the upstream is gone or answers badly
+                continue
+            if not reply.isError and not _text(reply).lstrip().startswith(a.failure_prefixes):
+                return True
+        return False
+
+    async def confirm_set(name, args):
+        async with acting:
+            return await confirm_set_now(name, args)
+
+    async def confirm_set_now(name, args):
+        """Confirm every member of a change set, or none. The rules, and then the proxy's
+        own look at the BGP sessions, are passed by all the members before the first
+        confirm is sent. After that the confirms go out one by one: a router that cannot
+        be reached then leaves the set split, which is said and put on record."""
+        verdict = pol.decide(policy, session, name, args)
+        change_set = session.sets.get(verdict.change_set) if verdict.change_set else None
+        routers = change_set.routers if change_set else []
+        if verdict.decision != "allow" or set(args) != {"change_set"}:
+            refuse(name, *((verdict.rule, verdict.reason) if verdict.decision != "allow" else
+                           ("bad-argument", f"{name} takes `change_set` and nothing else.")),
+                   routers, verdict.label, verdict.change_set)
+        left = [m for m in change_set.members if m["hash"] not in change_set.confirmed]
+        lost, unsettled = await set_problems(change_set, left)
+        by = set_check_by(change_set)
+        if (lost or unsettled) and by and time.time() >= by:
+            why = said(lost, unsettled)
+            st.audit("checks-failed", change_set=change_set.id, problems=unsettled,
+                     unreachable=lost)
+            done, failed = await undo_set(change_set, why)
+            refuse(name, "checks-failed", undone(change_set, why, done, failed), routers,
+                   verdict.label, change_set.hash)
+        soon = (f" The checks are due in {int(by - time.time())} seconds: if the set is "
+                f"not in that state by then, Holddown rolls it back at once." if by else "")
+        if lost:
+            refuse(name, "member-unreachable",
+                   f"Holddown cannot reach {', '.join(lost)} with change set "
+                   f"{change_set.id} in place, so no member was confirmed. Every member "
+                   f"rolls back by itself when its timer runs out. If the router should "
+                   f"be reachable, call {name} again; if not, let the set roll back, and "
+                   f"tell the human.{soon}", routers, verdict.label, change_set.hash)
+        if unsettled:
+            what = "; ".join(f"{router}: {', '.join(problems)}"
+                             for router, problems in unsettled.items())
+            refuse(name, "state-not-reached",
+                   f"The BGP sessions are not what change set {change_set.id} means them "
+                   f"to be ({what}). No member was confirmed. A session can take a minute "
+                   f"to come up: look again and call {name} again. Every member rolls back "
+                   f"by itself when its timer runs out; if the sessions do not get there, "
+                   f"let them, and tell the human.{soon}", routers, verdict.label,
+                   change_set.hash)
+        st.audit("decision", tool=name, routers=routers, label=verdict.label, verdict="allow",
+                 rule=verdict.rule, reason="", hash="", findings=list(verdict.findings),
+                 command=None, dry_run=False, change_set=change_set.id)
+        failed, content = {}, []
+        for member in left:
+            router = member["router"]
+            a = policy.adapter_for(router)
+            try:
+                result = await upstream.call_tool(policy.confirm, {a.router: router})
+                text = _text(result)
+                done = not result.isError and text.startswith(a.confirm_ok)
+            except Exception as error:      # noqa: BLE001  the upstream is gone or answers badly
+                text, done = f"{type(error).__name__}: {error}", False
+            content.append(types.TextContent(type="text", text=f"{router}: {text}"))
+            if not done:
+                failed[router] = text
+                continue
+            session.pending.pop(router, None)
+            change_set.confirmed.append(member["hash"])
+            session.sets[change_set.hash] = change_set
+            st.audit("confirmed", router=router, hash=member["hash"][:8],
+                     change_set=change_set.id)
+        if not failed:
+            del session.sets[change_set.hash]
+            st.audit("change-set-confirmed", change_set=change_set.id, routers=routers)
+            content.append(types.TextContent(
+                type="text", text=f"Holddown: change set {change_set.id} is confirmed on "
+                                  f"every router: {', '.join(routers)}."))
+            return content
+        kept = [m["router"] for m in change_set.members if m["hash"] in change_set.confirmed]
+        session.notices.append(st.audit(
+            "change-set-split", change_set=change_set.id, router=", ".join(failed),
+            confirmed=kept, failed=failed))
+        raise Refused(
+            f"Holddown: change set {change_set.id} is SPLIT. Confirmed, and staying: "
+            f"{', '.join(kept) or 'none'}. Not confirmed: {', '.join(failed)}, which roll "
+            f"back by themselves when their timers run out unless a new call of {name} "
+            f"confirms them in time. Call it again now, once; if it fails again, tell the "
+            f"human at once: the routers no longer hold one consistent change.\n\n"
+            + "\n".join(item.text for item in content))
+
+    async def sent(name, args, verdict, a, alone=True):
         """Forward a call that was allowed, and keep the record of what it did. `a` is
         the adapter of the router a commit or a confirm is for, and the server for any
-        other call."""
+        other call. `alone` is False for the dry run of a member of a change set, whose
+        next steps are the set's and not the one change's."""
         if name == policy.commit and a.comment and not args.get(a.dry_run):
             tag = pol.commit_tag(verdict.change_hash, session.user, verdict.request,
                                  verdict.approver)
             args = {**args, a.comment: f"{args.get(a.comment) or ''} {tag}".strip()}
         router = args.get(a.router, "")
-        watched = bool(name in (policy.commit, policy.confirm) and a.bgp_command
-                       and policy.bgp_check and verdict.label == "production")
+        watched = (name in (policy.commit, policy.confirm)
+                   and watched_on(router, a, verdict.label))
         before = None
         if watched and name == policy.commit and not args.get(a.dry_run):
             before = await bgp_sessions(router)     # to see afterwards what the change cost
-        held = session.pending.get(router) if watched and name == policy.confirm else None
-        if held and (held.expect or any((held.bgp_before or {}).values())):
-            # A look by the agent says that it looked, not what it saw. Before a confirm
-            # the proxy reads the BGP sessions itself.
-            now = await bgp_sessions(router)
-            problems = pol.state_problems(held, now)
-            st.audit("state-checked", router=router, hash=held.change_hash[:8],
-                     before=held.bgp_before, now=now, expect=held.expect, problems=problems)
+        if name == policy.confirm:
+            held = session.pending.get(router)
+            problems = await change_problems(router, held)
+            due = held.check_by if held else 0
+            if problems and due and time.time() >= due:
+                why = "; ".join(problems)
+                st.audit("checks-failed", router=router, hash=held.change_hash[:8],
+                         problems=problems)
+                note = await roll_back(router, why)
+                raise Refused(
+                    f"Holddown refused this call (checks-failed). The change on {router} "
+                    f"was not in the state it is held to when its checks were due ({why}). "
+                    + (f"Holddown could not roll it back early ({note}); {router} rolls "
+                       f"back by itself in {left_of(router)} seconds." if note else
+                       f"Holddown rolled it back on {router} now.")
+                    + " Tell the human; do not make the change again before they have "
+                      "looked.")
             if problems:
-                left = max(0, int(held.deadline - time.time()))
+                left = left_of(router)
+                soon = (f" The checks are due in {int(due - time.time())} seconds: after "
+                        f"that Holddown rolls the change back at once." if due else "")
                 raise Refused(
                     f"Holddown refused this call (state-not-reached). The BGP sessions of "
                     f"{router} are not what this change means them to be: "
                     f"{'; '.join(problems)}. A session can take a minute to come up: look "
                     f"again and call {policy.confirm} again. {router} rolls back by itself "
                     f"in {left} seconds if the change is not confirmed by then; if the "
-                    f"sessions do not get there, let it, and tell the human.")
+                    f"sessions do not get there, let it, and tell the human.{soon}")
         result = await upstream.call_tool(name, args)
         text = _text(result)
         content = list(result.content)
@@ -394,8 +1037,17 @@ def build(upstream, policy, session, source=None):
                 st.audit("plan-recorded", router=router, hash=digest[:8],
                          findings=list(plan.findings))
                 # The findings are known now, so say now what the commit will meet.
-                content.append(types.TextContent(
-                    type="text", text=pol.forecast(policy, router, plan.findings)))
+                if alone:
+                    # Dry-run by itself, the change is one change again: an open set of
+                    # this agent that names the router, and is not committed, is dropped.
+                    for key in list(session.sets):
+                        older = session.sets.get(key)
+                        if older and router in older.routers and not older.committed:
+                            del session.sets[key]
+                            st.audit("change-set-dropped", change_set=older.id,
+                                     router=router, note="dry-run by itself")
+                    content.append(types.TextContent(
+                        type="text", text=pol.forecast(policy, router, plan.findings)))
             elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
                 plan, differs = session.plans.pop(digest, None), ""
                 if plan is not None:
@@ -408,16 +1060,33 @@ def build(upstream, policy, session, source=None):
                              if key and key in args}
                     expect, wide = (a.bgp_expect(plan.diff) if watched and plan
                                     else ({}, False))
+                    member_of = session.sets.get(verdict.change_set)
+                    window = (member_of.check if member_of else 0) or policy.check_seconds
+                    seconds = a.timer_seconds * int(timer)
                     pending = session.pending[router] = st.Pending(
-                        digest, time.time() + a.timer_seconds * int(timer), differs=differs,
+                        digest, time.time() + seconds, differs=differs,
                         args=again, diff=plan.diff if plan else None,
-                        bgp_before=before, expect=expect, wide=wide, user=session.user)
-                    task = asyncio.create_task(watch(router, pending))
-                    watchers.add(task)
-                    task.add_done_callback(watchers.discard)
+                        bgp_before=before, expect=expect, wide=wide, user=session.user,
+                        change_set=verdict.change_set,
+                        check_by=time.time() + window if 0 < window < seconds else 0)
+                    looks = [watch(router, pending)]
+                    if pending.check_by and member_of is None:      # a set has its own
+                        looks.append(check_later(router, pending))
+                        content.append(types.TextContent(type="text", text=(
+                            f"Holddown looks at {router} itself in {window} seconds, and "
+                            f"rolls the change back at once if it is not in the state it "
+                            f"is held to by then.")))
+                    for look in looks:
+                        task = asyncio.create_task(look)
+                        watchers.add(task)
+                        task.add_done_callback(watchers.discard)
+                change_set = session.sets.get(verdict.change_set)
+                if change_set is not None:
+                    change_set.committed.append(digest)
+                    session.sets[change_set.hash] = change_set
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
                          request=verdict.request, approver=verdict.approver,
-                         **{a.timer: timer})
+                         **{a.timer: timer}, **_in_set(verdict))
                 if differs:
                     # The rules and the approver judged the dry run's diff. This is not it.
                     session.notices.append(st.audit(
@@ -532,7 +1201,8 @@ async def run(user=""):
         session = st.Session(
             user=user, pending=st.DiskPending(policy.scope),
             plans=st.DiskRecords("plans", mine, st.Plan, policy.plan_ttl),
-            requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl))
+            requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl),
+            sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
         async with stdio_server() as (aread, awrite):

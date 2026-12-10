@@ -7,7 +7,7 @@ that a person hears of them without having to ask.
     notify:
       webhook: https://hooks.example.com/...        # gets {"text": "..."} as JSON
       command: [/usr/local/bin/holddown-notify]     # gets the event as JSON on stdin
-      events: [break-glass, commit-differs, not-rolled-back]
+      events: [break-glass, commit-differs, not-rolled-back, change-set-split]
 
 A message says what happened, where, and to which change. It carries no configuration and
 no diff: those stay in the audit log and the approval record.
@@ -17,8 +17,9 @@ import json
 import urllib.request
 from dataclasses import dataclass
 
-EVENTS = ("break-glass", "commit-differs", "not-rolled-back", "approval-requested")
-DEFAULT = EVENTS[:3]
+EVENTS = ("break-glass", "commit-differs", "not-rolled-back", "change-set-split",
+          "change-set-stopped", "rolled-back-early", "approval-requested")
+DEFAULT = EVENTS[:6]
 TIMEOUT = 10        # seconds a webhook or a command gets
 
 
@@ -57,6 +58,32 @@ def notice(record):
             f"Holddown: the timer of an unconfirmed change on {get('router')}{whose} ran "
             f"out, and Holddown could not tell whether it was rolled back ({get('note')}; "
             f"change {get('hash')}).")
+    if event == "change-set-split":
+        kept = ", ".join(_plain(router) for router in record.get("confirmed") or ()) or "none"
+        return "change-set-split", (
+            f"Holddown: change set {get('change_set')}{whose} is split. Confirmed and "
+            f"staying: {kept}. Not confirmed, and rolling back at their timers unless a "
+            f"second try confirms them: {get('router')}. The routers do not hold one "
+            f"consistent change.")
+    if event == "change-set-stopped":
+        done = ", ".join(_plain(router) for router in record.get("committed") or ()) or "none"
+        return "change-set-stopped", (
+            f"Holddown: the commit of change set {get('change_set')}{whose} stopped at "
+            f"{get('router')} ({get('note')}). Committed before it, not confirmed and "
+            f"rolling back at their timers: {done}.")
+    if event == "rolled-back-now":
+        return "rolled-back-early", (
+            f"Holddown: the unconfirmed change on {get('router')}{whose} was rolled back "
+            f"before its timer (change {get('hash')}): the checks it is held to did not "
+            f"pass in the time they had ({get('why')}).")
+    if event == "change-set-rolled-back":
+        done = ", ".join(_plain(router) for router in record.get("rolled_back") or ()) or "none"
+        failed = ", ".join(_plain(router) for router in record.get("failed") or ())
+        left = f" Not rolled back, and left to their timers: {failed}." if failed else ""
+        return "rolled-back-early", (
+            f"Holddown: change set {get('change_set')}{whose} was rolled back before its "
+            f"timers: the checks it is held to did not pass in the time they had "
+            f"({get('why')}). Rolled back: {done}.{left}")
     if event == "approval-requested":
         return "approval-requested", (
             f"Holddown: a change on {get('router')}{whose} waits for an approval. "
