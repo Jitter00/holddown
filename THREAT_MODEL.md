@@ -47,6 +47,8 @@ section); where it is not built that way, B wins.
 | The upstream MCP server and its dependencies | Do what a call says and report the router's diff truthfully | A change can be misreported to the rules and to the approver |
 | The routers | Produce the diff, hold the rollback timer, roll back | See "Rollback" below |
 | An approver | Read the diff before signing; keep the signing key from the agent | The approval rule is void for that approver |
+| Slack, its workspace's administrators and the Slack app's collaborators, if approvals are taken in Slack (`approvals: slack`) | Report truthfully which member pressed a button; keep the app's tokens | Anyone who can make Slack report a press, or who holds the tokens and can post as the app, can get a request approved in a listed approver's name. The requests and their diffs are readable by Slack and by whoever is in the channel |
+| The user the Slack service runs as, if used | Hold the service's signing key and tokens | Any pending request can be approved in any listed approver's name, four eyes included: two names can be signed for with the one key |
 | The source of truth (NetBox, Nautobot), if used | Say which routers are production and which interfaces are management | A production router is treated as lab, with no restrictions |
 | The agent, its machine and its model | Nothing | |
 
@@ -90,7 +92,7 @@ cover every row on every vendor.
 | Describe a change as something milder than it is | Findings come from the diff the router reports at the dry run, not from the agent's words or its configuration text (`ios` is the exception, below) |
 | Slip the real change past the rules in an argument they do not read | Calls with arguments the upstream does not declare are refused; so are a dry-run flag or timer that could be read two ways |
 | Change something else after approval | The approval is signed over the change's hash (router, format, text), the diff recorded at the dry run and a nonce held in the proxy's memory |
-| Approve its own request | It cannot sign. An approval file written by hand, or signed by a key not in `allowed_signers`, is rejected |
+| Approve its own request | It cannot sign. An approval file written by hand, or signed by a key not in `allowed_signers`, is rejected. With approvals in Slack, the service's key answers only in the name of an approver the policy lists, and that name is part of what is signed. An agent that can act in an approver's Slack (a browser it drives, a signed-in session it can reach) can press the button: see "Who is trusted" |
 | Reuse an approval | Used once; lapses after `ttl_minutes`; tied to the request and the proxy session that issued it |
 | Cut management access | A change with a `lockout` finding is refused, with or without approval |
 | Leave a production change in place unattended | The commit must carry a rollback timer; the confirm needs a `show` command first |
@@ -329,6 +331,9 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
 | The agent, its prompt or its model | The case Holddown is built for: the rules above apply |
 | The agent machine, including the agent key | The same; the key starts a proxy and nothing else |
 | An approver's signing key | Any pending request can be approved by whoever can also write to the approvals folder (a bastion account in the approvers' group) |
+| An approver's Slack account or signed-in device, with approvals in Slack | Any pending request can be approved as that approver, from anywhere, without a bastion account |
+| The Slack service's key, or the account it runs as | Any pending request can be approved as any listed approver; with `four_eyes`, the second person is no protection |
+| The Slack app's tokens, without the key | Messages can be posted and changed as the app, so an approver can be shown something else than the request; nothing can be approved without a press by a listed member that Slack reports |
 | An approver's bastion account, without the key | Requests can be read, spoiled or deleted and the audit log edited; nothing can be approved |
 | The source of truth | Any router can be made lab |
 | The `holddown` user or root on the bastion | Full access to the routers |

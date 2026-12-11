@@ -206,7 +206,8 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
     assert calls[1][1][policy.adapter.command] == policy.adapter.bgp_command
     assert not session.pending and not session.plans
     assert set(listed) == policy.read | policy.command | {
-        policy.commit, policy.confirm, pol.SET_TOOL, pol.SET_COMMIT, pol.SET_CONFIRM}
+        policy.commit, policy.confirm, pol.SET_TOOL, pol.SET_COMMIT, pol.SET_CONFIRM,
+            pol.WAIT}
 
 
 @pytest.mark.parametrize("name", CASES)

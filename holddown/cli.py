@@ -5,6 +5,8 @@ For the human:       holddown init | allow-signer | pending | show | approve | d
 """
 import argparse
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
@@ -111,7 +113,10 @@ production:
 #   command: [/usr/local/bin/holddown-notify]   # gets the event as JSON on stdin
 #   events: [break-glass, commit-differs, not-rolled-back, change-set-split,
 #            change-set-stopped, rolled-back-early]
-#   # also: approval-requested
+#   # also: approval-requested, approval-given, approval-denied
+#   # approval_detail: true   # an approval-requested message then ends with what
+#   #                         # `holddown show` prints, the diff included; that sends
+#   #                         # configuration to the chat service
 
 # Approvals are signed with the approver's SSH key and checked against allowed_signers.
 # Add an approver with: holddown allow-signer NAME PUBLIC_KEY_FILE
@@ -119,9 +124,17 @@ approvals:
   # allowed_signers: /path/to/allowed_signers   # default: next to this file, else the
   #                                             # one in ~/.config/holddown
   ttl_minutes: 15
+  # wait_seconds: 50    # how long one call of holddown_wait_for_approval holds on
   # four_eyes: true     # the person an agent works for (holddown proxy --user NAME) may
   #                     # not approve that agent's requests
   # break_glass: true   # ... except with `holddown approve ID --alone "reason"`, logged
+  # Approvals can also be given in a Slack channel, by the members listed here. The
+  # service that shows the requests and takes the answers is `holddown slack` (README,
+  # "Approving in Slack").
+  # slack:
+  #   channel: C0123ABCD
+  #   approvers:
+  #     U0123ABCD: alice
 """
 
 # A dedicated approval key comes first: the private key if it is on this machine, else the
@@ -269,6 +282,14 @@ def _describe(record):
     print("    " + record["diff"].replace("\n", "\n    ") + "\n")
 
 
+def described(record):
+    """What `holddown show` prints for an approval record, as text."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        _describe(record)
+    return out.getvalue()
+
+
 def cmd_proxy(args):
     from . import proxy
     proxy.main(args.user or "")
@@ -357,6 +378,9 @@ def _resolve(args, status):
     if signer is None:
         sys.exit(f"left pending: {key} is not an allowed signer in {signers}.\n"
                  f"Add it with: holddown allow-signer NAME <public key file>")
+    if policy.slack and signer == policy.slack.signer:
+        sys.exit(f"left pending: {key} is the key of the Slack service ({signer}). It "
+                 f"answers for the approvers the policy lists, in Slack, and for nobody here.")
     if alone and not pol.same_person(record.get("requester", ""), signer):
         sys.exit(f"left pending: you sign as {signer} and the request came from "
                  f"{record['requester']}'s agent, so you are the second person. "
@@ -373,9 +397,12 @@ def _resolve(args, status):
     if alone:
         record["alone"] = alone
     st.write_approval(_rid(record), record)
-    st.audit("approval", request=_rid(record), hash=record["hash"][:8],
-             router=record["router"], status=status, approver=signer,
-             requester=record.get("requester", ""), **({"alone": alone} if alone else {}))
+    from . import notify
+    notify.announce(policy.notify, st.audit(
+        "approval", request=_rid(record), hash=record["hash"][:8],
+        router=record["router"], status=status, approver=signer,
+        requester=record.get("requester", ""), **({"alone": alone} if alone else {})),
+        st.audit)
     print(f"{status}, signed by {signer}. The agent can retry the identical call once."
           if status == "approved" else f"denied, signed by {signer}.")
 
@@ -387,6 +414,11 @@ def cmd_allow_signer(args):
     with open(signers, "a", encoding="utf-8") as stream:
         stream.write(line)
     print(f"{args.name} can now sign approvals ({signers})")
+
+
+def cmd_slack(_):
+    from . import slack
+    slack.run(pol.load())
 
 
 def cmd_approve(args):
@@ -479,6 +511,9 @@ def main():
     p.set_defaults(fn=cmd_allow_signer)
     sub.add_parser("notify-test", help="send a test message to where the policy's notify "
                                        "section points").set_defaults(fn=cmd_notify_test)
+    sub.add_parser("slack", help="show approval requests in a Slack channel and take the "
+                                 "answers given there (stays running; needs "
+                                 "holddown[slack])").set_defaults(fn=cmd_slack)
     sub.add_parser("sweep", help="look at the routers whose unconfirmed commits have outlived "
                                  "their timers (for cron or a systemd timer)"
                    ).set_defaults(fn=cmd_sweep)

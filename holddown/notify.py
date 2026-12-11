@@ -8,9 +8,14 @@ that a person hears of them without having to ask.
       webhook: https://hooks.example.com/...        # gets {"text": "..."} as JSON
       command: [/usr/local/bin/holddown-notify]     # gets the event as JSON on stdin
       events: [break-glass, commit-differs, not-rolled-back, change-set-split]
+      approval_detail: true                         # see below
 
 A message says what happened, where, and to which change. It carries no configuration and
-no diff: those stay in the audit log and the approval record.
+no diff: those stay in the audit log and the approval record. The one exception is asked
+for with `approval_detail`: an `approval-requested` message then ends with what
+`holddown show` prints for the request, the diff included, so that the approver can read
+the change where the message arrives. That sends router configuration to whoever runs the
+chat service.
 """
 import asyncio
 import json
@@ -18,9 +23,11 @@ import urllib.request
 from dataclasses import dataclass
 
 EVENTS = ("break-glass", "commit-differs", "not-rolled-back", "change-set-split",
-          "change-set-stopped", "rolled-back-early", "approval-requested")
+          "change-set-stopped", "rolled-back-early", "approval-requested",
+          "approval-given", "approval-denied")
 DEFAULT = EVENTS[:6]
 TIMEOUT = 10        # seconds a webhook or a command gets
+DETAIL = 3000       # characters of an approval request's description a message carries
 
 
 def _plain(value, limit=200):
@@ -93,7 +100,41 @@ def notice(record):
             + (f"Its summary: {_plain(record['summary'], 400)} "
                if record.get("summary") else "")
             + f"See it with `holddown show {get('request')}`.")
+    if event == "approval" and record.get("status") in ("approved", "denied"):
+        given = record["status"] == "approved"
+        asked = record.get("requester")
+        return ("approval-given" if given else "approval-denied"), (
+            f"Holddown: request {get('request')} for a change on {get('router')}"
+            + (f" by {_plain(asked)}'s agent" if asked else "")
+            + f" was {record['status']} by {get('approver')}"
+            + (" in Slack" if record.get("via") == "slack" else "")
+            + (f", alone: {get('alone')}" if record.get("alone") else "")
+            + (". The agent can commit it now, once." if given else "."))
     return None
+
+
+def announce(notifier, record, audit):
+    """Send what `record` calls for from a program that is not the proxy (`holddown
+    approve`, the Slack service), and write to the audit log how that went."""
+    if notifier is None:
+        return
+    sent = asyncio.run(notifier.send(record))
+    if sent:
+        name, errors = sent
+        audit("notify-failed" if errors else "notified", notice=name,
+              router=record.get("router"), **({"note": "; ".join(errors)} if errors else {}))
+
+
+def block(detail, request=""):
+    """An approval request's description as the end of a message: a code block, cut to
+    DETAIL characters. The text is the router's and the agent's, so nothing in it may end
+    the block or be read by the chat service as a mention."""
+    text = "".join(c if c.isprintable() or c == "\n" else " " for c in detail).strip()
+    text = text.replace("```", "'''").replace("<!", "< !").replace("<@", "< @")
+    if len(text) > DETAIL:
+        text = (text[:DETAIL].rsplit("\n", 1)[0]
+                + f"\n… cut here: `holddown show {request}` has all of it")
+    return f"\n```\n{text}\n```"
 
 
 @dataclass
@@ -101,6 +142,7 @@ class Notifier:
     webhook: str = ""
     command: tuple = ()
     events: tuple = DEFAULT
+    detail: bool = False
 
     def _post(self, text):
         request = urllib.request.Request(
@@ -121,14 +163,17 @@ class Notifier:
         if process.returncode:
             raise RuntimeError(f"exit {process.returncode}: {_plain(errors.decode())}")
 
-    async def send(self, record):
+    async def send(self, record, detail=""):
         """Send what `record` calls for. Returns None when it calls for nothing, else
         (name, errors): one error per channel that failed. Never raises: a message that
-        cannot be sent must not stop the proxy."""
+        cannot be sent must not stop the proxy. `detail` is the description of an approval
+        request, which the message ends with when the policy asks for it."""
         found = notice(record)
         if not found or found[0] not in self.events:
             return None
         name, text = found
+        if detail and self.detail and name == "approval-requested":
+            text += block(detail, _plain(record.get("request", "")))
         errors = []
         if self.webhook:
             try:
@@ -162,4 +207,7 @@ def load(raw):
     if unknown:
         raise SystemExit(f"holddown: unknown notify event(s) {', '.join(unknown)} "
                          f"(known: {', '.join(EVENTS)})")
-    return Notifier(webhook, tuple(str(part) for part in command), events)
+    if raw.get("approval_detail") not in (None, True, False):
+        raise SystemExit("holddown: notify.approval_detail is true or false")
+    return Notifier(webhook, tuple(str(part) for part in command), events,
+                    bool(raw.get("approval_detail")))
