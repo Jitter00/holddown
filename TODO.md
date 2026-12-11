@@ -230,3 +230,12 @@ already listed further down, this names its section and the item stays there.
 
 - [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
+- [ ] Approvals in Slack (`holddown slack`) were run against a real workspace on
+      2026-12-11, with the tokens held by keyveil: a request shown, approved with the
+      button, committed on vSRX 20.4, and the agent told by
+      `holddown_wait_for_approval`. Not run against Slack yet: a denial, the break-glass
+      form, a description that goes on in replies, a request answered with
+      `holddown approve`, a lapse, a reconnect.
+- [ ] `deploy/install-bastion.sh` does not set up the Slack service: a user of its own in
+      `holddown-approvers`, a systemd unit, and files for its key and tokens that the
+      `holddown` user cannot read.

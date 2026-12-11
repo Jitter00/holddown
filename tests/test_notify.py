@@ -119,3 +119,56 @@ def test_a_webhook_that_fails_is_reported_without_its_address(hook):
     address, _ = hook
     _, errors = asyncio.run(notify.Notifier(webhook=address + "/broken").send(DIFFERS))
     assert "webhook:" in errors[0] and "500" in errors[0] and "SECRET" not in errors[0]
+
+
+# approval_detail: the request as `holddown show` prints it, at the end of the message.
+
+ASKED = {"event": "approval-requested", "router": "vsrx1", "request": "ab12cd34",
+         "hash": "86acd10a"}
+SHOWN = ("request   ab12cd34   status: pending\nfindings  routing\n\n"
+         "    [edit routing-options static]\n    +    route 203.0.113.0/24 discard;\n")
+
+
+def test_a_request_goes_out_with_its_description_only_when_the_policy_says_so(hook):
+    address, bodies = hook
+    asyncio.run(notify.Notifier(webhook=address, events=notify.EVENTS).send(ASKED, SHOWN))
+    asyncio.run(notify.load({"webhook": address, "events": ["approval-requested", "break-glass"],
+                             "approval_detail": True}).send(ASKED, SHOWN))
+    bare, full = (body["text"] for body in bodies)
+    assert "203.0.113.0" not in bare and "```" not in bare
+    assert full.startswith(bare) and "+    route 203.0.113.0/24 discard;" in full
+    assert full.endswith("```") and full.count("```") == 2
+    # Only a request has one.
+    detailed = notify.Notifier(webhook=address, detail=True)
+    asyncio.run(detailed.send(GLASS, SHOWN))
+    assert "203.0.113.0" not in bodies[-1]["text"]
+    with pytest.raises(SystemExit, match="true or false"):
+        notify.load({"webhook": address, "approval_detail": "diff"})
+
+
+def test_a_description_cannot_end_its_block_or_call_anyone_and_is_cut():
+    text = notify.block("+ description \"```<!channel> <@U1>\x1b[2J\";\n" + "x" * 80 + "\n", "ab12")
+    assert text.count("```") == 2 and "<!" not in text and "<@" not in text and "\x1b" not in text
+    long = notify.block("\n".join(f"+ line {n}" for n in range(2000)), "ab12cd34")
+    assert len(long) < notify.DETAIL + 100 and "holddown show ab12cd34" in long
+    assert long.count("```") == 2
+
+
+def test_the_proxy_describes_the_request_as_holddown_show_does(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from holddown import proxy
+    from holddown import state as st
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
+    st.write_approval("ab12cd34" * 4, {
+        "id": "ab12cd34" * 4, "hash": "86acd10a" * 8, "status": "pending", "router": "vsrx1",
+        "label": "production", "findings": ["routing"], "timer_seconds": 300,
+        "diff": "[edit routing-options static]\n+    route 203.0.113.0/24 discard;"})
+    record = {**ASKED, "request": "ab12cd34" * 4}
+    wanted = SimpleNamespace(notify=notify.Notifier(command=("true",), detail=True))
+    text = proxy._detail(wanted, record)
+    assert "findings  routing" in text and "+    route 203.0.113.0/24 discard;" in text
+    assert "after 300 seconds" in text
+    assert proxy._detail(SimpleNamespace(notify=notify.Notifier(command=("true",))), record) == ""
+    assert proxy._detail(wanted, {**record, "event": "break-glass"}) == ""
+    assert proxy._detail(wanted, {**record, "request": "none"}) == ""

@@ -19,9 +19,11 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from . import adapters, events, notify, signing
+from . import adapters, events, notify, signing, slack
 from . import policy as pol
 from . import state as st
+
+WAIT_STEP = 1       # seconds between two looks at a request that is waited for
 
 
 class Refused(Exception):
@@ -74,10 +76,14 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             request = None
         elif status in ("approved", "denied"):
             alone = str(record.get("alone") or "")
+            behalf = str(record.get("on_behalf_of") or "")
             msg = signing.message(digest, request.nonce, status, plan.router, plan.diff,
                                   alone, plan.reason, plan.evidence, plan.note,
-                                  plan.summary, plan.affected, plan.expected)
-            signer = signing.verify(policy.allowed_signers, msg, record.get("signature"))
+                                  plan.summary, plan.affected, plan.expected, behalf)
+            # An answer given in Slack is signed by the Slack service in an approver's
+            # name: from here on it is that approver's answer, or nobody's.
+            signer = slack.answered_by(policy.slack, signing.verify(
+                policy.allowed_signers, msg, record.get("signature")), behalf)
             solo = policy.four_eyes and pol.same_person(session.user, signer)
             if signer is None:
                 st.audit("approval-rejected", request=request.id, hash=short,
@@ -138,11 +144,14 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"change": change["name"]} if change else {})))
     who = ("Ask the human to have another approver" if policy.four_eyes
            else "Ask the human to")
+    where = ("answer it in Slack or run" if policy.slack else "run")
     return result("deny", "approval-required",
-                  f"{verdict.reason} {note}{who} review and run "
+                  f"{verdict.reason} {note}{who} review and {where} "
                   f"`holddown approve {request.id}` in their own terminal, then retry the "
                   f"identical call within {policy.approval_ttl // 60} minutes of the first "
-                  f"refusal. You cannot approve it yourself.")
+                  f"refusal. You cannot approve it yourself."
+                  + ("" if pol.WAIT in policy.hidden else
+                     f" {pol.WAIT} tells you when request {request.id} is answered."))
 
 
 def _set_gate(verdict, session, policy, timer):
@@ -228,12 +237,25 @@ async def look_after_timers(upstream, policy, session):
     return states
 
 
+def _detail(policy, record):
+    """What `holddown show` prints for the request of an `approval-requested` record, when
+    the policy wants it in the message. Nothing if it cannot be made: the message without
+    it still names the request."""
+    if not policy.notify.detail or record.get("event") != "approval-requested":
+        return ""
+    from . import cli  # cli starts the proxy, so it is not imported at the top
+    try:
+        return cli.described(st.read_approval(record.get("request", "")))
+    except Exception:       # noqa: BLE001
+        return ""
+
+
 async def tell_people(policy, session):
     """Send the notices that have come up to whoever the policy names. What was sent, and
     what could not be, goes to the audit log."""
     notices, session.notices[:] = list(session.notices), []
     for record in notices if policy.notify else ():
-        sent = await policy.notify.send(record)
+        sent = await policy.notify.send(record, _detail(policy, record))
         if sent:
             name, errors = sent
             st.audit("notify-failed" if errors else "notified", notice=name,
@@ -339,6 +361,18 @@ def build(upstream, policy, session, source=None):
                                        "neighbour's address as that router knows it. Give "
                                        "both ends of a session between two routers of the "
                                        "set. Holddown reads the sessions itself."}}}),
+            types.Tool(
+                name=pol.WAIT,
+                description=(
+                    "Wait for a person's answer to an approval request. Call it with the "
+                    "request id from an approval-required refusal. It returns as soon as "
+                    "the request is approved or denied, or has lapsed, and after "
+                    f"{policy.approval_wait} seconds when it is still waiting: then call "
+                    "it again. After an approval, retry the identical commit call; this "
+                    "tool commits nothing."),
+                inputSchema={"type": "object", "required": ["request"], "properties": {
+                    "request": {"type": "string", "description":
+                                "The request id from the refusal."}}}),
             types.Tool(
                 name=pol.SET_COMMIT,
                 description=(
@@ -632,9 +666,44 @@ def build(upstream, policy, session, source=None):
             return [*content[0], *alerts], content[1]
         return [*content, *alerts]
 
+    async def wait_for_answer(name, args):
+        """Tell the agent when one of its approval requests is answered. It is told what
+        is on file; whether an approval counts is decided at the retry, as before."""
+        rid = str(args.get("request") or "").strip()
+        asked = next((r for r in session.requests.values() if r.id == rid), None)
+        started, state, who = time.time(), "unknown", ""
+        while asked:
+            record = st.read_approval(rid) or {}
+            state, who = record.get("status") or "pending", notify._plain(
+                record.get("approver") or "somebody", 60)
+            if state != "pending":
+                break
+            if time.time() - asked.requested_at > policy.approval_ttl:
+                state = "lapsed"
+                break
+            if time.time() - started >= policy.approval_wait:
+                break
+            await asyncio.sleep(WAIT_STEP)
+        st.audit("approval-waited", request=rid, state=state,
+                 seconds=round(time.time() - started))
+        text = {
+            "approved": f"Request {rid} has an approval on file, by {who}. Retry the "
+                        f"identical commit call now; Holddown checks the approval then.",
+            "denied": f"Request {rid} was denied by {who}. Do not retry the change. Tell "
+                      f"the human it was denied.",
+            "lapsed": f"Request {rid} lapsed without an answer. If the change is still "
+                      f"wanted, retry the identical commit call: it gets a new request.",
+            "pending": f"Request {rid} is still waiting for an answer. Call {name} again "
+                       f"to go on waiting.",
+        }.get(state, f"Request {rid} is not one this connection is waiting on: it was "
+                     f"used, or replaced by a newer one, or never made here. Retry the "
+                     f"identical commit call to see where the change stands.")
+        return [types.TextContent(type="text", text=text)]
+
     async def forward(name, args, alone=True):
         """`alone` is False for the dry run of a member of a change set."""
-        own = {pol.SET_TOOL: make_set, pol.SET_COMMIT: commit_set, pol.SET_CONFIRM: confirm_set}
+        own = {pol.SET_TOOL: make_set, pol.SET_COMMIT: commit_set, pol.SET_CONFIRM: confirm_set,
+               pol.WAIT: wait_for_answer}
         if name in own and name not in policy.hidden:
             return await own[name](name, args)
         if name != policy.commit:

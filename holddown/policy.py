@@ -26,6 +26,7 @@ from . import adapters
 from . import events as ev
 from . import inventory as inv
 from . import notify as nt
+from . import slack as sl
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class Policy:
     allow_findings: set
     allowed_signers: Path = Path("allowed_signers")
     approval_ttl: int = 900       # seconds an approval request stays open
+    approval_wait: int = 50       # seconds one call of the wait tool holds on
     four_eyes: bool = False       # the requester may not approve their own change
     break_glass: bool = False     # ... unless they say why, and that is logged
     max_timer: int = 900          # longest rollback timer on a production router, seconds
@@ -73,6 +75,7 @@ class Policy:
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     notify: nt.Notifier | None = None          # where a person is told of a few events
+    slack: sl.Config | None = None             # approvals given in Slack (holddown/slack.py)
     raw: dict = field(default_factory=dict, repr=False)
     # The adapter of every router that `devices` gives no platform: the one a policy names
     # with `upstream.adapter`. None in a policy with `upstream.server`.
@@ -715,6 +718,7 @@ def load(path=None):
         reason_validator=_validator(prod.get("reason_validator")),
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
+        approval_wait=_wait(approvals.get("wait_seconds", 50)),
         four_eyes=approvals.get("four_eyes") is True,
         break_glass=approvals.get("break_glass") is True,
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
@@ -723,6 +727,7 @@ def load(path=None):
         events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
         notify=nt.load(raw.get("notify")),
+        slack=sl.load(approvals.get("slack"), Path(path).parent),
         raw=raw,
         default=default,
         platforms=platforms,
@@ -738,6 +743,13 @@ def load(path=None):
         rollback=str(tools.get("rollback", server.tools.get("rollback")) or ""),
         check_seconds=window,
     )
+
+
+def _wait(seconds):
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= 600:
+        raise SystemExit("holddown: approvals.wait_seconds is a whole number of seconds "
+                         "from 0 to 600: how long one call of the wait tool holds on")
+    return seconds
 
 
 def same_person(one, other):
@@ -1189,6 +1201,8 @@ def _commit(policy, state, args):
 SET_TOOL = "holddown_change_set"
 SET_COMMIT = "holddown_commit_change_set"
 SET_CONFIRM = "holddown_confirm_change_set"
+# Holddown's tool that tells an agent when its approval request is answered.
+WAIT = "holddown_wait_for_approval"
 # What a set's timers are sized from, in seconds: the time one commit may take, the time
 # the agent gets to check the routers, and the timer each member must have left when the
 # confirms start.

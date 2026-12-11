@@ -14,7 +14,7 @@ NAMESPACE = "holddown-approval"
 
 
 def message(digest, nonce, decision, router, diff, alone="", reason="", evidence=(),
-            note="", summary="", affected=(), expected=None):
+            note="", summary="", affected=(), expected=None, behalf=""):
     """The exact bytes that are signed. The nonce ties a signature to one request.
 
     `alone` is the reason the signer gave for approving their own request (break-glass).
@@ -24,7 +24,9 @@ def message(digest, nonce, decision, router, diff, alone="", reason="", evidence
     Holddown read from the routers for it and `note` what the policy's validator said,
     both shown to the signer as well; so are `summary` and `affected`, the agent's
     account of what the change does and what it could affect. `expected` is what the
-    change is meant to take down, which the baseline then lets go.
+    change is meant to take down, which the baseline then lets go. `behalf` is the
+    approver in whose name the Slack service signs (holddown/slack.py): the name is
+    signed, so an answer cannot be moved from one person to another.
     """
     body = {"v": 1, "hash": digest, "nonce": nonce, "decision": decision, "router": router,
             "diff_sha256": hashlib.sha256(diff.encode()).hexdigest()}
@@ -40,6 +42,8 @@ def message(digest, nonce, decision, router, diff, alone="", reason="", evidence
         body["impact_sha256"] = hashlib.sha256(shown.encode()).hexdigest()
     if expected:
         body["expected_down"] = expected
+    if behalf:
+        body["on_behalf_of"] = behalf
     return json.dumps(body, sort_keys=True).encode()
 
 

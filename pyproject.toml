@@ -11,6 +11,8 @@ dependencies = ["mcp>=1.12,<2", "pyyaml>=6"]
 [project.optional-dependencies]
 # The built-in server for Cisco IOS logs in over SSH.
 ios = ["netmiko>=4.3,<5"]
+# Approvals given in Slack: `holddown slack`.
+slack = ["slack_sdk>=3.27,<4"]
 
 [project.scripts]
 holddown = "holddown.cli:main"
@@ -62,3 +64,5 @@ select = ["E", "F", "W", "I", "B", "UP"]
 # Fixtures imported from test_change_set are named again as test arguments.
 "tests/test_reason.py" = ["F811"]
 "tests/test_baseline.py" = ["F811"]
+"tests/test_slack.py" = ["F811"]
+"tests/test_wait.py" = ["F811"]

@@ -173,6 +173,17 @@ id and the change's hash. The order is always: the agent's commit is refused wit
 id, the human approves that id, the agent retries. `holddown pending` hides requests that have
 lapsed or whose agent connection has closed, and `approve` refuses them.
 
+**How the agent learns of the answer.** The refusal names a tool of Holddown's own,
+`holddown_wait_for_approval`, which the agent calls with the request id. It returns as
+soon as the request is approved or denied, or has lapsed, and after
+`approvals.wait_seconds` (50 by default, below what most clients give a tool call) when
+nobody has answered: the agent then calls it again. It only tells what is on file for a
+request of the agent's own connection. Whether an approval counts is decided at the
+retry, as before, and the tool commits nothing. An agent that is not kept running can be
+started by a program instead: the notices `approval-given` and `approval-denied` (see
+[Notifications](#notifications)) are sent by `holddown approve` and by the Slack service
+when a request is answered.
+
 ### Requester and approver as two people
 
 By default whoever may sign may approve any request, their own agent's included. To want a
@@ -218,6 +229,94 @@ The signature only separates duties if the AI agent cannot use the key or edit
 not load it into an ssh-agent the AI agent's shell can reach, and keep `allowed_signers`
 writable only by whoever administers Holddown.
 
+### Approving in Slack
+
+`holddown approve` wants the approver at a terminal on the host that holds the approvals.
+For approvers who are not, `holddown slack` shows each request in a Slack channel, with
+what `holddown show` prints and two buttons, and takes the answer there:
+
+    approvals:
+      slack:
+        channel: C0123ABCD                 # the channel's id (in its details in Slack)
+        approvers:                         # Slack member id: the approver's name
+          U0123ABCD: alice
+          U0456EFGH: bob
+        # signer: slack                    # the service's name in allowed_signers
+        # key: slack_approver_key          # the SSH key it signs with
+        # app_token_file: slack_app_token  # xapp-…, or $HOLDDOWN_SLACK_APP_TOKEN
+        # bot_token_file: slack_bot_token  # xoxb-…, or $HOLDDOWN_SLACK_BOT_TOKEN
+
+File names that do not start at the root are beside the policy file. To set it up:
+
+1. **A Slack app** in the workspace, created from this manifest (api.slack.com/apps,
+   Create New App, from a manifest). Install it, and invite its bot to the channel.
+
+       display_information:
+         name: Holddown
+       features:
+         bot_user:
+           display_name: Holddown
+       oauth_config:
+         scopes:
+           bot: [chat:write]
+       settings:
+         interactivity:
+           is_enabled: true
+         socket_mode_enabled: true
+
+2. **Two tokens**, each in a file only the service's user can read: the bot token
+   (OAuth & Permissions, starts `xoxb-`) and an app-level token with the scope
+   `connections:write` (Basic Information, App-Level Tokens, starts `xapp-`).
+3. **A key for the service**, allowed to sign under the name the policy gives it:
+
+       ssh-keygen -t ed25519 -N "" -C holddown-slack -f slack_approver_key
+       holddown allow-signer slack slack_approver_key.pub
+
+4. **The service**: `pip install 'holddown[slack]'`, then `holddown slack`, kept running
+   (a systemd unit, for example) as a user that can write the approvals and the audit
+   log. It connects out to Slack (Socket Mode): nothing has to reach it from outside.
+
+The tokens do not have to be in files. They can be given in the environment, or held by
+a proxy on the same host that puts them into the requests, such as
+[keyveil](https://github.com/Jitter00/keyveil); the service then has no token at all:
+
+      slack:
+        api: http://127.0.0.1:8787/slack-bot/api/      # a route that adds the bot token
+        app_api: http://127.0.0.1:8787/slack-app/api/  # a route that adds the app token
+
+Both routes go to `https://slack.com` with the token as a bearer token. An address here
+is `https`, or `http` on the host itself.
+
+How it behaves:
+
+- **A request appears within a few seconds** of the agent's refused commit. A long
+  description goes on in replies to the message. One too long for eight messages is shown
+  without buttons and is answered with `holddown approve`.
+- **Only a listed member's press counts**, on the message the service posted for that
+  request. Anybody else in the channel is told they are not an approver. Members are
+  listed by id because a display name can be changed by its owner.
+- **The rules are the ones `holddown approve` is held to**: an answer is used once, a
+  request lapses after `ttl_minutes`, and with `four_eyes` the person the agent works for
+  cannot approve. With `break_glass` that person is asked for the reason in a form, and
+  the approval is a break-glass one, logged and notified as such. The approver's name is
+  compared with the requester's, so use the names of `allowed_signers` here.
+- **The message is changed when the request ends**, in Slack or with `holddown approve`:
+  the buttons go and it says who answered, or that it lapsed.
+- **Both ways stay open.** A request can be answered in Slack or with `holddown
+  approve`, whichever comes first. To allow only signed approvals from a terminal, leave
+  the section out.
+
+What it rests on is not the same. An approval made with `holddown approve` is signed with
+the approver's own key: it shows that the holder of that key answered. One made in Slack
+is signed by the service, in the approver's name: it shows that Slack reported a press by
+that member. So the approval is as good as the member's Slack sign-in, the people who
+administer the workspace and the app, and the host the service runs on. Whoever holds the
+service's key and can write to the approvals folder can approve as any listed approver.
+The requests, diffs included, are sent to Slack. `THREAT_MODEL.md` has the detail.
+
+With the service running, leave `approval-requested` out of the `notify` events, or each
+request is announced twice.
+
 ## Notifications
 
 The audit log records everything, and nobody reads it while it happens. For the few events
@@ -238,12 +337,21 @@ tell a person:
 | `change-set-split` | some routers of a change set were confirmed and one could not be |
 | `change-set-stopped` | the commit of a change set failed part of the way; what was committed rolls back |
 | `approval-requested` | a change waits for `holddown approve` (not sent unless listed) |
+| `approval-given`, `approval-denied` | a request was answered, with `holddown approve` or in Slack (not sent unless listed) |
 
 Give a webhook, a command, or both. The webhook body is one `text` field, which Slack,
 Mattermost and Google Chat incoming webhooks take. The command is run without a shell, as
 the user the proxy runs as, and is the way to anything else: mail, a pager, a ticket. A
 message names the router, the change's short hash and who the agent works for. It carries
 no configuration and no diff.
+
+An approver who reads the message on a phone has nothing to decide on yet. With
+`approval_detail: true` in the `notify` section, an `approval-requested` message ends with
+what `holddown show` prints for the request: the findings, the agent's reason and summary,
+the timer and the diff, up to 3000 characters. This is the one case where configuration
+leaves the proxy's host, and it goes to whoever runs the chat service, so it is off unless
+asked for. The approval itself is still given with `holddown approve` and the approver's
+key.
 
 `holddown notify-test` sends a test message. Every message sent is in the audit log
 (`notified`), and so is one that could not be sent (`notify-failed`); a failure does not
