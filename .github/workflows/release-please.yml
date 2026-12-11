@@ -2,7 +2,8 @@ name: Release
 
 # On every push to main, release-please keeps a "release" pull request up to date with the
 # next version (from the Conventional Commit messages since the last release) and a
-# changelog. Merging that pull request tags the version and creates the GitHub release.
+# changelog. With RELEASE_PLEASE_TOKEN set, that pull request merges by itself (auto-merge)
+# once its checks pass. Merging it tags the version and creates the GitHub release.
 #
 # The release pull request is opened with the repository secret RELEASE_PLEASE_TOKEN, a
 # person's fine-grained token for this repository (Contents and Pull requests, read and
@@ -12,7 +13,7 @@ name: Release
 #
 # With the repository variable PYPI_PUBLISH set to "true", the release is then built and
 # published to PyPI by trusted publishing (no token is stored here). The `pypi`
-# environment can ask for a reviewer's approval first.
+# environment asks for no approval.
 #
 # Run by hand (Actions > Release > Run workflow) with a release tag such as v0.17.0, it
 # publishes that release and does nothing else: for a release whose publish job failed.
@@ -51,6 +52,18 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+      # The release pull request merges by itself once its required checks pass, so a release
+      # needs no manual step. Only with RELEASE_PLEASE_TOKEN: a merge made with the workflow's
+      # own token would not start this workflow again, so nothing would be tagged or published.
+      # `|| '{}'`: env is worked out even when `if` skips the step.
+      - name: Auto-merge the release pull request
+        if: steps.release.outputs.pr && env.HAS_TOKEN == 'true'
+        env:
+          HAS_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          NUMBER: ${{ fromJSON(steps.release.outputs.pr || '{}').number }}
+        run: gh pr merge "$NUMBER" --auto --squash --repo "$GITHUB_REPOSITORY"
 
   publish:
     needs: release-please
