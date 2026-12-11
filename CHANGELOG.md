@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/Jitter00/holddown/compare/v0.22.0...v0.23.0) (2026-12-11)
+
+
+### Features
+
+* a baseline a change is held to, and what it may take down ([#50](https://github.com/Jitter00/holddown/issues/50)) ([880e5be](https://github.com/Jitter00/holddown/commit/880e5beb0a3d88de9f24e30bca28f5d86d30eae0))
+
 ## [0.22.0](https://github.com/Jitter00/holddown/compare/v0.21.0...v0.22.0) (2026-12-10)
 
 
