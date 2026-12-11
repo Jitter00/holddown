@@ -3,7 +3,7 @@
 import dataclasses
 import re
 
-from . import ADDRESS, expectations, iosxe
+from . import ADDRESS, expectations, iosxe, ospf_neighbors
 from .ios import KEYWORDS
 
 OPENCONFIG = "{http://openconfig.net/yang/"
@@ -111,6 +111,40 @@ def bgp_states(text):
     return states
 
 
+def interfaces(text):
+    """{interface: up} from `show interfaces description`: status and protocol both up.
+    The names are the short ones (Et1, Ma0)."""
+    lines = text.splitlines()
+    head = next((at for at, line in enumerate(lines)
+                 if re.match(r"\s*Interface\s+Status\s+Protocol", line)), None)
+    if head is None:
+        return None
+    states = {}
+    for line in lines[head + 1:]:
+        fields = line.split()
+        if len(fields) >= 3:
+            states[fields[0]] = fields[1:3] == ["up", "up"]
+    return states
+
+
+def routes(text):
+    """{VRF: routes} from `show ip route summary`: its Total Routes line."""
+    tables, name = {}, "default"
+    for line in text.splitlines():
+        named = re.match(r"\s*VRF: (\S+)", line)
+        if named:
+            name = named.group(1)
+        total = re.match(r"\s*Total Routes\s+(\d+)\s*$", line)
+        if total:
+            tables[name] = int(total.group(1))
+    return tables or None
+
+
+BASELINE = {"interfaces": ("show interfaces description", interfaces),
+            "ospf": ("show ip ospf neighbor", ospf_neighbors),
+            "routes": ("show ip route summary", routes)}
+
+
 def config_problem(text):
     """The dry run compares the OpenConfig models, so a change has to be written in them."""
     return iosxe.xml_problem(text, lambda tag: tag.startswith(OPENCONFIG),
@@ -128,6 +162,7 @@ PLATFORM = dataclasses.replace(
     # the upstream's own restore came 40 seconds after a 15-second one.
     rollback_grace=45,
     bgp_command="show ip bgp summary",
+    baseline=BASELINE,
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     # In privileged mode `show ... > flash:file` writes a file, as a pipe to redirect does.

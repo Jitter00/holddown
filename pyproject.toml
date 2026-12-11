@@ -61,3 +61,4 @@ select = ["E", "F", "W", "I", "B", "UP"]
 "tests/test_inventory.py" = ["E501"]
 # Fixtures imported from test_change_set are named again as test arguments.
 "tests/test_reason.py" = ["F811"]
+"tests/test_baseline.py" = ["F811"]

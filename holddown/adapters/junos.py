@@ -1,7 +1,7 @@
 """Junos, through Juniper's junos-mcp-server."""
 import re
 
-from . import ADDRESS, Platform, Server, expectations
+from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
 # Lockout is everything that decides who can reach and log in to the router: the management
@@ -138,6 +138,31 @@ def bgp_states(text):
     return states
 
 
+def interfaces(text):
+    """{interface: up} from `show interfaces terse`: admin and link both up. Units are
+    listed under their own names (ge-0/0/0.0)."""
+    if not re.search(r"^Interface\s+Admin\s+Link", text, re.M):
+        return None
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and {fields[1], fields[2]} <= {"up", "down"}:
+            states[fields[0]] = fields[1] == fields[2] == "up"
+    return states
+
+
+ROUTES = re.compile(r"^(\S+): \d+ destinations, \d+ routes \((\d+) active", re.M)
+
+
+def routes(text):
+    """{routing table: active routes} from `show route summary`."""
+    return {table: int(active) for table, active in ROUTES.findall(text)} or None
+
+
+BASELINE = {"interfaces": ("show interfaces terse", interfaces),
+            "ospf": ("show ospf neighbor", ospf_neighbors),
+            "routes": ("show route summary", routes)}
+
 SERVER = Server(
     name="junos_mcp_server",
     router="router_name",
@@ -191,6 +216,7 @@ PLATFORM = Platform(
     bgp_command="show bgp summary",
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
+    baseline=BASELINE,
     findings=findings,
     command_banned=(),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "

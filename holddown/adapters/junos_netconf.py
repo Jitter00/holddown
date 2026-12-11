@@ -132,6 +132,7 @@ PLATFORM = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_states=junos.bgp_states,
     bgp_expect=bgp_expect,
+    baseline=junos.BASELINE,
     # Over NETCONF the router drops most pipe stages without a word, so the server takes
     # no pipe at all and filters the output itself.
     command_banned=("|",),

@@ -99,6 +99,67 @@ def bgp_states(text):
     return states
 
 
+def _state(text, top):
+    """The list under `top` in a reply from the state tree, as JSON; None when the reply
+    is not that."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return None
+    return (found.get(top) or []) if isinstance(found, dict) else None
+
+
+def interfaces(text):
+    """{interface: up} from the state tree."""
+    found = _state(text, "interface")
+    if not found:
+        return None                     # a router has interfaces
+    return {one["name"]: one.get("oper-state") == "up" for one in found}
+
+
+def routes(text):
+    """{network instance: active IPv4 routes} from the state tree."""
+    found = _state(text, "network-instance")
+    if not found:
+        return None
+    tables = {}
+    for instance in found:
+        count = (((instance.get("route-table") or {}).get("ipv4-unicast") or {})
+                 .get("statistics") or {}).get("active-routes")
+        if isinstance(count, int):
+            tables[instance["name"]] = count
+    return tables or None
+
+
+def ospf(text):
+    """{neighbour's router ID: adjacent} from the state tree. A router that does not run
+    OSPF answers with an empty tree."""
+    if _state(text, "network-instance") is None:
+        return None
+    states = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "adjacency-state" in node and "router-id" in node:
+                states[str(node["router-id"])] = str(node["adjacency-state"]).lower() in (
+                    "full", "two-way", "2-way")
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+    walk(json.loads(text))
+    return states
+
+
+BASELINE = {
+    "interfaces": ("info from state / interface * oper-state | as json", interfaces),
+    "ospf": ("info from state / network-instance * protocols ospf instance * area * "
+             "interface * neighbor * adjacency-state | as json", ospf),
+    "routes": ("info from state / network-instance * route-table ipv4-unicast statistics "
+               "active-routes | as json", routes)}
+
+
 def config_problem(text):
     for line in text.splitlines():
         if line.strip() and not CONFIG_LINE.match(line.strip()):
@@ -157,6 +218,7 @@ PLATFORM = Platform(
     bgp_command=("info from state / network-instance * protocols bgp neighbor * "
                  "session-state | as json"),
     bgp_states=bgp_states,
+    baseline=BASELINE,
     bgp_expect=bgp_expect,
     command_banned=(">", "'"),
     command_refusal=("Only 'show' and 'info' commands may be run, and their output may not "
