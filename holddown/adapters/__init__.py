@@ -80,6 +80,16 @@ class Platform:
     # {OSPF neighbour: adjacent} or {routing table: active routes}, or None when the
     # output is not what it knows.
     baseline: dict = field(default_factory=dict)
+    # Two checks the proxy can run from a router. `ping` gives the command that pings an
+    # address, from a source address where one is given; its output is read by
+    # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
+    # output and the prefix): the next hops of the prefix as a list of addresses (empty
+    # for a connected one), False when the prefix is not in the table, None when the
+    # output is not what the parser knows. `route_hops` is False where the command does
+    # not show next hops.
+    ping: Callable[[str, str], str] | None = None
+    route: tuple | None = None
+    route_hops: bool = True
 
 
 @dataclass(frozen=True)
@@ -179,6 +189,32 @@ def ospf_neighbors(text):
         peer = fields[-2] if V4.match(fields[-2]) else fields[0]
         states[peer] = any(f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
     return states
+
+
+PREFIX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")
+PINGS = 5
+PINGED = re.compile(r"(\d+) packets transmitted, (\d+) (?:packets )?received"
+                    r"|Success rate is \d+ percent \((\d+)/(\d+)\)")
+HOP = re.compile(r"^\s+\*?\s*(\d{1,3}(?:\.\d{1,3}){3})(?:,|\s|$)", re.M)
+
+
+def ping_answered(text):
+    """Whether a ping from a router was answered: all of its packets, or all but one (the
+    first is often lost to ARP). None when the output is not a ping's."""
+    found = PINGED.search(text)
+    if not found:
+        return None
+    sent, back = ((int(found.group(1)), int(found.group(2))) if found.group(1) else
+                  (int(found.group(4)), int(found.group(3))))
+    return sent > 1 and back >= sent - 1
+
+
+def cisco_route(text, prefix):
+    """The next hops of a prefix from `show ip route` on IOS and IOS XE, or `show route`
+    on IOS XR: a `Routing entry for` the prefix itself, then one line per next hop."""
+    if not re.search(rf"Routing entry for {re.escape(prefix)}(?!\d)", text):
+        return False if text.strip() else None
+    return list(dict.fromkeys(HOP.findall(text)))
 
 
 def expectations(touches):

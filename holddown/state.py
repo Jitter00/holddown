@@ -99,6 +99,11 @@ class ChangeSet:
     change: str = ""
     down: dict = field(default_factory=dict)
     timer: int = 0
+    # router -> what has to answer a ping from it, and what has to be in its routing
+    # table, before the set is confirmed: from whoever made the set and from its change
+    # file. See policy.probes().
+    reachable: dict = field(default_factory=dict)
+    prefixes: dict = field(default_factory=dict)
     check: int = 0          # seconds the checks get to pass, from the change file
     reason: str = ""        # why, in the agent's words, where it gave a reason
     evidence: list = field(default_factory=list)    # as in a Plan
@@ -139,6 +144,10 @@ class ChangeSet:
         said += [f"on {router}, the BGP session with {peer} is meant to be down; a "
                  f"standing check of the policy for it is set aside"
                  for router in order(self.down) for peer in self.down[router]]
+        said += [policy.probe_text(kind, router, entry)
+                 for kind, listed in (("reachable", self.reachable),
+                                      ("prefixes", self.prefixes))
+                 for router in order(listed) for entry in listed[router]]
         said += [f"{line}; the baseline lets that go"
                  for router in order(self.expected)
                  for line in policy.expected_text(self.expected[router], router)]
@@ -158,7 +167,8 @@ def claims(evidence):
 
 
 def set_hash(members, established=None, change="", down=None, timer=0, check=0, reason="",
-             evidence=(), note="", summary="", affected=(), expected=None):
+             evidence=(), note="", summary="", affected=(), expected=None,
+             reachable=None, prefixes=None):
     """Identity of a change set: its members' change hashes, in order, what it is held
     to (the sessions, the change request and its timer) and the reason given for it."""
     body = ["change-set", *members, sorted((established or {}).items())]
@@ -170,6 +180,9 @@ def set_hash(members, established=None, change="", down=None, timer=0, check=0, 
         body += ["reason", reason, claims(evidence)]
     if summary or affected:
         body += ["impact", summary, list(affected)]
+    if reachable or prefixes:
+        body += ["probes", sorted((reachable or {}).items()),
+                 sorted((prefixes or {}).items())]
     if expected:
         body += ["expected-down", json.dumps(expected, sort_keys=True)]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()

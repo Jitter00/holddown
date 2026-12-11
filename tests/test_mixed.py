@@ -268,3 +268,43 @@ def test_a_proxy_looks_only_at_the_routers_of_its_own_policy(tmp_path):
     assert ours.grace("vsrx1") > ours.grace("xe1")
     store["vsrx1"] = store["xe1"] = Pending("abc", time.time() - ours.grace("xe1") - 1)
     assert Session(pending=store).due(ours.grace) == ["xe1"]
+
+
+def test_a_change_set_can_hold_routers_of_more_than_one_kind(tmp_path, monkeypatch):
+    """Each member is read as its own platform reads a diff, and the set is one set: one
+    commit in order, one timer in the server's unit, one confirm."""
+    from test_change_set import (
+        COMMIT,
+        COMMIT_SET,
+        CONFIRM,
+        CONFIRM_SET,
+        MAKE,
+        POLICY,
+        Routers,
+        change,
+        look,
+        play,
+        set_id,
+    )
+
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path / "state"))
+    path = tmp_path / "policy.yaml"
+    path.write_text(POLICY)
+    policy = pol.load(path)
+    junos = "+ interfaces interface[ge-0/0/2] description = a link"
+    routers = Routers(diffs={"vsrx1": junos})
+    pair = [change("xe1"), {"router_name": "vsrx1",
+                            "config_text": 'set interfaces ge-0/0/2 description "a link"'}]
+
+    async def script(call):
+        made = await call(MAKE, {"changes": pair})
+        name = {"change_set": set_id([made])}
+        return [made, await call(COMMIT_SET, name), await call(*look("xe1")),
+                await call(*look("vsrx1")), await call(CONFIRM_SET, name)]
+
+    session, results = play(policy, routers, script)
+    assert [refused for refused, _ in results] == [False] * 5
+    assert routers.sent(COMMIT) == ["xe1", "vsrx1"] == routers.sent(CONFIRM)
+    assert not session.pending and not session.sets
+    # Each member was judged by its own platform's reading of its diff.
+    assert "needs no approval" in results[0][1]

@@ -12,6 +12,7 @@ has its platform under `devices`; a router that is not listed there has none, an
 but a read is forwarded for it.
 """
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -82,6 +83,11 @@ class Policy:
     # Standing checks: router -> the BGP neighbours that have to be Established before
     # any change on it is confirmed.
     established: dict = field(default_factory=dict)
+    # ... and what the proxy tries from a router before a confirm: router -> [address,
+    # source] pairs that have to answer a ping from it, and router -> [prefix, next hop]
+    # pairs that have to be in its routing table. See probes().
+    reachable: dict = field(default_factory=dict)
+    routed: dict = field(default_factory=dict)
     # The baseline: the kinds of state (BASELINE) a production router is read for before
     # a commit and again before a confirm. What was up before the change has to be up
     # after it, and a routing table may not have lost more than routes_drop percent of
@@ -463,9 +469,91 @@ def sessions(listed, where):
     return found
 
 
+PROBES = {"reachable": ("address", "source", "addresses that answer a ping"),
+          "prefixes": ("prefix", "next_hop", "IPv4 prefixes in the routing table")}
+PROBES_MAX = 20
+
+
+def probe(entry, kind):
+    """One entry of `reachable` or `prefixes` as [what, with]: an address and the source
+    to ping it from, or a prefix and its next hop, the second "" where none is given.
+    An entry is the address or prefix by itself, or a mapping with both. ValueError when
+    it is neither."""
+    what, more, _ = PROBES[kind]
+    if isinstance(entry, str):
+        entry = {what: entry}
+    if not isinstance(entry, dict) or what not in entry or set(entry) - {what, more}:
+        raise ValueError(f"an entry is {what}, or {what} and {more}")
+    first, second = entry[what], entry.get(more) or ""
+    main = adapters.V4 if kind == "reachable" else adapters.PREFIX
+    if not isinstance(first, str) or not main.match(first):
+        raise ValueError(f"{first!r} is not an IPv4 {what}")
+    if not isinstance(second, str) or (second and not adapters.V4.match(second)):
+        raise ValueError(f"{second!r} is not an IPv4 address")
+    if kind == "prefixes":
+        try:
+            first = str(ipaddress.ip_network(first, strict=True))
+        except ValueError:
+            raise ValueError(f"{first} is not a prefix: it has host bits set") from None
+    return [first, second]
+
+
+def probes(listed, where, kind):
+    """{router: [[what, with]]} from a `router: [entries]` section of a policy or change
+    file; ValueError when it is not one."""
+    if listed is None:
+        return {}
+    if not isinstance(listed, dict):
+        raise ValueError(f"{where} lists {PROBES[kind][2]} per router")
+    found = {}
+    for router, entries in listed.items():
+        entries = entries if isinstance(entries, list) else [entries]
+        if not 0 < len(entries) <= PROBES_MAX:
+            raise ValueError(f"{where}: {router} takes 1 to {PROBES_MAX} entries")
+        try:
+            found[str(router)] = merged([], [probe(entry, kind) for entry in entries])
+        except ValueError as error:
+            raise ValueError(f"{where}: {router}: {error}") from None
+    return found
+
+
+def merged(one, other):
+    """Two lists of probes as one, each probe once."""
+    seen = []
+    for entry in [*one, *other]:
+        if list(entry) not in seen:
+            seen.append(list(entry))
+    return seen
+
+
+def probed(policy, routers, change_set=None):
+    """{router: (pings, prefixes)} to try before a confirm: the policy's standing ones
+    for the routers a change is on, and a change set's own, on any router."""
+    found = {}
+    for kind, standing, own in (
+            (0, policy.reachable, change_set.reachable if change_set else {}),
+            (1, policy.routed, change_set.prefixes if change_set else {})):
+        for router in dict.fromkeys([*routers, *own]):
+            entries = merged(standing.get(router, ()) if router in routers else (),
+                             own.get(router, ()))
+            if entries:
+                found.setdefault(router, ([], []))[kind].extend(entries)
+    return found
+
+
+def probe_text(kind, router, entry):
+    """One probe as an approver, or a refusal, says it."""
+    what, more = entry
+    if kind == "reachable":
+        return (f"{what} has to answer a ping from {router}"
+                + (f" (source {more})" if more else ""))
+    return (f"{what} has to be in the routing table of {router}"
+            + (f" with next hop {more}" if more else ""))
+
+
 CHANGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 CHANGE_FIELDS = {"summary", "routers", "established", "down", "timer_minutes",
-                 "check_seconds"}
+                 "check_seconds", "reachable", "prefixes"}
 
 
 def read_change(policy, name):
@@ -483,6 +571,10 @@ def read_change(policy, name):
           vsrx1: [10.0.9.2]
         down:                           # sessions meant to be down, also where the
           vsrx1: [10.0.1.2]             # policy's standing checks want them up
+        reachable:                      # addresses that answer a ping from a router
+          vsrx1: [{address: 10.255.0.2, source: 10.255.0.1}]
+        prefixes:                       # prefixes in a router's table, with a next hop
+          vsrx1: [{prefix: 10.255.0.2/32, next_hop: 10.0.9.2}]
     """
     if not isinstance(name, str) or not CHANGE_NAME.fullmatch(name):
         return None, "`change` is the name of a change request, such as CR-1234."
@@ -509,7 +601,9 @@ def read_change(policy, name):
         change = {"name": name, "routers": routers, "timer": 60 * minutes, "check": check,
                   "summary": " ".join(str(raw.get("summary") or "").split()),
                   "established": sessions(raw.get("established"), "established"),
-                  "down": sessions(raw.get("down"), "down")}
+                  "down": sessions(raw.get("down"), "down"),
+                  "reachable": probes(raw.get("reachable"), "reachable", "reachable"),
+                  "prefixes": probes(raw.get("prefixes"), "prefixes", "prefixes")}
     except ValueError as error:
         return None, (f"The change file of {name} is not one Holddown can use ({error}). "
                       f"A person has to correct it; do not retry.")
@@ -519,7 +613,30 @@ def read_change(policy, name):
             return None, (f"The change file of {name} holds the change to BGP sessions of "
                           f"{router}, which Holddown cannot read. A person has to correct "
                           f"it; do not retry.")
+    problem = probes_problem(policy.adapter_for, change["reachable"],
+                             change["prefixes"])
+    if problem:
+        return None, (f"The change file of {name} is not one Holddown can use ({problem}). "
+                      f"A person has to correct it; do not retry.")
     return change, ""
+
+
+def probes_problem(adapter_for, reachable, prefixes, strangers=False):
+    """Why these probes cannot be tried on the routers they name; "" when they can.
+    `strangers` lets a router pass whose platform is not known."""
+    for kind, listed in (("reachable", reachable), ("prefixes", prefixes)):
+        for router, entries in listed.items():
+            a = adapter_for(router)
+            if a is None and strangers:
+                continue
+            if a is None or not (a.ping if kind == "reachable" else a.route):
+                return ("Holddown cannot "
+                        + ("ping from" if kind == "reachable" else "read the routes of")
+                        + f" {router}")
+            if kind == "prefixes" and not a.route_hops and any(hop for _, hop in entries):
+                return (f"Holddown reads whether a prefix is in the routing table of "
+                        f"{router}, and not its next hop: leave next_hop out")
+    return ""
 
 
 def held_to(policy, routers, change_set=None):
@@ -556,6 +673,18 @@ def load(path=None):
                             "checks: established")
     except ValueError as error:
         raise SystemExit(f"holddown: {error}") from None
+    try:
+        reachable = probes((raw.get("checks") or {}).get("reachable"), "checks: reachable",
+                           "reachable")
+        prefixes = probes((raw.get("checks") or {}).get("prefixes"), "checks: prefixes",
+                          "prefixes")
+    except ValueError as error:
+        raise SystemExit(f"holddown: {error}") from None
+    # A router an inventory names later is judged when its check is run.
+    problem = probes_problem(lambda router: platforms.get(router, default), reachable,
+                             prefixes, strangers=True)
+    if problem:
+        raise SystemExit(f"holddown: checks: {problem}")
     signers = approvals.get("allowed_signers")
     kinds = (raw.get("checks") or {}).get("baseline") or []
     if not isinstance(kinds, list) or not set(map(str, kinds)) <= set(BASELINE):
@@ -599,6 +728,8 @@ def load(path=None):
         platforms=platforms,
         platform_prefixes=own,
         established=standing,
+        reachable=reachable,
+        routed=prefixes,
         baseline=tuple(kind for kind in BASELINE if kind in kinds),
         routes_drop=drop,
         changes_dir=(Path(changes["dir"]).expanduser() if changes.get("dir")

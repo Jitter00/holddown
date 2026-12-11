@@ -152,6 +152,28 @@ def ospf(text):
     return states
 
 
+def ping(address, source=""):
+    return (f"ping {address} network-instance default -c 5"
+            + (f" -I {source}" if source else ""))
+
+
+def route(text, prefix):
+    """Whether a prefix is an active route of the default network instance, from the
+    state tree. The next hops are behind two more lookups there, so they are not read."""
+    try:
+        found = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(found, dict):
+        return None
+    return [] if any(one.get("ipv4-prefix") == prefix and one.get("active") is True
+                     for one in found.get("route") or []) else False
+
+
+ROUTE = (lambda prefix: (f"info from state / network-instance default route-table "
+                         f"ipv4-unicast route {prefix} id * route-type * route-owner * "
+                         f"origin-network-instance * active | as json"), route)
+
 BASELINE = {
     "interfaces": ("info from state / interface * oper-state | as json", interfaces),
     "ospf": ("info from state / network-instance * protocols ospf instance * area * "
@@ -219,6 +241,9 @@ PLATFORM = Platform(
                  "session-state | as json"),
     bgp_states=bgp_states,
     baseline=BASELINE,
+    ping=ping,
+    route=ROUTE,
+    route_hops=False,
     bgp_expect=bgp_expect,
     command_banned=(">", "'"),
     command_refusal=("Only 'show' and 'info' commands may be run, and their output may not "

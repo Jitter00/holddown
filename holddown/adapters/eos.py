@@ -140,6 +140,23 @@ def routes(text):
     return tables or None
 
 
+def route(text, prefix):
+    """The next hops of a prefix from `show ip route <prefix>`: the line that holds the
+    prefix, and the `via` lines of a route with more than one path under it."""
+    if "Codes:" not in text and "VRF:" not in text:
+        return None
+    lines = text.splitlines()
+    at = next((n for n, line in enumerate(lines) if prefix in line.split()), None)
+    if at is None:
+        return False
+    own = [lines[at]]
+    for line in lines[at + 1:]:
+        if not line.strip().startswith("via "):
+            break
+        own.append(line)
+    return list(dict.fromkeys(re.findall(r"via (\d{1,3}(?:\.\d{1,3}){3})", "\n".join(own))))
+
+
 BASELINE = {"interfaces": ("show interfaces description", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
@@ -163,6 +180,10 @@ PLATFORM = dataclasses.replace(
     rollback_grace=45,
     bgp_command="show ip bgp summary",
     baseline=BASELINE,
+    # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
+    # ping (cEOS 4.35: "privileged mode required").
+    ping=None,
+    route=(lambda prefix: f"show ip route {prefix}", route),
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     # In privileged mode `show ... > flash:file` writes a file, as a pipe to redirect does.

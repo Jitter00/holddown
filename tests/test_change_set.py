@@ -217,9 +217,6 @@ def test_a_set_that_needs_no_approval_from_dry_runs_to_one_confirm(policy):
     ({"changes": [change("xe1"), change("xe1", "again")]}, "bad-argument"),
     ({"changes": [change("xe1"), {**change("xe2"), "dry_run": False}]}, "bad-argument"),
     ({"changes": [change("xe1"), change("xe9")]}, "unknown-platform"),
-    ({"changes": [change("xe1"), {"router_name": "vsrx1",
-                                  "config_text": "set system host-name x"}]},
-     "change-set-mixed"),
     ({"established": [{"router_name": "xe4", "neighbor": "10.0.0.2"}]}, "bad-argument"),
     ({"established": [{"router_name": "xe1", "neighbor": "xe2"}]}, "bad-argument"),
 ])
