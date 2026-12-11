@@ -3,7 +3,7 @@
 import dataclasses
 import re
 
-from . import expectations, iosxe
+from . import expectations, iosxe, ospf_neighbors
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 
@@ -79,11 +79,37 @@ def config_problem(text):
                              "an element of a Cisco-IOS-XR-um-* model")
 
 
+def interfaces(text):
+    """{interface: up} from `show ipv4 interface brief`: status and protocol both Up."""
+    if not re.search(r"^Interface\s+IP-Address\s+Status\s+Protocol", text, re.M):
+        return None
+    states = {}
+    for line in text.splitlines():
+        fields = [field.lower() for field in line.split()]
+        if len(fields) >= 4 and fields[3] in ("up", "down"):
+            states[line.split()[0]] = fields[2] == fields[3] == "up"
+    return states
+
+
+def routes(text):
+    """{routing table: routes} from `show route summary`: its Total line."""
+    for line in text.splitlines():
+        fields = line.split()
+        if fields[:1] == ["Total"] and len(fields) >= 2 and fields[1].isdigit():
+            return {"default": int(fields[1])}
+    return None
+
+
+BASELINE = {"interfaces": ("show ipv4 interface brief", interfaces),
+            "ospf": ("show ospf neighbor", ospf_neighbors),
+            "routes": ("show route summary", routes)}
+
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="iosxr",
     findings=findings,
     bgp_command="show bgp summary",
+    baseline=BASELINE,
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_refusal=("Only 'show' commands may be run, without a pipe ('| file' writes a "

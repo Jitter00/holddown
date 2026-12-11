@@ -118,6 +118,17 @@ production, an unknown tool is refused.
   not, and stays the last resort. A person who can edit the policy can set
   `checks: seconds` so short that good changes are rolled back, which costs a retry and
   not a wrong configuration.
+- **The baseline sees what its show commands show, and the list of what may go down is
+  the agent's.** With `checks: baseline` the proxy holds a change to the interfaces, OSPF
+  neighbours and route counts it read before the commit. It does not see a service that
+  broke while every interface and neighbour stayed up, a route that was replaced by a
+  worse one, or anything on a router the change is not on (a change set reads its
+  members only). An agent can name what its change takes down (`expected_down`), and
+  could name more than the change needs; that list always goes to a person, who is shown it
+  and signs it, and it cannot name a session of the policy's
+  standing checks. A router whose state cannot be read is not committed to, so a parser
+  that does not know a platform's output stops changes there and does not wave them
+  through; an OSPF table with no neighbours reads the same as a router without OSPF.
 - **A change set is all or nothing only up to the confirm.** One signature covers every
   router's diff, no member is confirmed before all have passed the checks, and a set that
   is not confirmed rolls back router by router. The confirms themselves go out one at a

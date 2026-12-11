@@ -10,6 +10,8 @@ from collections.abc import MutableMapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import policy
+
 try:
     import fcntl
 except ImportError:         # not on Windows: no lock between proxies there
@@ -37,6 +39,9 @@ class Plan:
     # What the change does and what it could affect, in the agent's words.
     summary: str = ""
     affected: list = field(default_factory=list)
+    # What the change is meant to take down, as its dry run said: {kind: names}. The
+    # baseline lets these go, and nothing else. See policy.EXPECTED.
+    expected: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.findings = tuple(self.findings)        # a list, when read back from disk
@@ -62,6 +67,10 @@ class Pending:
     token: str = field(default_factory=lambda: secrets.token_hex(8))    # this commit, not
                                                                         # a later one
     change_set: str = ""    # the hash of the change set this commit is a member of, if any
+    # The baseline: what the proxy read on the router just before the commit ({kind:
+    # states}, see policy.BASELINE), and what the change was approved to take down.
+    before: dict = field(default_factory=dict)
+    expected: dict = field(default_factory=dict)
     # When the checks have to have passed: after it, a change that is not in the state it
     # is held to is rolled back at once. 0: it has until its timer.
     check_by: float = 0
@@ -96,6 +105,9 @@ class ChangeSet:
     note: str = ""
     summary: str = ""
     affected: list = field(default_factory=list)
+    # router -> what its member is meant to take down, as in a Plan. Part of what is
+    # approved.
+    expected: dict = field(default_factory=dict)
     committed: list = field(default_factory=list)   # member hashes committed, once each
     confirmed: list = field(default_factory=list)   # member hashes the router confirmed
 
@@ -127,6 +139,9 @@ class ChangeSet:
         said += [f"on {router}, the BGP session with {peer} is meant to be down; a "
                  f"standing check of the policy for it is set aside"
                  for router in order(self.down) for peer in self.down[router]]
+        said += [f"{line}; the baseline lets that go"
+                 for router in order(self.expected)
+                 for line in policy.expected_text(self.expected[router], router)]
         if self.check:
             said.append(f"if the checks do not pass within {self.check} seconds of the "
                         f"commit, Holddown rolls the set back at once")
@@ -143,7 +158,7 @@ def claims(evidence):
 
 
 def set_hash(members, established=None, change="", down=None, timer=0, check=0, reason="",
-             evidence=(), note="", summary="", affected=()):
+             evidence=(), note="", summary="", affected=(), expected=None):
     """Identity of a change set: its members' change hashes, in order, what it is held
     to (the sessions, the change request and its timer) and the reason given for it."""
     body = ["change-set", *members, sorted((established or {}).items())]
@@ -155,6 +170,8 @@ def set_hash(members, established=None, change="", down=None, timer=0, check=0, 
         body += ["reason", reason, claims(evidence)]
     if summary or affected:
         body += ["impact", summary, list(affected)]
+    if expected:
+        body += ["expected-down", json.dumps(expected, sort_keys=True)]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()
 
 

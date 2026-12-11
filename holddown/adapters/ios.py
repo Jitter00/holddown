@@ -2,7 +2,7 @@
 (holddown/servers/ios.py)."""
 import re
 
-from . import ADDRESS, Platform, Server, expectations
+from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
 
 
 def kw(word, least):
@@ -157,6 +157,40 @@ def bgp_states(text):
     return states
 
 
+def interfaces(text):
+    """{interface: up} from `show ip interface brief`: status and protocol both up."""
+    if not re.search(r"^Interface\s+IP-Address\s.*Protocol", text, re.M):
+        return None
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) >= 6 and fields[2] in ("YES", "NO"):
+            states[fields[0]] = fields[-2:] == ["up", "up"]
+    return states
+
+
+def routes(text):
+    """{routing table: routes} from `show ip route summary`: the networks and subnets of
+    the Total line, less the `internal` line, which counts the router's own bookkeeping."""
+    tables, name, internal = {}, "default", 0
+    for line in text.splitlines():
+        named = re.match(r"\s*IP routing table name is (\S+)", line)
+        if named:
+            name, internal = named.group(1), 0
+        fields = line.split()
+        if fields[:1] == ["internal"] and len(fields) >= 2 and fields[1].isdigit():
+            internal = int(fields[1])
+        if fields[:1] == ["Total"] and len(fields) >= 3 and fields[1].isdigit() \
+                and fields[2].isdigit():
+            tables[name] = max(0, int(fields[1]) + int(fields[2]) - internal)
+    return tables or None
+
+
+BASELINE = {"interfaces": ("show ip interface brief", interfaces),
+            "ospf": ("show ip ospf neighbor", ospf_neighbors),
+            "routes": ("show ip route summary", routes)}
+
+
 def config_problem(text):
     for line in text.splitlines():
         words = line.strip()
@@ -202,6 +236,7 @@ PLATFORM = Platform(
     name="ios",
     dry_run_ok="Dry run: changes worked out",
     bgp_command="show ip bgp summary",
+    baseline=BASELINE,
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     findings=findings,

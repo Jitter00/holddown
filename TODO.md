@@ -62,7 +62,7 @@ already listed further down, this names its section and the item stays there.
       fails and a timer that runs out. Measure how long a commit takes on each platform:
       the timers allow 30 seconds for one.
 - [ ] Change sets: find the sessions between two members without being told (needs each
-      router's own addresses), and checks for more than BGP.
+      router's own addresses).
 - [ ] Change sets: routers of more than one kind in one set.
 - [ ] The check window and the early rollback of one change were run on SR Linux 26.7 and
       on vSRX 20.4 behind a patched junos-mcp-server (2026-12-10): a change whose check
@@ -99,7 +99,7 @@ already listed further down, this names its section and the item stays there.
 - [ ] Change files (`changes/CR-1234.yaml`) and standing checks were run against a
       stand-in server only. Then: `changes: required` for a commit of one change too;
       the change request's name in the commit comment; change requests read from
-      ServiceNow or Jira in place of a file; checks for more than BGP sessions.
+      ServiceNow or Jira in place of a file.
 - [ ] A notification that cannot be sent is logged and the change goes on. Decide whether
       break-glass should be refused when nobody can be told.
 - [ ] Send a break-glass notification from a real `holddown approve --alone`, and one to a
@@ -109,8 +109,26 @@ already listed further down, this names its section and the item stays there.
 - [ ] Run the look after a timer on IOS, IOS XE and IOS XR.
 - [ ] Run the BGP check on IOS and IOS XE; their parsers were written from the output
       format and tested with examples.
-- [ ] The same for what else a change can mean: an interface up, an OSPF or IS-IS
-      adjacency, a route present.
+- [ ] The baseline (`checks: baseline`, `expected_down`) was run on vSRX 20.4, IOL
+      17.12 (`ios`), Catalyst 8000V 17.13 (`iosxe`) and IOS XRv 9000 7.11 (2026-12-11).
+      On each, an interface shut down without `expected_down` was refused at the confirm
+      (the interface, its BGP session, and on Cisco the route count; on IOL the OSPF
+      neighbour too) and rolled back by Holddown when its 45-second window ended; with
+      `expected_down` it went to the approval gate. The approval, and a confirm with
+      something named down, were run against a stand-in only. The SR Linux 26.7 and
+      cEOS 4.35 parsers were read against a router, without a change. An OSPF neighbour
+      was read on IOL only: run it on the other platforms.
+- [ ] More for the baseline: IS-IS adjacencies, BFD, LDP and RSVP sessions, LAG member
+      counts, SR Linux subinterfaces, IPv6 route counts on the Cisco platforms and EOS,
+      prefixes received per BGP peer, chassis alarms. A monitoring query that has to
+      return nothing (`events`), which sees the network from outside the router.
+- [ ] More standing checks, for the short list no change may break: an address that
+      answers a ping from the router, a prefix in the routing table with its next hop.
+- [ ] A change whose own diff takes a BGP session down is let through the BGP check by
+      its diff, without `expected_down`, and needs an approval only by its findings.
+      Decide whether it should always need one too.
+- [ ] `expected_down` with routers a change is not on: the far end of a link is read
+      only when it is a member of the set.
 - [ ] BGP neighbours in a VRF, and address families besides IPv4 unicast on Cisco.
 - [ ] Make the timer part of what the approver signs.
 - [ ] Undo a commit that differs at once, not at the end of its timer. Needs a way to roll

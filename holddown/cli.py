@@ -69,10 +69,18 @@ production:
 # `seconds` is how long a change gets to pass its checks: after it, Holddown rolls a change
 # back at once that is not in the state it is held to, where the server has a tool for that.
 # Without it a change has until its rollback timer.
+# `baseline` is for changes nobody wrote checks for, an agent's own above all: Holddown
+# reads a production router before a commit and again before the confirm, and what was up
+# before the change has to be up after it (interfaces, OSPF neighbours), and no routing
+# table may have lost more than `routes_drop_percent` of its routes. A change that means to
+# take something down says so with its dry run (expected_down), and then always needs a
+# human approval. A router that cannot be read is not committed to.
 # checks:
 #   established:
 #     router-name: [192.0.2.1]
 #   seconds: 60
+#   baseline: [interfaces, ospf, routes]
+#   routes_drop_percent: 10
 
 # Change files: one per change request, written by a person in the `changes` folder next
 # to this file (or `dir`). An agent names one when it makes a change set, and the set is
@@ -202,6 +210,16 @@ def _describe(record):
               "be complete:")
         for one in record["affected"]:
             print(f"              - {one}")
+    down = record.get("expected_down") or {}
+    if down:
+        print("takes down  what the agent says the change is meant to take down. Holddown "
+              "lets these go,\n              and rolls the change back for anything else "
+              "that was up before it and is not after:")
+        # A set has them by router; one change has them by kind.
+        by_router = down if members else {"": down}
+        for router, its in by_router.items():
+            for line in pol.expected_text(its, router):
+                print(f"              - {line}")
     touched = _touched(record.get("diff", ""))
     if touched:
         print("touches   as Holddown reads the diff:")
@@ -327,7 +345,8 @@ def _resolve(args, status):
     msg = signing.message(record["hash"], record.get("nonce", ""), status, record["router"],
                           record["diff"], alone, record.get("reason", ""),
                           record.get("evidence") or (), record.get("validator", ""),
-                          record.get("summary", ""), record.get("affected") or ())
+                          record.get("summary", ""), record.get("affected") or (),
+                          record.get("expected_down") or None)
     signature = signing.sign(key, msg)
     signer = signing.verify(signers, msg, signature)
     if signer is None:

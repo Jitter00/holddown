@@ -76,7 +76,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             alone = str(record.get("alone") or "")
             msg = signing.message(digest, request.nonce, status, plan.router, plan.diff,
                                   alone, plan.reason, plan.evidence, plan.note,
-                                  plan.summary, plan.affected)
+                                  plan.summary, plan.affected, plan.expected)
             signer = signing.verify(policy.allowed_signers, msg, record.get("signature"))
             solo = policy.four_eyes and pol.same_person(session.user, signer)
             if signer is None:
@@ -128,6 +128,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"validator": plan.note} if plan.note else {}),
             **({"summary": plan.summary} if plan.summary else {}),
             **({"affected": plan.affected} if plan.affected else {}),
+            **({"expected_down": plan.expected} if plan.expected else {}),
             **({"change": change} if change else {}),
             **({"change_set": members} if members else {})})
         session.notices.append(st.audit(
@@ -154,7 +155,7 @@ def _set_gate(verdict, session, policy, timer):
                     change_set.findings, change_set.text("config_text"),
                     reason=change_set.reason, evidence=change_set.evidence,
                     note=change_set.note, summary=change_set.summary,
-                    affected=change_set.affected)
+                    affected=change_set.affected, expected=change_set.expected)
     on_file = pol.read_change(policy, change_set.change)[0] if change_set.change else None
     request = ({"name": change_set.change, "summary": (on_file or {}).get("summary", "")}
                if change_set.change else None)
@@ -301,6 +302,9 @@ def build(upstream, policy, session, source=None):
                     pol.REASON: {"type": "string", "description": pol.REASON_HELP},
                     pol.EVIDENCE: evidence_schema(),
                     **impact_schema(),
+                    pol.EXPECTED: {
+                        "type": "object",
+                        "description": "By router of the set: " + pol.EXPECTED_HELP},
                     "change": {
                         "type": "string",
                         "description": "The change request this set is for, such as "
@@ -344,7 +348,7 @@ def build(upstream, policy, session, source=None):
                              "properties": {"change_set": name_}}),
         ]
 
-    OURS = {pol.REASON, pol.EVIDENCE, pol.SUMMARY, pol.AFFECTED}
+    OURS = {pol.REASON, pol.EVIDENCE, pol.SUMMARY, pol.AFFECTED, pol.EXPECTED}
 
     def reason_is_ours(schema):
         """Whether `reason` and `evidence` on the commit tool are Holddown's arguments:
@@ -496,7 +500,9 @@ def build(upstream, policy, session, source=None):
                 pol.REASON: {"type": "string",
                              "description": "Through Holddown: " + pol.REASON_HELP},
                 pol.EVIDENCE: evidence_schema("Through Holddown, with the dry run: "),
-                **impact_schema("Through Holddown, with the dry run: ")}
+                **impact_schema("Through Holddown, with the dry run: "),
+                pol.EXPECTED: {"type": "object", "description":
+                               "Through Holddown, with the dry run: " + pol.EXPECTED_HELP}}
             return tool.model_copy(update={"inputSchema": schema})
         if tool.name not in policy.command:
             return tool
@@ -515,20 +521,69 @@ def build(upstream, policy, session, source=None):
             "description": f"{tool.description}\n\n{rules}" if tool.description else rules})
 
     watchers = set()    # tasks that wait for a timer to run out
+    snapshots = {}      # router -> its baseline, read for a set before its first commit
 
-    async def bgp_sessions(router):
-        """{neighbour: Established} on a router, read with the adapter's own command; None
-        when that cannot be done."""
+    async def shown(router, command):
+        """The output of a show command the proxy runs itself; None when it fails."""
         a = policy.adapter_for(router)
         try:
             reply = await upstream.call_tool(policy.raw["tools"]["command"][0],
-                                             {a.router: router, a.command: a.bgp_command})
+                                             {a.router: router, a.command: command})
         except Exception:               # noqa: BLE001  the upstream is gone or answers badly
             return None
         text = _text(reply)
         if reply.isError or text.lstrip().startswith(a.failure_prefixes):
             return None
-        return a.bgp_states(text)
+        return text
+
+    async def bgp_sessions(router):
+        """{neighbour: Established} on a router, read with the adapter's own command; None
+        when that cannot be done."""
+        text = await shown(router, policy.adapter_for(router).bgp_command)
+        return None if text is None else policy.adapter_for(router).bgp_states(text)
+
+    def baseline_kinds(router):
+        return [kind for kind in held_kinds(router) if kind != "bgp"]
+
+    async def snapshot(router):
+        """{kind: what the router shows now} for the kinds of the policy's baseline; a
+        kind that cannot be read is None."""
+        a, seen = policy.adapter_for(router), {}
+        for kind in baseline_kinds(router):
+            command, parse = a.baseline[kind]
+            text = await shown(router, command)
+            try:
+                seen[kind] = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                seen[kind] = None
+        return seen
+
+    async def snapshot_before(router, digest):
+        """The baseline of a router just before a commit. A kind that cannot be read
+        stops the commit: afterwards nobody could say what the change cost."""
+        seen = await snapshot(router)
+        unread = [pol.THINGS[kind] for kind, states in seen.items() if states is None]
+        st.audit("baseline-read", router=router, hash=digest[:8],
+                 kinds={kind: len(states) for kind, states in seen.items()
+                        if states is not None}, unread=unread)
+        if unread:
+            raise Refused(
+                f"Holddown refused this call (baseline-unread). Before a commit Holddown "
+                f"reads the {', '.join(unread)} of {router}, to hold the change to them "
+                f"afterwards, and it could not. Nothing was sent to {router}. Try once "
+                f"more; if it fails again, tell the human.")
+        return seen
+
+    async def baseline_problems(router, held):
+        """Why a router is not in the state it was in before its unconfirmed change,
+        but for what the change was approved to take down."""
+        if not held.before:
+            return []
+        now = await snapshot(router)
+        problems = pol.baseline_problems(held.before, now, held.expected, policy.routes_drop)
+        st.audit("baseline-checked", router=router, hash=held.change_hash[:8],
+                 expected=held.expected, problems=problems, **_in_set(held))
+        return problems
 
     async def expire():
         return await look_after_timers(upstream, policy, session)
@@ -573,10 +628,19 @@ def build(upstream, policy, session, source=None):
             await upstream_tools()
         if OURS & set(args) and reason_is_ours(schemas.get(name)):
             args = dict(args)
+            said = pol.REASON in args or pol.EVIDENCE not in args and bool(
+                {pol.SUMMARY, pol.AFFECTED} & set(args))
             why, claims = args.pop(pol.REASON, ""), args.pop(pol.EVIDENCE, None)
             brief, brief_problem = brief_of(args, why)
-            problem = ((pol.reason_problem(why) if why != "" or claims is None else
-                        f"`{pol.EVIDENCE}` is what a `{pol.REASON}` rests on: give both.")
+            expected = args.pop(pol.EXPECTED, None)
+            if expected is not None:
+                brief_problem = brief_problem or pol.expected_problem(expected)
+                if not brief_problem:
+                    brief = {**brief, "expected": pol.expected_of(expected)}
+            # What a change takes down can be said without a reason; the rest cannot.
+            problem = ((pol.reason_problem(why) if said else
+                        f"`{pol.EVIDENCE}` is what a `{pol.REASON}` rests on: give both."
+                        if claims is not None else "")
                        or (claims is not None and pol.evidence_problem(policy, claims))
                        or brief_problem)
             if problem:
@@ -627,6 +691,11 @@ def build(upstream, policy, session, source=None):
                         f"with `{pol.EVIDENCE}`: show commands you have run, and the text "
                         f"in their output that the reason rests on. Holddown reads them "
                         f"itself.", [router], label)
+            expected = (brief or {}).get("expected")
+            if expected:
+                problem = expected_refusal(router, expected)
+                if problem:
+                    return (*problem, [router], label)
             if (policy.summary_required and alone and label == "production" and why
                     and not ((brief or {}).get("summary") and (brief or {}).get("affected"))):
                 return ("summary-required",
@@ -637,9 +706,9 @@ def build(upstream, policy, session, source=None):
             return None
         if claims is not None or brief:
             return ("bad-argument",
-                    f"`{pol.EVIDENCE}`, `{pol.SUMMARY}` and `{pol.AFFECTED}` go with the "
-                    f"dry run of a change, where Holddown records them. Commit without "
-                    f"them.", [router], label)
+                    f"`{pol.EVIDENCE}`, `{pol.SUMMARY}`, `{pol.AFFECTED}` and "
+                    f"`{pol.EXPECTED}` go with the dry run of a change, where Holddown "
+                    f"records them. Commit without them.", [router], label)
         plan = session.plans.get(pol.change_hash(a, router, args))
         if why and plan is not None and why != plan.reason:
             return ("reason-differs",
@@ -648,6 +717,37 @@ def build(upstream, policy, session, source=None):
                     + f", and the reason is recorded with the dry run. Commit without "
                       f"`{pol.REASON}`, or dry-run the change again with the one you mean.",
                     [router], label)
+        return None
+
+    def held_kinds(router):
+        """The kinds of state a change on this router is held to by what the proxy
+        reads itself: the policy's baseline, where the platform can be read for it, and
+        the BGP sessions."""
+        a, label = policy.adapter_for(router), policy.label(router)
+        if a is None or label != "production":
+            return []
+        return [*(["bgp"] if watched_on(router, a, label) else []),
+                *(kind for kind in policy.baseline if kind in a.baseline)]
+
+    def expected_refusal(router, expected):
+        """(rule, reason) when a change cannot say that it takes these things down."""
+        held = held_kinds(router)
+        loose = [kind for kind in expected if kind not in held]
+        if loose:
+            return ("bad-argument",
+                    f"`{pol.EXPECTED}` names {', '.join(loose)}, and Holddown does not "
+                    f"hold a change on {router} to "
+                    + ("that" if len(loose) == 1 else "those")
+                    + (f": it reads {', '.join(held)} there." if held else
+                       ": it reads nothing of the kind there.")
+                    + " Leave out what is not read.")
+        fixed = [peer for peer in expected.get("bgp", ())
+                 if peer in policy.established.get(router, ())]
+        if fixed:
+            return ("contradicts-check",
+                    f"The policy's standing checks hold every change on {router} to the "
+                    f"BGP session with {', '.join(fixed)} being Established, and a change "
+                    f"cannot set that aside. {pol.CLASH}")
         return None
 
     async def judged(name, args, alone=True, why="", proof=(), brief=None):
@@ -722,7 +822,9 @@ def build(upstream, policy, session, source=None):
         a = policy.adapter_for(router)
         problems = []
         if held is not None and watched_on(router, a, policy.label(router)):
-            problems += await bgp_problems(router, held)
+            problems += await bgp_problems(router, held, held.expected.get("bgp", ()))
+        if held is not None:
+            problems += await baseline_problems(router, held)
         standing = policy.established.get(router)
         if standing:
             problems += await sessions_held(router, standing, [])
@@ -880,9 +982,14 @@ def build(upstream, policy, session, source=None):
             problems = []
             if watched_on(router, policy.adapter_for(router), policy.label(router)):
                 held = session.pending.get(router)
-                problems = (await bgp_problems(router, held, change_set.down.get(router, ()))
+                problems = (await bgp_problems(
+                    router, held, [*change_set.down.get(router, ()),
+                                   *held.expected.get("bgp", ())])
                             if held is not None else
                             ["its change is no longer waiting to be confirmed"])
+            held = session.pending.get(router)
+            if held is not None and held.change_set == change_set.hash:
+                problems = [*problems, *await baseline_problems(router, held)]
             if problems:
                 unsettled[router] = problems
         # The sessions the change is held to: the policy's standing checks, the set's own,
@@ -924,6 +1031,7 @@ def build(upstream, policy, session, source=None):
         brief, problem = brief_of(args, why)
         if problem:
             refuse(name, "bad-argument", problem)
+        expected = args.pop(pol.EXPECTED, None)
         if (not set(args) <= {"changes", "established", "change", pol.REASON, pol.EVIDENCE}
                 or not isinstance(changes, list) or len(changes) < fewest
                 or not all(isinstance(c, dict) and set(c) <= fields
@@ -935,7 +1043,8 @@ def build(upstream, policy, session, source=None):
                    f"{s.router} and {s.config}"
                    + (f", and {s.format} where it is not the default" if s.format else "")
                    + f", and nothing else; and optionally `established`, `change`, "
-                     f"`{pol.REASON}`, `{pol.EVIDENCE}`, `{pol.SUMMARY}` and `{pol.AFFECTED}`.")
+                     f"`{pol.REASON}`, `{pol.EVIDENCE}`, `{pol.SUMMARY}`, `{pol.AFFECTED}` "
+                     f"and `{pol.EXPECTED}`.")
         routers = [change[s.router] for change in changes]
         request = None
         if policy.changes_required and not args.get("change"):
@@ -988,6 +1097,20 @@ def build(upstream, policy, session, source=None):
             refuse(name, "change-set-mixed",
                    f"The routers of a change set are of one kind, and these are not: {said}. "
                    f"Make one set per kind, or commit the changes one by one.", routers)
+        if expected is not None:
+            if (not isinstance(expected, dict) or not expected
+                    or not set(expected) <= set(routers)):
+                refuse(name, "bad-argument",
+                       f"`{pol.EXPECTED}` of a set is an object by router of the set, each "
+                       f"with what its change is meant to take down.", routers)
+            for router, its in expected.items():
+                problem = pol.expected_problem(its)
+                if problem:
+                    refuse(name, "bad-argument", f"For {router}: {problem}", routers)
+                problem = expected_refusal(router, pol.expected_of(its))
+                if problem:
+                    refuse(name, *problem, routers, policy.label(router))
+            expected = {router: pol.expected_of(its) for router, its in expected.items()}
         established = {}
         for entry in sessions if isinstance(sessions, list) else [None]:
             a = kinds.get(entry.get(s.router)) if isinstance(entry, dict) else None
@@ -1035,6 +1158,8 @@ def build(upstream, policy, session, source=None):
                         *reply]
         about = ({"change": request["name"], "down": request["down"],
                   "timer": request["timer"], "check": request["check"]} if request else {})
+        if expected:
+            about["expected"] = expected
         if why:
             about.update(reason=why, evidence=proof, **brief)
             label = policy.label(next((r for r in routers
@@ -1107,6 +1232,21 @@ def build(upstream, policy, session, source=None):
                      command=None, dry_run=False, **_in_set(verdict))
             if verdict.decision != "allow":
                 raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
+            # Every member is read before the first commit: a change on one router can
+            # take down what another router of the set has up.
+            try:
+                for member in change_set.members:
+                    if baseline_kinds(member["router"]):
+                        snapshots[member["router"]] = await snapshot_before(
+                            member["router"], member["hash"])
+            except Refused as refusal:
+                for member in change_set.members:
+                    snapshots.pop(member["router"], None)
+                st.audit("decision", tool=name, routers=routers, label=verdict.label,
+                         verdict="deny", rule="baseline-unread", reason=str(refusal),
+                         hash="", findings=[], command=None, dry_run=False,
+                         change_set=change_set.id)
+                raise
             content, started, done = [], time.time(), []
             for member in change_set.members:
                 router = member["router"]
@@ -1224,8 +1364,8 @@ def build(upstream, policy, session, source=None):
             what = "; ".join(f"{router}: {', '.join(problems)}"
                              for router, problems in unsettled.items())
             refuse(name, "state-not-reached",
-                   f"The BGP sessions are not what change set {change_set.id} means them "
-                   f"to be ({what}). No member was confirmed. A session can take a minute "
+                   f"The routers are not in the state change set {change_set.id} is held "
+                   f"to ({what}). No member was confirmed. A session can take a minute "
                    f"to come up: look again and call {name} again. Every member rolls back "
                    f"by itself when its timer runs out; if the sessions do not get there, "
                    f"let them, and tell the human.{soon}", routers, verdict.label,
@@ -1284,6 +1424,18 @@ def build(upstream, policy, session, source=None):
         watched = (name in (policy.commit, policy.confirm)
                    and watched_on(router, a, verdict.label))
         before = None
+        seen = {}
+        if name == policy.commit and not args.get(a.dry_run):
+            seen = snapshots.pop(router, None)
+            if seen is None and baseline_kinds(router):
+                try:
+                    seen = await snapshot_before(router, verdict.change_hash)
+                except Refused as refusal:
+                    st.audit("decision", tool=name, routers=[router], label=verdict.label,
+                             verdict="deny", rule="baseline-unread", reason=str(refusal),
+                             hash=verdict.change_hash[:8], findings=list(verdict.findings),
+                             command=None, dry_run=False, **_in_set(verdict))
+                    raise
         if watched and name == policy.commit and not args.get(a.dry_run):
             before = await bgp_sessions(router)     # to see afterwards what the change cost
         if name == policy.confirm:
@@ -1308,8 +1460,8 @@ def build(upstream, policy, session, source=None):
                 soon = (f" The checks are due in {int(due - time.time())} seconds: after "
                         f"that Holddown rolls the change back at once." if due else "")
                 raise Refused(
-                    f"Holddown refused this call (state-not-reached). The BGP sessions of "
-                    f"{router} are not what this change means them to be: "
+                    f"Holddown refused this call (state-not-reached). {router} is not in "
+                    f"the state this change is held to: "
                     f"{'; '.join(problems)}. A session can take a minute to come up: look "
                     f"again and call {policy.confirm} again. {router} rolls back by itself "
                     f"in {left} seconds if the change is not confirmed by then; if the "
@@ -1334,8 +1486,9 @@ def build(upstream, policy, session, source=None):
                 older = session.plans.get(digest)
                 if older is not None and (
                         older.reason, st.claims(older.evidence), older.summary,
-                        older.affected) != (why, st.claims(plan.evidence), plan.summary,
-                                            plan.affected):
+                        older.affected, older.expected) != (
+                            why, st.claims(plan.evidence), plan.summary, plan.affected,
+                            plan.expected):
                     # An approver of the earlier dry run was shown another reason.
                     session.requests.pop(digest, None)
                 session.plans[digest] = plan
@@ -1352,7 +1505,8 @@ def build(upstream, policy, session, source=None):
                             st.audit("change-set-dropped", change_set=older.id,
                                      router=router, note="dry-run by itself")
                     content.append(types.TextContent(
-                        type="text", text=pol.forecast(policy, router, plan.findings)))
+                        type="text", text=pol.forecast(policy, router, plan.findings,
+                                                        plan.expected)))
             elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
                 plan, differs = session.plans.pop(digest, None), ""
                 if plan is not None:
@@ -1372,6 +1526,9 @@ def build(upstream, policy, session, source=None):
                         digest, time.time() + seconds, differs=differs,
                         args=again, diff=plan.diff if plan else None,
                         bgp_before=before, expect=expect, wide=wide, user=session.user,
+                        before=seen or {},
+                        expected=(member_of.expected.get(router, {}) if member_of
+                                  else plan.expected if plan else {}),
                         change_set=verdict.change_set,
                         check_by=time.time() + window if 0 < window < seconds else 0)
                     looks = [watch(router, pending)]

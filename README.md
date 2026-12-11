@@ -329,15 +329,61 @@ listing it under `tools: hidden`.
 
 A check decides whether a change is confirmed. It does not stop the commit: the change is
 on the router, under its rollback timer, and a check that does not pass leaves it to roll
-back. There are two kinds, and neither is the agent's to write.
+back. There are three kinds, and none is the agent's to write.
 
 **Standing checks** are in the policy file and hold for every change, one router's or a
-set's: BGP sessions that have to be Established before a confirm on that router.
+set's: BGP sessions that have to be Established before a confirm on that router. They
+are the short list of what no change may break.
 
     checks:
       established:
         vsrx1: [10.0.1.2]
       seconds: 60               # how long a change gets to pass its checks
+
+**The baseline** is for the changes nobody wrote checks for, which is most of what an
+agent makes on its own. The policy names kinds of state, not items:
+
+    checks:
+      baseline: [interfaces, ospf, routes]
+      routes_drop_percent: 10   # the default
+
+Holddown reads a production router for each kind just before the commit and again before
+the confirm, with its own show commands, and holds the change to "nothing got worse":
+
+- every interface that was up is up (on Junos a unit is an interface of its own);
+- every OSPF neighbour that was adjacent (Full, or 2-Way on a LAN) is;
+- no routing table has lost more than `routes_drop_percent` of its routes.
+
+What was down before, and what came up, does not count. Anything else refuses the
+confirm (`state-not-reached`), and when the check window is over the change is rolled
+back, as for any other check. The BGP sessions were already read this way
+(`production: bgp_check`) and still are.
+
+- A kind that cannot be read before the commit stops the commit (`baseline-unread`), and
+  nothing is sent to the router: afterwards nobody could say what the change cost. A kind
+  that cannot be read before the confirm counts as a failed check.
+- For a change set every member is read before the first commit, so that what a change
+  on one router takes down on another is seen.
+- The cost is a good change undone because something else on the router dropped while it
+  was waiting. Inside the check window a failed check only refuses the confirm, which
+  covers what drops and comes back; the audit log (`baseline-checked`) says what was held
+  against a change.
+
+**A change that is meant to take something down says so with its dry run**, in
+`expected_down` on the commit tool, or by router on `holddown_change_set`:
+
+    expected_down:
+      interfaces: [ge-0/0/2]    # a name covers its units
+      bgp: [10.0.2.2]
+      ospf: [10.0.2.2]
+      routes: [inet.0]          # a table that may lose routes
+
+The baseline lets these go, and nothing else. A change that names anything there always
+needs a human approval, whatever its findings and the policy's allowlist: the approver
+is shown the list, it is part of what is signed, and the same change dry-run again with
+another list needs a new answer. It can only name kinds Holddown reads on that router,
+and it cannot name a BGP session of the standing checks (`contradicts-check`): those are
+for a person to set aside, in a change file.
 
 **A change file** is for one change request. A person writes it in the `changes` folder
 next to the policy file (`/etc/holddown/changes/CR-1234.yaml` on a bastion; `changes: dir`

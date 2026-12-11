@@ -82,6 +82,12 @@ class Policy:
     # Standing checks: router -> the BGP neighbours that have to be Established before
     # any change on it is confirmed.
     established: dict = field(default_factory=dict)
+    # The baseline: the kinds of state (BASELINE) a production router is read for before
+    # a commit and again before a confirm. What was up before the change has to be up
+    # after it, and a routing table may not have lost more than routes_drop percent of
+    # its routes, unless the change said so before it was approved (EXPECTED).
+    baseline: tuple = ()
+    routes_drop: int = 10
     # Change files: the folder a person keeps them in, and whether a change set needs one.
     changes_dir: Path = Path("changes")
     changes_required: bool = False
@@ -188,6 +194,94 @@ def reason_problem(value):
 # What the change does and what it could affect, in the agent's words: for a change that
 # is more than a line or two, the approver reads this before the diff.
 SUMMARY, AFFECTED = "summary", "affected"
+# The kinds of state a baseline holds, and the argument a dry run names what its change
+# is meant to take down with. BGP sessions are read as they always were (bgp_check).
+BASELINE = ("interfaces", "ospf", "routes")
+EXPECTED = "expected_down"
+EXCUSABLE = ("bgp", *BASELINE)
+EXPECTED_MAX, EXPECTED_NAME_MAX = 20, 80
+THING = {"bgp": "BGP session", "interfaces": "interface", "ospf": "OSPF neighbour",
+         "routes": "routing table"}
+THINGS = {"bgp": "BGP sessions", "interfaces": "interfaces", "ospf": "OSPF neighbours",
+          "routes": "routing tables"}
+EXPECTED_HELP = (
+    "What this change is meant to take down, where it is: Holddown reads the router "
+    "before the commit and again before the confirm, and anything that was up before and "
+    "is not after, and is not named here, undoes the change. An object with any of "
+    "`interfaces` (names as the router lists them; a name covers its units), `bgp` "
+    "(neighbour addresses), `ospf` (neighbour addresses) and `routes` (routing tables "
+    "that may lose routes), each a list. A change that names anything here always needs "
+    "a human approval, and the approver sees the list. Name only what the change needs.")
+
+
+def expected_problem(expected):
+    """Why what a change says it takes down cannot be taken as it is; "" when it can."""
+    if (not isinstance(expected, dict) or not expected
+            or not set(expected) <= set(EXCUSABLE)):
+        return (f"`{EXPECTED}` is an object with any of {', '.join(EXCUSABLE)}, each a "
+                f"list of names.")
+    for kind, names in expected.items():
+        if (not isinstance(names, list) or not 0 < len(names) <= EXPECTED_MAX
+                or not all(isinstance(name, str) and name.strip() and name.isprintable()
+                           and " " not in name.strip()
+                           and len(name) <= EXPECTED_NAME_MAX for name in names)):
+            return (f"`{EXPECTED}.{kind}` is a list of 1 to {EXPECTED_MAX} names, each "
+                    f"one word of {EXPECTED_NAME_MAX} characters at most.")
+    return ""
+
+
+def expected_of(expected):
+    """What a change says it takes down, tidied: {kind: names}, in a fixed order."""
+    return {kind: list(dict.fromkeys(name.strip() for name in expected[kind]))
+            for kind in EXCUSABLE if kind in expected}
+
+
+def expected_text(expected, router=""):
+    """The lines an approver is shown for what a change is meant to take down."""
+    where = f"on {router}, " if router else ""
+    return [f"{where}{THING[kind]} {name}" + (" may lose routes" if kind == "routes"
+                                              else " may go down")
+            for kind in EXCUSABLE for name in (expected or {}).get(kind, ())]
+
+
+def _covers(names, name):
+    """Whether one of the names a change gave covers this one: itself, or a unit of it."""
+    return any(name == one or name.startswith(one + ".") for one in names)
+
+
+PROBLEMS_SHOWN = 8
+
+
+def baseline_problems(before, now, expected=None, drop=10):
+    """Why a router is not in the state it was in before a change; empty when it is.
+    `before` and `now` are {kind: what the platform's parser read}; a kind that cannot be
+    read now counts against the change."""
+    problems = []
+    for kind in BASELINE:
+        was = (before or {}).get(kind)
+        if was is None:
+            continue
+        seen = (now or {}).get(kind)
+        if seen is None:
+            problems.append(f"the {THINGS[kind]} could not be read")
+            continue
+        allowed = (expected or {}).get(kind, ())
+        for name, value in sorted(was.items()):
+            if _covers(allowed, name):
+                continue
+            if kind == "routes":
+                have = seen.get(name, 0)
+                if value and have * 100 < value * (100 - drop):
+                    problems.append(f"routing table {name} had {value} routes before the "
+                                    f"change and has {have} now, which is more than "
+                                    f"{drop}% fewer")
+            elif value and not seen.get(name):
+                problems.append(f"{THING[kind]} {name} was up before the change and is "
+                                f"not now")
+    if len(problems) > PROBLEMS_SHOWN:
+        problems = [*problems[:PROBLEMS_SHOWN],
+                    f"and {len(problems) - PROBLEMS_SHOWN} more of the kind"]
+    return problems
 SUMMARY_MAX = 800
 AFFECTED_MAX = 12           # entries
 AFFECTED_ITEM_MAX = 120     # characters of one
@@ -463,6 +557,14 @@ def load(path=None):
     except ValueError as error:
         raise SystemExit(f"holddown: {error}") from None
     signers = approvals.get("allowed_signers")
+    kinds = (raw.get("checks") or {}).get("baseline") or []
+    if not isinstance(kinds, list) or not set(map(str, kinds)) <= set(BASELINE):
+        raise SystemExit(f"holddown: checks: baseline is a list of any of "
+                         f"{', '.join(BASELINE)}")
+    drop = (raw.get("checks") or {}).get("routes_drop_percent", 10)
+    if isinstance(drop, bool) or not isinstance(drop, int) or not 0 < drop <= 100:
+        raise SystemExit("holddown: checks: routes_drop_percent is a whole number from 1 "
+                         "to 100")
     window = (raw.get("checks") or {}).get("seconds") or 0
     if isinstance(window, bool) or not isinstance(window, int) or window < 0:
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
@@ -497,6 +599,8 @@ def load(path=None):
         platforms=platforms,
         platform_prefixes=own,
         established=standing,
+        baseline=tuple(kind for kind in BASELINE if kind in kinds),
+        routes_drop=drop,
         changes_dir=(Path(changes["dir"]).expanduser() if changes.get("dir")
                      else path.parent / "changes"),
         changes_required=changes.get("required") is True,
@@ -726,7 +830,7 @@ NEXT_DENIED = ("a person has to make it, on the router. Do not retry it, reword 
                "it into smaller changes; tell the human what you wanted to change and why.")
 
 
-def forecast(policy, router, findings):
+def forecast(policy, router, findings, expected=None):
     """What a commit of a change with these findings will meet, said at its dry run."""
     a, label = policy.adapter_for(router), policy.label(router)
     if label != "production":
@@ -738,9 +842,16 @@ def forecast(policy, router, findings):
                 f"access to {router} ({', '.join(denied)}): {NEXT_DENIED}")
     steps = (f"commit the identical change with {a.timer} (for example {a.timer_example}), "
              f"check the result with a show command, then call {policy.confirm}")
-    if set(findings) <= policy.allow_findings:
+    if set(findings) <= policy.allow_findings and not expected:
+        held = [THINGS[kind] for kind in policy.baseline if kind in a.baseline]
+        watch = (f" Holddown reads the {', '.join(held)} of {router} before the commit and "
+                 f"before the confirm: what is up now has to be up then. If this change is "
+                 f"meant to take something down, dry-run it again with `{EXPECTED}`."
+                 if held else "")
         return (f"Holddown: this change ({what}) can be committed on {router} without an "
-                f"approval. Next: {steps}.")
+                f"approval. Next: {steps}.{watch}")
+    if expected:
+        what = f"{what}; it says it takes something down"
     return (f"Holddown: a commit of this change ({what}) on {router} will need a human "
             f"approval. Next: commit the identical change with {a.timer} (for example "
             f"{a.timer_example}); the refusal will carry the request id to give the human.")
@@ -928,9 +1039,14 @@ def _commit(policy, state, args):
                        f"{router} is production, where a change may stay unconfirmed for "
                        f"{policy.max_timer // 60} minutes at most. Commit with {a.timer} of "
                        f"{longest} or less.", label, digest, found)
-    if set(found) <= policy.allow_findings:
+    if set(found) <= policy.allow_findings and not plan.expected:
         return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,
                        findings=found)
+    if set(found) <= policy.allow_findings:
+        return Verdict("ask", "approval-required",
+                       f"{router} is production and this change says it takes something "
+                       f"down ({'; '.join(expected_text(plan.expected))}): that always "
+                       f"needs a human approval.", label, digest, found)
     return Verdict("ask", "approval-required",
                    f"{router} is production and this change ({', '.join(found)}) needs a human "
                    f"approval.", label, digest, found)
@@ -974,7 +1090,8 @@ def set_denied(policy, change_set):
 
 
 def set_needs_approval(policy, change_set):
-    return any(policy.label(member["router"]) == "production"
+    # A set that says it takes something down is always for a person to approve.
+    return bool(change_set.expected) or any(policy.label(member["router"]) == "production"
                and not set(member["findings"]) <= policy.allow_findings
                for member in change_set.members)
 

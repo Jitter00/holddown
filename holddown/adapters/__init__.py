@@ -15,7 +15,7 @@ platform for all its routers.
 """
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import import_module
 
 # The older adapter names: (server, platform).
@@ -74,6 +74,12 @@ class Platform:
     # The server's tools as `holddown init` lists them for a policy with this platform
     # alone, where that is not all of the server's.
     tools: dict | None = None
+    # What the proxy reads before a commit and again before a confirm, so that nothing
+    # that was up before a change is down after it: {kind: (show command, parser)}. The
+    # kinds are policy.BASELINE. A parser turns the command's output into {interface: up},
+    # {OSPF neighbour: adjacent} or {routing table: active routes}, or None when the
+    # output is not what it knows.
+    baseline: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -154,6 +160,25 @@ class Adapter:
 
 
 ADDRESS = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$")
+
+
+V4 = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+def ospf_neighbors(text):
+    """{neighbour's address: adjacent} from the OSPF neighbour table of Junos, IOS, IOS XE,
+    IOS XR or EOS. A line starts with an address: the neighbour's own on Junos, its router
+    ID on the others, which have its address last but one. Full is adjacent, and so is
+    2-Way, where a LAN's other routers stay. A router that does not run OSPF has no such
+    lines."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or not V4.match(fields[0]):
+            continue
+        peer = fields[-2] if V4.match(fields[-2]) else fields[0]
+        states[peer] = any(f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
+    return states
 
 
 def expectations(touches):
