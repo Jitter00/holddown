@@ -322,23 +322,53 @@ its own to the upstream's:
    `confirm_commit` for one member alone is refused.
 
 A set that is not confirmed is taken back by the routers themselves, each when its own
-timer runs out. The routers of a set are of one kind. Hide any of the three tools by
+timer runs out. The routers of a set can be of different kinds, where one server has them
+(see below): each member is read as its own platform reads a diff. Hide any of the three tools by
 listing it under `tools: hidden`.
 
 ### What a change is held to: standing checks and change files
 
 A check decides whether a change is confirmed. It does not stop the commit: the change is
 on the router, under its rollback timer, and a check that does not pass leaves it to roll
-back. There are three kinds, and none is the agent's to write.
+back. There are three kinds. The policy's and the change file's are a person's to write;
+an agent can add checks to a change set, and cannot take any away.
 
 **Standing checks** are in the policy file and hold for every change, one router's or a
-set's: BGP sessions that have to be Established before a confirm on that router. They
-are the short list of what no change may break.
+set's, before a confirm on that router. They are the short list of what no change may
+break: BGP sessions that have to be Established, addresses that have to answer a ping
+from the router, and prefixes that have to be in its routing table.
 
     checks:
       established:
         vsrx1: [10.0.1.2]
+      reachable:                # Holddown pings from the router
+        vsrx1:
+          - 192.0.2.1
+          - {address: 10.255.0.2, source: 10.255.0.1}
+      prefixes:                 # that exact IPv4 prefix, as the active route
+        vsrx1:
+          - 0.0.0.0/0
+          - {prefix: 10.255.0.2/32, next_hop: 10.0.1.2}
       seconds: 60               # how long a change gets to pass its checks
+
+- A ping is five packets, and all of them or all but one have to come back (the first is
+  often lost to ARP). With `source` it leaves from that address of the router, which is
+  how a loopback-to-loopback path is tried.
+- A prefix has to be in the table as itself: a covering route does not count. With
+  `next_hop`, one of its next hops has to be that address.
+- A ping that cannot be run and a table that cannot be read count as failed.
+- Not everywhere: through multivendor-netconf-mcp an Arista switch has no ping (it needs
+  privileged mode), and on SR Linux Holddown reads whether a prefix is active and not
+  its next hop. A policy that asks for either is not loaded.
+
+**Between the routers of a change set** the same two checks are how a set is held to what
+it is for. `holddown_change_set` takes `reachable` and `prefixes`, by router of the set,
+next to `established`; a change file takes them too, for any router. They are part of
+what the approver is shown and signs. This is the check that sees a set which left every
+session and interface up and still cut the path: on two lab vSRX routers, a set that
+removed one router's BGP export policy kept both sessions Established, and was rolled
+back on both routers because the other's loopback no longer answered and its /32 was
+gone.
 
 **The baseline** is for the changes nobody wrote checks for, which is most of what an
 agent makes on its own. The policy names kinds of state, not items:
@@ -397,6 +427,10 @@ names another folder), and the agent gives its name as `change` to `holddown_cha
       vsrx1: [10.0.9.2]
     down:                       # sessions meant to be down
       vsrx1: [10.0.1.2]
+    reachable:                  # as in the policy's checks
+      vsrx1: [{address: 10.255.0.2, source: 10.255.0.1}]
+    prefixes:
+      vsrx2: [{prefix: 10.255.0.1/32, next_hop: 10.0.9.1}]
 
 - Every field is optional. `routers` refuses a set that names any other router.
 - `established` adds to the standing checks and to what the agent listed; it may name a

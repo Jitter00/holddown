@@ -3,7 +3,7 @@
 import dataclasses
 import re
 
-from . import expectations, iosxe, ospf_neighbors
+from . import cisco_route, expectations, iosxe, ospf_neighbors
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 
@@ -100,6 +100,10 @@ def routes(text):
     return None
 
 
+def ping(address, source=""):
+    return f"ping {address} count 5 timeout 1" + (f" source {source}" if source else "")
+
+
 BASELINE = {"interfaces": ("show ipv4 interface brief", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
@@ -110,6 +114,8 @@ PLATFORM = dataclasses.replace(
     findings=findings,
     bgp_command="show bgp summary",
     baseline=BASELINE,
+    ping=ping,
+    route=(lambda prefix: f"show route {prefix}", cisco_route),
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_refusal=("Only 'show' commands may be run, without a pipe ('| file' writes a "

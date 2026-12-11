@@ -65,7 +65,8 @@ production:
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
 
 # Standing checks: BGP sessions that have to be Established before any change on a router
-# is confirmed. A change file can set one aside for its own change.
+# is confirmed (a change file can set one aside for its own change), and what Holddown
+# tries from the router itself: a ping, and a prefix in the routing table.
 # `seconds` is how long a change gets to pass its checks: after it, Holddown rolls a change
 # back at once that is not in the state it is held to, where the server has a tool for that.
 # Without it a change has until its rollback timer.
@@ -78,6 +79,10 @@ production:
 # checks:
 #   established:
 #     router-name: [192.0.2.1]
+#   reachable:                           # addresses that answer a ping from the router
+#     router-name: [192.0.2.1, {address: 198.51.100.1, source: 203.0.113.1}]
+#   prefixes:                            # IPv4 prefixes in its routing table
+#     router-name: [0.0.0.0/0, {prefix: 198.51.100.0/24, next_hop: 192.0.2.1}]
 #   seconds: 60
 #   baseline: [interfaces, ospf, routes]
 #   routes_drop_percent: 10

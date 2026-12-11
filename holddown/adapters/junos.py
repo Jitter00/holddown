@@ -159,6 +159,20 @@ def routes(text):
     return {table: int(active) for table, active in ROUTES.findall(text)} or None
 
 
+def route(text, prefix):
+    """The next hops of a prefix from `show route <prefix> exact active-path`. A prefix
+    that is not in a table gives no output."""
+    if not re.search(rf"^{re.escape(prefix)}\s", text, re.M):
+        return False
+    return list(dict.fromkeys(re.findall(r"\bto (\d{1,3}(?:\.\d{1,3}){3}) via", text)))
+
+
+def ping(address, source=""):
+    return f"ping {address} count 5 rapid" + (f" source {source}" if source else "")
+
+
+ROUTE = (lambda prefix: f"show route {prefix} exact active-path", route)
+
 BASELINE = {"interfaces": ("show interfaces terse", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
@@ -217,6 +231,8 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     baseline=BASELINE,
+    ping=ping,
+    route=ROUTE,
     findings=findings,
     command_banned=(),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "

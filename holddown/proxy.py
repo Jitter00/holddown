@@ -295,8 +295,8 @@ def build(upstream, policy, session, source=None):
                     f"and records the set; nothing is committed. A human approves the set "
                     f"as one, seeing every router's diff. {pol.SET_COMMIT} then commits "
                     f"every member, and {pol.SET_CONFIRM} confirms them all or none; what "
-                    f"is not confirmed rolls back by itself. The routers of a set are of "
-                    f"one kind, and each is in the set once. Do not commit a member with "
+                    f"is not confirmed rolls back by itself. The routers of a set can be of "
+                    f"different kinds, and each is in the set once. Do not commit a member with "
                     f"{policy.commit}."),
                 inputSchema={"type": "object", "required": ["changes"], "properties": {
                     pol.REASON: {"type": "string", "description": pol.REASON_HELP},
@@ -305,6 +305,22 @@ def build(upstream, policy, session, source=None):
                     pol.EXPECTED: {
                         "type": "object",
                         "description": "By router of the set: " + pol.EXPECTED_HELP},
+                    "reachable": {
+                        "type": "object",
+                        "description": "What has to answer a ping before the set is "
+                                       "confirmed, by router of the set to ping from: a "
+                                       "list of IPv4 addresses, or of {address, source} "
+                                       "to ping from one of the router's own addresses "
+                                       "(loopback to loopback, say). Holddown pings "
+                                       "itself. Use it for what the set is meant to keep "
+                                       "or make reachable between its routers."},
+                    "prefixes": {
+                        "type": "object",
+                        "description": "What has to be in a routing table before the set "
+                                       "is confirmed, by router of the set: a list of "
+                                       "IPv4 prefixes, or of {prefix, next_hop} where "
+                                       "the next hop matters. Holddown reads the table "
+                                       "itself, for that exact prefix."},
                     "change": {
                         "type": "string",
                         "description": "The change request this set is for, such as "
@@ -812,6 +828,35 @@ def build(upstream, policy, session, source=None):
                  problems=problems, **where)
         return problems
 
+    async def probe_problems(router, pings, prefixes, **where):
+        """Why a router does not reach what it has to, or does not have the routes it has
+        to. The proxy pings and reads the routing table itself."""
+        a, problems = policy.adapter_for(router), []
+        for address, source in pings:
+            text = await shown(router, a.ping(address, source)) if a and a.ping else None
+            answered = None if text is None else adapters.ping_answered(text)
+            start = f" from {source}" if source else ""
+            if answered is None:
+                problems.append(f"the ping to {address}{start} could not be run")
+            elif not answered:
+                problems.append(f"{address} does not answer a ping{start}")
+        for prefix, hop in prefixes:
+            text = await shown(router, a.route[0](prefix)) if a and a.route else None
+            try:
+                hops = None if text is None else a.route[1](text, prefix)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                hops = None
+            if hops is None:
+                problems.append(f"the route to {prefix} could not be read")
+            elif hops is False:
+                problems.append(f"{prefix} is not in the routing table")
+            elif hop and hop not in hops:
+                problems.append(f"{prefix} is in the routing table with next hop "
+                                f"{', '.join(hops) or 'none (connected)'}, not {hop}")
+        st.audit("probes-checked", router=router, reachable=pings, prefixes=prefixes,
+                 problems=problems, **where)
+        return problems
+
     # One confirm or one early rollback at a time in this proxy: the look at a change
     # when its checks are due does not run into the agent's confirm of it.
     acting = asyncio.Lock()
@@ -828,6 +873,8 @@ def build(upstream, policy, session, source=None):
         standing = policy.established.get(router)
         if standing:
             problems += await sessions_held(router, standing, [])
+        for where, (pings, prefixes) in pol.probed(policy, [router]).items():
+            problems += await probe_problems(where, pings, prefixes)
         return problems
 
     async def roll_back(router, why, tell=True):
@@ -998,6 +1045,12 @@ def build(upstream, policy, session, source=None):
             problems = await sessions_held(router, up, down, change_set=change_set.id)
             if problems:
                 unsettled[router] = [*unsettled.get(router, ()), *problems]
+        for router, (pings, prefixes) in pol.probed(
+                policy, change_set.routers, change_set).items():
+            problems = await probe_problems(router, pings, prefixes,
+                                            change_set=change_set.id)
+            if problems:
+                unsettled[router] = [*unsettled.get(router, ()), *problems]
         return [], unsettled
 
     def refuse(name, rule, reason, routers=(), label="", change_set=""):
@@ -1032,7 +1085,8 @@ def build(upstream, policy, session, source=None):
         if problem:
             refuse(name, "bad-argument", problem)
         expected = args.pop(pol.EXPECTED, None)
-        if (not set(args) <= {"changes", "established", "change", pol.REASON, pol.EVIDENCE}
+        if (not set(args) <= {"changes", "established", "change", pol.REASON, pol.EVIDENCE,
+                              "reachable", "prefixes"}
                 or not isinstance(changes, list) or len(changes) < fewest
                 or not all(isinstance(c, dict) and set(c) <= fields
                            and isinstance(c.get(s.router), str) and c[s.router]
@@ -1042,7 +1096,8 @@ def build(upstream, policy, session, source=None):
                    f"with `change`), each with "
                    f"{s.router} and {s.config}"
                    + (f", and {s.format} where it is not the default" if s.format else "")
-                   + f", and nothing else; and optionally `established`, `change`, "
+                   + f", and nothing else; and optionally `established`, `reachable`, "
+                     f"`prefixes`, `change`, "
                      f"`{pol.REASON}`, `{pol.EVIDENCE}`, `{pol.SUMMARY}`, `{pol.AFFECTED}` "
                      f"and `{pol.EXPECTED}`.")
         routers = [change[s.router] for change in changes]
@@ -1092,11 +1147,6 @@ def build(upstream, policy, session, source=None):
         if strangers:
             verdict = pol._unknown(policy, strangers)
             refuse(name, verdict.rule, verdict.reason, routers)
-        if len({a.platform.name for a in kinds.values()}) > 1:
-            said = ", ".join(f"{router} is {a.platform.name}" for router, a in kinds.items())
-            refuse(name, "change-set-mixed",
-                   f"The routers of a change set are of one kind, and these are not: {said}. "
-                   f"Make one set per kind, or commit the changes one by one.", routers)
         if expected is not None:
             if (not isinstance(expected, dict) or not expected
                     or not set(expected) <= set(routers)):
@@ -1129,6 +1179,24 @@ def build(upstream, policy, session, source=None):
                 established[entry[s.router]].append(peer)
         for router, peers in (request["established"] if request else {}).items():
             established[router] = list(dict.fromkeys([*established.get(router, ()), *peers]))
+        tried = {}
+        for kind in pol.PROBES:
+            try:
+                tried[kind] = pol.probes(args.get(kind), f"`{kind}`", kind)
+            except ValueError as error:
+                refuse(name, "bad-argument", f"{error}.", routers)
+            outside = [router for router in tried[kind] if router not in routers]
+            if outside:
+                refuse(name, "bad-argument",
+                       f"`{kind}` is by router of the set, and {', '.join(outside)} "
+                       f"is not one.", routers)
+        problem = pol.probes_problem(policy.adapter_for, tried["reachable"],
+                                     tried["prefixes"])
+        if problem:
+            refuse(name, "bad-argument", f"{problem}.", routers)
+        for kind in pol.PROBES:
+            for router, entries in (request[kind] if request else {}).items():
+                tried[kind][router] = pol.merged(tried[kind].get(router, ()), entries)
         proof = await read_evidence(name, claims, routers) if claims else []
         members, content, started = [], [], time.time()
         for change in changes:
@@ -1160,6 +1228,7 @@ def build(upstream, policy, session, source=None):
                   "timer": request["timer"], "check": request["check"]} if request else {})
         if expected:
             about["expected"] = expected
+        about.update({kind: listed for kind, listed in tried.items() if listed})
         if why:
             about.update(reason=why, evidence=proof, **brief)
             label = policy.label(next((r for r in routers

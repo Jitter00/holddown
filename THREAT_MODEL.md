@@ -129,6 +129,14 @@ production, an unknown tool is refused.
   standing checks. A router whose state cannot be read is not committed to, so a parser
   that does not know a platform's output stops changes there and does not wave them
   through; an OSPF table with no neighbours reads the same as a router without OSPF.
+- **An agent can add checks to a change set, and its pings leave from the routers.**
+  `reachable` and `prefixes` on `holddown_change_set` only add to what a set is held to;
+  they take nothing away from the policy's or the change file's. A ping is a command
+  Holddown runs on a router, to an IPv4 address the agent or the policy named, five
+  packets, once per look: an agent can so make a production router ping any address
+  that router can reach, which is no more than `ping` in `allow_prefixes` gives it, and
+  it sees only whether the check passed. A check proves what it tried: one path from one
+  source at one moment.
 - **A change set is all or nothing only up to the confirm.** One signature covers every
   router's diff, no member is confirmed before all have passed the checks, and a set that
   is not confirmed rolls back router by router. The confirms themselves go out one at a

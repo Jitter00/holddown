@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from . import ADDRESS, Platform, Server, expectations
-from .ios import BASELINE, KEYWORDS, bgp_states
+from .ios import BASELINE, KEYWORDS, ROUTE, bgp_states, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
@@ -257,6 +257,8 @@ PLATFORM = Platform(
     findings=findings,
     bgp_command="show ip bgp summary",
     baseline=BASELINE,
+    ping=ping,
+    route=ROUTE,
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     command_banned=("|",),

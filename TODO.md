@@ -63,7 +63,8 @@ already listed further down, this names its section and the item stays there.
       the timers allow 30 seconds for one.
 - [ ] Change sets: find the sessions between two members without being told (needs each
       router's own addresses).
-- [ ] Change sets: routers of more than one kind in one set.
+- [ ] Change sets with routers of more than one kind were run against a stand-in only
+      (IOS XE and Junos behind multivendor-netconf-mcp): run one in `lab/mixed/`.
 - [ ] The check window and the early rollback of one change were run on SR Linux 26.7 and
       on vSRX 20.4 behind a patched junos-mcp-server (2026-12-10): a change whose check
       failed was rolled back when the window ended, 30 seconds into a 300-second timer
@@ -122,8 +123,16 @@ already listed further down, this names its section and the item stays there.
       counts, SR Linux subinterfaces, IPv6 route counts on the Cisco platforms and EOS,
       prefixes received per BGP peer, chassis alarms. A monitoring query that has to
       return nothing (`events`), which sees the network from outside the router.
-- [ ] More standing checks, for the short list no change may break: an address that
-      answers a ping from the router, a prefix in the routing table with its next hop.
+- [ ] The ping and prefix checks (`checks: reachable`, `prefixes`; the same on a change
+      set and in a change file) were run on two vSRX 20.4 (2026-12-11): a set that removed
+      one router's BGP export policy kept both sessions Established and was rolled back
+      on both routers when its window ended, for a loopback that no longer answered and a
+      /32 that was gone. The commands and parsers were run on IOL 17.12, Catalyst 8000V
+      17.13, IOS XRv 9000 7.11, SR Linux 26.7 and cEOS 4.35 (routes only), without a
+      change. Then: a VRF or network instance other than the default; IPv6; the next hop
+      on SR Linux; ping on EOS (multivendor-netconf-mcp runs commands unprivileged);
+      a check from a router that is not in the set (the agent's own are by member); loss
+      and latency thresholds.
 - [ ] A change whose own diff takes a BGP session down is let through the BGP check by
       its diff, without `expected_down`, and needs an approval only by its findings.
       Decide whether it should always need one too.

@@ -1,8 +1,9 @@
 """Cisco IOS and IOS XE over SSH, through the MCP server that comes with Holddown
 (holddown/servers/ios.py)."""
+import ipaddress
 import re
 
-from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
+from . import ADDRESS, Platform, Server, cisco_route, expectations, ospf_neighbors
 
 
 def kw(word, least):
@@ -186,6 +187,18 @@ def routes(text):
     return tables or None
 
 
+def ping(address, source=""):
+    return f"ping {address} repeat 5 timeout 1" + (f" source {source}" if source else "")
+
+
+def route_command(prefix):
+    """IOS takes a prefix as an address and a mask."""
+    net = ipaddress.ip_network(prefix, strict=False)
+    return f"show ip route {net.network_address} {net.netmask}"
+
+
+ROUTE = (route_command, cisco_route)
+
 BASELINE = {"interfaces": ("show ip interface brief", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
@@ -237,6 +250,8 @@ PLATFORM = Platform(
     dry_run_ok="Dry run: changes worked out",
     bgp_command="show ip bgp summary",
     baseline=BASELINE,
+    ping=ping,
+    route=ROUTE,
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     findings=findings,
