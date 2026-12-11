@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/Jitter00/holddown/compare/v0.23.0...v0.24.0) (2026-12-11)
+
+
+### Features
+
+* ping and prefix checks, and change sets of more than one platform ([#52](https://github.com/Jitter00/holddown/issues/52)) ([f9e1368](https://github.com/Jitter00/holddown/commit/f9e1368d085d8414fdc97e85da236bcac545cf79))
+
 ## [0.23.0](https://github.com/Jitter00/holddown/compare/v0.22.0...v0.23.0) (2026-12-11)
 
 
