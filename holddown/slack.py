@@ -194,9 +194,9 @@ class Desk:
         rid, lapse = record.get("id", ""), int(record.get("requested_at", 0)
                                                + self.policy.approval_ttl)
         asked = record.get("requester")
+        # The request id is the first field below: not repeated here.
         head = (f"*Holddown: a change on {escape(record.get('router', '?'))} waits for an "
-                f"approval*\nrequest `{escape(rid)}`"
-                + (f", asked by {escape(asked)}'s agent" if asked else ""))
+                f"approval*" + (f"\nasked by {escape(asked)}'s agent" if asked else ""))
         blocks = [{"type": "section", "text": _text(head)},
                   {"type": "section", "text": _text(piece)}]
         if state:
