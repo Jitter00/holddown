@@ -433,8 +433,17 @@ A witness is a second way to the router that the upstream has no part in:
 The witness looks after the commit. It does not check the diff of the dry run before an
 approval, and an upstream that holds the routers' write credentials can still commit, or
 confirm, something nobody asked for. What it adds is that a commit other than the approved
-one is seen while the router can still roll it back. It was built against a stand-in for
-the router's output and has not been run on a router yet.
+one is seen while the router can still roll it back.
+
+Run on 2026-12-12 on a vSRX with Junos 20.4R3, with both adapters: during a pending
+`commit confirmed` the router's record was, line for line, the `show | compare` of the dry
+run, for an interface description and for a BGP change, and both were confirmed. With the
+witness pointed at another router the confirm was refused and the router rolled back at
+its timer. One difference was seen that is the router's doing: for a new login Junos adds
+a `uid` line at the commit, which no dry run shows. Such a change is a lockout and is
+refused on a production router anyway; any other statement the router completes at the
+commit would be taken for a difference with the `junos` adapter, and the change rolled
+back.
 
 ### Secrets in what a router shows
 

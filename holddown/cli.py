@@ -114,6 +114,14 @@ production:
 #     token_env: LOKI_TOKEN       # the environment variable that holds a bearer token
 #     minutes: 60                 # how far back a log query looks
 
+# The witness: after a commit Holddown reads the router itself, on a read-only login that
+# is not the upstream's, and does not confirm a commit that is not the change of its dry
+# run. The program is run with the router's name and a show command after it. Junos only
+# so far (see "A second look at a commit" in the README).
+# witness:
+#   command: [ssh, -F, ~/.config/holddown/witness_ssh_config]
+#   required: false               # confirm also when the witness could not read the router
+
 # Tell a person when break-glass is used, when a commit changed something else than its
 # dry run, or when an unconfirmed change was not rolled back. Try it: holddown notify-test
 # notify:

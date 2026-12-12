@@ -364,8 +364,9 @@ def _witness(raw):
                          "program and its arguments, run with the router's name and a show "
                          "command after them, and not by a shell. `required` is true or "
                          "false.")
-    return ((str(Path(command[0]).expanduser()) if command[0].startswith("~")
-             else command[0], *command[1:]), raw.get("required", True))
+    # No shell expands a ~ for it, so Holddown does, as for the upstream's command.
+    return (tuple(str(Path(word).expanduser()) if word.startswith("~") else word
+                  for word in command), raw.get("required", True))
 
 
 EVIDENCE = "evidence"

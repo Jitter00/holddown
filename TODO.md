@@ -170,10 +170,11 @@ already listed further down, this names its section and the item stays there.
 What a router did is still mostly what the upstream MCP server says it did. The witness
 (`holddown/witness.py`) reads the router's own diff of a commit, on Junos.
 
-- [ ] Run the witness in the Junos lab: a read-only login on each vSRX, and a look at
-      whether `show system rollback compare 1 0` during a pending `commit confirmed` on
-      20.4 is, line for line, the `show | compare` of the dry run. It was built against
-      written examples of that output.
+- [x] Run the witness in the Junos lab. Done on 2026-12-12 on vSRX 20.4R3 with both
+      adapters, for an interface description and a BGP change; see the README.
+- [ ] Statements Junos completes at the commit (the `uid` of a new login) are in the
+      witness's diff and not in the dry run's. Find the others, and leave them out of the
+      line-by-line comparison. Not tried: a change that holds a secret, and a change set.
 - [ ] A witness for IOS XE, IOS XR, EOS and SR Linux. None has a command for the diff of
       the last commit: read the configuration before and after, and compare the two in
       Holddown.

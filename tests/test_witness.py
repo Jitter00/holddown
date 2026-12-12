@@ -179,3 +179,5 @@ def test_the_witness_section_of_a_policy(tmp_path):
     assert policy.witness == ("ssh", "-F", "/etc/holddown/witness_ssh")
     assert policy.witness_required is True
     assert pol.load(Path(__file__).parent / "policy.yaml").witness == ()
+    path.write_text(text + "\nwitness:\n  command: [ssh, -F, ~/witness_ssh]\n")
+    assert pol.load(path).witness == ("ssh", "-F", str(Path.home() / "witness_ssh"))
