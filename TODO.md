@@ -165,6 +165,31 @@ already listed further down, this names its section and the item stays there.
       were written from the configuration syntax, and the path names in the IOS XE and
       IOS XR change lists were not checked against a router.
 
+## The upstream's word
+
+What a router did is still mostly what the upstream MCP server says it did. The witness
+(`holddown/witness.py`) reads the router's own diff of a commit, on Junos.
+
+- [ ] Run the witness in the Junos lab: a read-only login on each vSRX, and a look at
+      whether `show system rollback compare 1 0` during a pending `commit confirmed` on
+      20.4 is, line for line, the `show | compare` of the dry run. It was built against
+      written examples of that output.
+- [ ] A witness for IOS XE, IOS XR, EOS and SR Linux. None has a command for the diff of
+      the last commit: read the configuration before and after, and compare the two in
+      Holddown.
+- [ ] Read the BGP sessions, the baseline, the evidence and the look after a timer through
+      the witness too; they are show commands run by the upstream.
+- [ ] Check the dry run before the approval: a login that may load a candidate and compare
+      it, and may not commit (Junos: a class that denies `commit`).
+- [ ] With `junos_netconf`, compare the witness's diff and the server's change list line
+      by line, by turning one form into the other.
+- [ ] Roll a commit that differs back at once where the upstream has a rollback tool; today
+      it waits for the router's timer.
+- [ ] Write up limits on the upstream's own router login, so that the router refuses the
+      lockout paths whatever the upstream sends (Junos `deny-configuration-regexps`,
+      TACACS+ command authorisation).
+- [ ] The bastion installer does not set up the witness's ssh configuration.
+
 ## Redaction
 
 - [ ] Run it against the labs: fetch each router's whole configuration in every form its

@@ -90,6 +90,13 @@ class Platform:
     ping: Callable[[str, str], str] | None = None
     route: tuple | None = None
     route_hops: bool = True
+    # The witness (holddown/witness.py): the show command that gives the router's own
+    # account of its last commit, and the classifier of what it prints. witness_exact
+    # says that this is the form the upstream's diff has, so that the two can be held
+    # against each other line by line. No command: no witness for this platform yet.
+    witness_command: str = ""
+    witness_findings: Callable[..., tuple] | None = None
+    witness_exact: bool = False
 
 
 @dataclass(frozen=True)

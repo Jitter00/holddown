@@ -220,6 +220,9 @@ SERVER = Server(
     platforms={"junos": "junos"},
 )
 
+# What the last commit changed: the configuration before it against the one it made.
+WITNESS = "show system rollback compare 1 0"
+
 PLATFORM = Platform(
     name="junos",
     comment="commit_comment",
@@ -243,4 +246,9 @@ PLATFORM = Platform(
     example_check="show bgp summary",
     config_problem=lambda text: "",
     allow_prefixes=("show",),
+    # The router's own diff of its last commit, in the form of `show | compare`, which is
+    # what junos-mcp-server returns.
+    witness_command=WITNESS,
+    witness_findings=findings,
+    witness_exact=True,
 )
