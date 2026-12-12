@@ -455,7 +455,7 @@ def test_a_change_that_says_what_it_takes_down_always_needs_an_approval(
     assert record["expected_down"] == DOWN and record["findings"] == ["description"]
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert "takes down" in shown and "- interface GigabitEthernet2 may go down" in shown
+    assert "Takes down:" in shown and "- interface GigabitEthernet2 may go down" in shown
     assert "- OSPF neighbour 10.0.12.2 may go down" in shown
 
     session, results = steps(policy, lab, [commit("xe1"), look("xe1"), confirm("xe1")],
