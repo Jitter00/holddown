@@ -79,6 +79,8 @@ def test_a_request_is_shown_once_with_what_holddown_show_prints(desk):
     # The labels in bold; only the diff is code.
     text = web.posted[0]["blocks"][1]["text"]["text"]
     assert text.startswith(f"*Request:* {rid(session)}")
+    head = web.posted[0]["blocks"][0]["text"]["text"]
+    assert rid(session) not in head and "asked by carol's agent" in head
     assert "*Change:*" in text and "*Router:* vsrx1 (production)" in text
     assert "*Dry-run diff on vsrx1:*\n```[edit protocols bgp" in text
     assert buttons(web.posted[0]) == ["holddown_approve", "holddown_deny"]
