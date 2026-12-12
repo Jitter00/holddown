@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/Jitter00/holddown/compare/v0.26.0...v0.27.0) (2026-12-12)
+
+
+### Features
+
+* a witness that reads the router itself after a commit ([#58](https://github.com/Jitter00/holddown/issues/58)) ([5cbb9c7](https://github.com/Jitter00/holddown/commit/5cbb9c7cf3cd461f5062e708d7b9045f8cd9949b))
+
 ## [0.26.0](https://github.com/Jitter00/holddown/compare/v0.25.0...v0.26.0) (2026-12-12)
 
 
