@@ -235,6 +235,7 @@ SERVER = Server(
     rollback_ok="Rolled back on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
+    filters=("include", "exclude", "head", "tail", "count"),
     batch_results=batch_results,
     tools={
         "hidden": [],

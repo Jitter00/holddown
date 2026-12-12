@@ -165,6 +165,37 @@ already listed further down, this names its section and the item stays there.
       were written from the configuration syntax, and the path names in the IOS XE and
       IOS XR change lists were not checked against a router.
 
+## Redaction
+
+- [ ] Run it against the labs: fetch each router's whole configuration in every form its
+      server offers, through the proxy, and have a person search the replies for the
+      lab's passwords and for `$n$` values. The patterns were written from the syntax and
+      tested on made-up values. Run on 2026-12-12 on one router of each lab, with the
+      configuration read by every read tool and by the show or info commands the rules
+      allow: vSRX 20.4 through junos-mcp-server (braces, set, `display inheritance`) and
+      through multivendor-netconf-mcp (XML, set, text); IOL (`get_config`, running and
+      startup configuration); Catalyst 8000V and IOS XRv 9000 (XML and the running
+      configuration); cEOS (XML only: the server's login is not privileged, so `show
+      running-config` is refused by the switch); SR Linux (`info` in braces, flat, as
+      JSON, and from state). No `$n$` value, no lab password and no line Junos marks
+      `SECRET-DATA` was left. The lab configurations hold few kinds of secret (login
+      hashes, one SNMP community and one TLS key on SR Linux): a BGP or OSPF key, a
+      TACACS+ key and an SNMP community on the Cisco and Arista routers have only been
+      tested on made-up values. Not run: Junos configuration as JSON, which neither
+      server returns.
+- [ ] Refuse or redact the show commands that print a secret outside the configuration
+      (`show crypto isakmp key`, `show aaa`, `show system login` variants); only `show
+      snmp community` and `show key chain` are known.
+- [ ] Withhold secrets on the router itself where the platform can: a Junos login class
+      without the `secret` permission, NACM read rules on IOS XE. Check that the dry run's
+      diff still shows a change of a login, or the lockout rule goes blind.
+- [ ] A NETCONF subtree filter with a value in it (`filter_xml`) confirms a whole secret
+      that is guessed right. Refuse content-match nodes in a filter, or redact before
+      matching.
+- [ ] `multivendor-netconf-mcp` and Holddown's servers still apply their own filters when
+      they are run without the proxy; that is their user's choice, and their documents
+      should say so.
+
 ## Bastion
 
 - [ ] Rerun demo prompt 3 (description on vsrx1) after removing the existing description; it

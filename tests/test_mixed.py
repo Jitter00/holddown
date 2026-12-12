@@ -7,7 +7,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.shared.memory import create_connected_server_and_client_session as connect
 
-from holddown import adapters, proxy
+from holddown import adapters, proxy, redact
 from holddown import policy as pol
 from holddown.state import DiskPending, Pending, Session
 
@@ -247,7 +247,8 @@ def test_the_command_tools_say_the_rules_of_each_platform(tmp_path):
                            "router:\n- eos (eos9): ")
     for name, routers in (("iosxe", "xe1"), ("junos", "vsrx1")):
         assert f"\n- {name} ({routers}): {policy.adapters()[name].command_refusal}" in told
-    assert tools["get_config"] == "What get_config does."
+    assert told.endswith(redact.TOLD)
+    assert tools["get_config"] == f"What get_config does.\n\nThrough Holddown: {redact.TOLD}"
 
 
 def test_a_proxy_looks_only_at_the_routers_of_its_own_policy(tmp_path):

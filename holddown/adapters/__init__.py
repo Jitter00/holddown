@@ -141,6 +141,10 @@ class Server:
     # unconfirmed change back; the tool is named under `rollback` in `tools`. Empty: the
     # server cannot roll a change back before its timer, and the timer is all there is.
     rollback_ok: str = ""
+    # The arguments of the command tools that filter the output (holddown.filters.NAMES),
+    # where the server has them. The proxy does not pass them on: it asks for the whole
+    # output, redacts it and filters it itself, so that no pattern is tried on a secret.
+    filters: tuple = ()
 
     def platform(self, name):
         """One of this server's platforms, or None when it has none of that name."""

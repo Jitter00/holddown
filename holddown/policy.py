@@ -26,6 +26,7 @@ from . import adapters
 from . import events as ev
 from . import inventory as inv
 from . import notify as nt
+from . import redact as rd
 from . import slack as sl
 
 
@@ -105,6 +106,9 @@ class Policy:
     # has until its timer, and the router rolls it back.
     rollback: str = ""
     check_seconds: int = 0
+    # Secrets in what the routers show are replaced before the text leaves Holddown: in
+    # replies to the agent, and in the diffs an approver, Slack and the audit log get.
+    redact: rd.Redactor = field(default_factory=rd.Redactor)
 
     @property
     def adapter(self):
@@ -688,6 +692,10 @@ def load(path=None):
                              prefixes, strangers=True)
     if problem:
         raise SystemExit(f"holddown: checks: {problem}")
+    try:
+        redaction = rd.load(raw.get("redact"))
+    except ValueError as error:
+        raise SystemExit(f"holddown: {error}") from None
     signers = approvals.get("allowed_signers")
     kinds = (raw.get("checks") or {}).get("baseline") or []
     if not isinstance(kinds, list) or not set(map(str, kinds)) <= set(BASELINE):
@@ -742,6 +750,7 @@ def load(path=None):
         changes_required=changes.get("required") is True,
         rollback=str(tools.get("rollback", server.tools.get("rollback")) or ""),
         check_seconds=window,
+        redact=redaction,
     )
 
 
@@ -1106,6 +1115,13 @@ def _commit(policy, state, args):
     label = policy.label(router)
     digest = change_hash(a, router, args)
     problem = mistyped(a, args) or a.config_problem(args.get(a.config) or "")
+    if not problem and rd.MARK in str(args.get(a.config) or ""):
+        problem = (f"{a.config} contains {rd.MARK}. That is what Holddown puts in place of "
+                   f"a secret in what a router shows; it is not the value. Committed, it "
+                   f"would become the password or key itself. Leave out the statements "
+                   f"that hold a secret you do not mean to change, and ask the human for "
+                   f"the value of one you do.")
+        return Verdict("deny", "redacted-value", problem, label, digest)
     if not problem and a.comment and TAG in str(args.get(a.comment) or "").lower():
         problem = f"{a.comment} may not contain '{TAG}': Holddown writes that tag itself."
     if problem:

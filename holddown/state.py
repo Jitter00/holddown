@@ -405,10 +405,16 @@ class Session:
 
 
 context = {}        # fields for every audit line of this process, e.g. the proxy's user
+# The policy's redaction (holddown.redact.Redactor), once a proxy has one. A record can
+# hold what a router said (an error, a diff), and the log is read by other people and
+# programs: every record goes through it, whatever wrote it.
+scrubber = None
 
 
 def audit(event, **fields):
     record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "event": event, **context, **fields}
+    if scrubber is not None:
+        record = scrubber.value(record)[0]
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
     return record

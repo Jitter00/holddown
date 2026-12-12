@@ -225,3 +225,22 @@ def test_a_lab_policy_uses_the_common_signers(tmp_path, monkeypatch):
 ])
 def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert JUNOS.bgp_expect(diff) == (expect, wide)
+
+
+def test_redaction_is_on_unless_the_policy_turns_it_off(tmp_path):
+    import yaml
+
+    from holddown.redact import MARK
+    raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+
+    def loaded(said):
+        path = tmp_path / "policy.yaml"
+        path.write_text(yaml.safe_dump({**raw, **({} if said is None else {"redact": said})}))
+        return pol.load(path)
+
+    assert loaded(None).redact.text("enable password plainvalue") == f"enable password {MARK}"
+    assert loaded({"secrets": False}).redact.text("enable password x") == "enable password x"
+    assert loaded({"also": [r"license (\S+)"]}).redact.text("license ABC") == f"license {MARK}"
+    for bad in ({"secrets": "no"}, {"also": ["("]}, {"patterns": []}, "off"):
+        with pytest.raises(SystemExit, match="redact"):
+            loaded(bad)

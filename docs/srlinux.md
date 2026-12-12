@@ -42,7 +42,10 @@ Found on SR Linux 26.7.2 while building this:
   same: `yq -s` wrote a file in `/tmp`, `jq --rawfile` and `yq 'load("...")'` returned
   files the login can read (the saved configuration among them), and `grep` is handed
   options the CLI does not know as they are (`--file=`, `--recursive`). Holddown refuses
-  `jq` and `yq`, and lets `grep`, `head`, `tail` and `wc` take only the options it lists.
+  `jq` and `yq`, and lets `head`, `tail` and `wc` take only the options it lists. Since
+  secrets are redacted it refuses `grep` too: it runs on the router, on output that still
+  holds them, and a pattern that matches or not finds one out. The command tool's
+  `include` and `exclude` arguments search the redacted output instead.
 - **A single quote quotes**, as a double quote does. Holddown reads only the double quote
   when it looks for pipes, so it refuses a command with a single quote in it.
 - **`diff flat` names the full path of every change** on one line. Deleting `system` as a whole
