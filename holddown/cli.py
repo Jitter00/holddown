@@ -272,7 +272,7 @@ def fields(record):
     if record.get("summary"):
         field("Agent summary", "", [record["summary"]])
     if record.get("affected"):
-        field("Agent's declared scope of change", "", [f"- {one}" for one in record["affected"]])
+        field("Declared change scope", "", [f"- {one}" for one in record["affected"]])
     down = record.get("expected_down") or {}
     if down:
         # A set has them by router; one change has them by kind.
@@ -284,7 +284,7 @@ def fields(record):
                for line in pol.expected_text(its, router)])
     touched = _touched(record.get("diff", ""))
     if touched:
-        field("Touches", "", touched)
+        field("Holddown review of change scope", "", touched)
     if record.get("reason"):
         field("Agent reason", "", [record["reason"]])
     elif not request:
@@ -317,8 +317,8 @@ def fields(record):
     if record.get("timer_seconds"):
         field("Timer", f"{'each router' if members else 'the router'} takes the change back "
               f"after {record['timer_seconds']} seconds unless the agent confirms it")
-    heading = ("Dry-run diffs (one approval covers every router)" if members
-               else "Dry-run diff")
+    heading = (f"Dry-run diffs on {', '.join(m['router'] for m in members)} (one approval "
+               f"covers every router)" if members else f"Dry-run diff on {record['router']}")
     return fields, heading, record["diff"]
 
 

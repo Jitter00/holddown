@@ -505,7 +505,7 @@ def test_the_approver_reads_a_summary_and_what_is_affected_above_the_diff(
     shown = capsys.readouterr().out
     assert shown.index("Agent summary:") < shown.index("Agent reason:") < shown.index(ADDRESS)
     assert "- xe2: its session to xe1 goes down" in shown
-    assert "Agent's declared scope of change:" in shown
+    assert "Declared change scope:" in shown and "Dry-run diff on xe1:" in shown
     # What was signed is the change with that summary: another one, and it does not count.
     record = st.list_approvals()[0]
     msg = signing.message(record["hash"], record["nonce"], "approved", record["router"],

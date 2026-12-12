@@ -80,7 +80,7 @@ def test_a_request_is_shown_once_with_what_holddown_show_prints(desk):
     text = web.posted[0]["blocks"][1]["text"]["text"]
     assert text.startswith(f"*Request:* {rid(session)}")
     assert "*Change:*" in text and "*Router:* vsrx1 (production)" in text
-    assert "*Dry-run diff:*\n```[edit protocols bgp" in text
+    assert "*Dry-run diff on vsrx1:*\n```[edit protocols bgp" in text
     assert buttons(web.posted[0]) == ["holddown_approve", "holddown_deny"]
     # A restart of the service does not show it again.
     again = slack.Desk(policy, web, cli.fields, pol.same_person)
