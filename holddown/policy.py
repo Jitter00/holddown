@@ -71,6 +71,11 @@ class Policy:
     evidence_required: bool = False
     summary_required: bool = False      # ... and with a summary and what it could affect
     reason_validator: tuple = ()
+    # The witness: the program Holddown reads a router with itself after a commit
+    # (holddown/witness.py), and whether a production change that it could not read is
+    # held back.
+    witness: tuple = ()
+    witness_required: bool = True
     # The monitoring systems an agent's evidence may name a query on: see events.py.
     events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
@@ -344,6 +349,24 @@ def _validator(command):
         raise SystemExit("holddown: the policy's `production: reason_validator` is a list: "
                          "the program and its arguments. It is not run by a shell.")
     return (str(Path(command[0]).expanduser()), *command[1:])
+
+
+def _witness(raw):
+    """(the witness's program and its arguments, whether it has to answer)."""
+    if raw is None:
+        return (), True
+    command = raw.get("command") if isinstance(raw, dict) else None
+    if (not isinstance(command, list) or not command
+            or not all(isinstance(word, str) and word for word in command)
+            or not set(raw) <= {"command", "required"}
+            or not isinstance(raw.get("required", True), bool)):
+        raise SystemExit("holddown: the policy's `witness` has `command`, a list: the "
+                         "program and its arguments, run with the router's name and a show "
+                         "command after them, and not by a shell. `required` is true or "
+                         "false.")
+    # No shell expands a ~ for it, so Holddown does, as for the upstream's command.
+    return (tuple(str(Path(word).expanduser()) if word.startswith("~") else word
+                  for word in command), raw.get("required", True))
 
 
 EVIDENCE = "evidence"
@@ -705,6 +728,7 @@ def load(path=None):
     if isinstance(drop, bool) or not isinstance(drop, int) or not 0 < drop <= 100:
         raise SystemExit("holddown: checks: routes_drop_percent is a whole number from 1 "
                          "to 100")
+    witness, witness_required = _witness(raw.get("witness"))
     window = (raw.get("checks") or {}).get("seconds") or 0
     if isinstance(window, bool) or not isinstance(window, int) or window < 0:
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
@@ -724,6 +748,8 @@ def load(path=None):
         evidence_required=_reason_rule(prod.get("evidence"), "evidence"),
         summary_required=_reason_rule(prod.get("summary"), "summary"),
         reason_validator=_validator(prod.get("reason_validator")),
+        witness=witness,
+        witness_required=witness_required,
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         approval_wait=_wait(approvals.get("wait_seconds", 50)),

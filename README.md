@@ -391,7 +391,59 @@ adapter.
      Established may be lost. `production.bgp_check: false` turns this off;
   8. `confirm_commit` is refused when the change list in the commit's reply is not the one
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
-     upstream did something else. The router then rolls back when the timer runs out.
+     upstream did something else. The router then rolls back when the timer runs out;
+  9. with a `witness` in the policy, the same holds for what Holddown reads on the router
+     itself after the commit (next section).
+
+### A second look at a commit: the witness
+
+The diff of a dry run, the change list of a commit and the output of every show command
+reach Holddown through the upstream MCP server. If that server is wrong about a change, the
+rules and the approver judge something the router did not do, and a server that is wrong
+in the same way at the dry run and at the commit is not caught by rule 8.
+
+A witness is a second way to the router that the upstream has no part in:
+
+    witness:
+      command: [ssh, -F, /etc/holddown/witness_ssh_config]
+      # required: false     # confirm also when the witness could not read the router
+
+- After every commit that had a dry run, Holddown runs the command with the router's name
+  and one show command after it, and holds the output against the diff of the dry run. A
+  difference is a `commit-differs`: the confirm is refused and the router rolls back when
+  its timer runs out. The audit log has a `witness-read` entry per commit.
+- **Junos only, so far**, with both adapters. The command is
+  `show system rollback compare 1 0`, the router's own diff of its last commit. With
+  `junos` (junos-mcp-server) the two diffs have one form and are compared line by line.
+  With `junos_netconf` the server's change list has another form, so they are compared by
+  findings: the router's diff may not hold a kind of change the approved one did not.
+  Other platforms are committed as without a witness; the proxy writes
+  `witness-unavailable` to the audit log when it starts.
+- **The login is for reading and is not the upstream's.** With `ssh`, the configuration
+  file gives each router's address, the user, the key and a `known_hosts` file, readable
+  by the proxy's user only. On Junos a login of class `read-only` with the
+  `view-configuration` permission is enough. A secret that one login is shown and the
+  other is not does not count as a difference; the rest of the line does.
+- **A router the witness cannot read is not confirmed** when it is production (the
+  program fails, or takes longer than 15 seconds). `required: false` lets such a commit
+  be confirmed; the failure is still in the audit log.
+- The program is not run by a shell, and a router name that is not letters, digits, `.`,
+  `_` and `-` is not passed to it.
+
+The witness looks after the commit. It does not check the diff of the dry run before an
+approval, and an upstream that holds the routers' write credentials can still commit, or
+confirm, something nobody asked for. What it adds is that a commit other than the approved
+one is seen while the router can still roll it back.
+
+Run on 2026-12-12 on a vSRX with Junos 20.4R3, with both adapters: during a pending
+`commit confirmed` the router's record was, line for line, the `show | compare` of the dry
+run, for an interface description and for a BGP change, and both were confirmed. With the
+witness pointed at another router the confirm was refused and the router rolled back at
+its timer. One difference was seen that is the router's doing: for a new login Junos adds
+a `uid` line at the commit, which no dry run shows. Such a change is a lockout and is
+refused on a production router anyway; any other statement the router completes at the
+commit would be taken for a difference with the `junos` adapter, and the change rolled
+back.
 
 ### Secrets in what a router shows
 

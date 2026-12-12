@@ -50,7 +50,8 @@ section); where it is not built that way, B wins.
 |---|---|---|
 | Root on the bastion | Keep the program, policy and `allowed_signers` as intended | Everything fails |
 | The `holddown` user on the bastion | Hold the device credentials and run the proxy and the upstream server | The agent's connection becomes direct access to the routers |
-| The upstream MCP server and its dependencies | Do what a call says and report the router's diff truthfully | A change can be misreported to the rules and to the approver |
+| The upstream MCP server and its dependencies | Do what a call says and report the router's diff truthfully | A change can be misreported to the rules and to the approver. With a `witness` on Junos, a commit that was not the approved change is seen after it is made; the dry run's diff, and every show command, are still the upstream's word |
+| The witness's program and its read-only login, if used (`witness` in the policy) | Show what the router holds | A commit that differs passes as the approved one, as without a witness; the login can read the configuration and change nothing |
 | The routers | Produce the diff, hold the rollback timer, roll back | See "Rollback" below |
 | An approver | Read the diff before signing; keep the signing key from the agent | The approval rule is void for that approver |
 | Slack, its workspace's administrators and the Slack app's collaborators, if approvals are taken in Slack (`approvals: slack`) | Report truthfully which member pressed a button; keep the app's tokens | Anyone who can make Slack report a press, or who holds the tokens and can post as the app, can get a request approved in a listed approver's name. The requests and their diffs are readable by Slack and by whoever is in the channel |
@@ -162,6 +163,14 @@ production, an unknown tool is refused.
   file: on one machine the agent's shell can write a change file, on a bastion it cannot.
   A change file can set a standing check aside (`down`), so whoever may write to the
   changes folder can relax the policy for one change; the approver is shown that line.
+- **What the approver signs is the upstream's account of the change.** The diff of a dry
+  run comes from the upstream MCP server; on the NETCONF adapters the server works it out
+  from the configuration, and the router does not write it. The reason checks do not
+  alter that: the validator is given the same diff, and evidence is read through the same
+  server. A `witness` reads the router after the commit and so bounds how long a
+  misreported change lasts; it does not make the dry run's diff the router's word, it
+  exists for Junos only, and an upstream with write credentials can commit or confirm by
+  itself whatever Holddown checks afterwards.
 - **The approver is the control for everything that is neither refused nor allowlisted.**
   Holddown shows the router's diff and its findings and takes a signature. It does not judge
   whether the change is a good idea. An approver who signs without reading, or who is
@@ -300,7 +309,11 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    they differ, or the reply has no list, `confirm_commit` is refused (`commit-differs`)
    and the router rolls back when its timer runs out. Until then the other change is on
    the router: at most the policy's `max_timer_minutes` (gap 3). Both lists come from the
-   upstream, so this does not catch an upstream that lies twice. On `ios` the dry run's
+   upstream, so this does not catch an upstream that lies twice. With a `witness` in the
+   policy, on Junos, Holddown also reads the router's own diff of the commit over a login
+   of its own and holds it against the dry run, which does catch that; with
+   `junos_netconf` the two are compared by findings, so another change of a kind the
+   approved one already had passes. On `ios` the dry run's
    list is the server's forecast, so only the findings are compared: the commit may not
    hold a kind of change the dry run did not. On a lab router, or without a timer, a
    difference is logged and reported and nothing is undone.

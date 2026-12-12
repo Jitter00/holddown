@@ -150,4 +150,8 @@ PLATFORM = dataclasses.replace(
     config_problem=lambda text: "",
     # get_state is for the Cisco platforms: on Junos every show command has XML output.
     tools={**iosxe.SERVER.tools, "read": ["get_router_list", "get_config", "get_facts"]},
+    # The router's text diff is another form than the server's change list, so the two
+    # are compared by their findings; the text is read as the junos adapter reads it.
+    witness_command=junos.WITNESS,
+    witness_findings=junos.findings,
 )

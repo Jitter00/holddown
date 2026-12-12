@@ -19,7 +19,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from . import adapters, events, filters, notify, redact, signing, slack
+from . import adapters, events, filters, notify, redact, signing, slack, witness
 from . import policy as pol
 from . import state as st
 
@@ -599,6 +599,22 @@ def build(upstream, policy, session, source=None):
         if reply.isError or text.lstrip().startswith(a.failure_prefixes):
             return None
         return text
+
+    async def witnessed(router, a, plan, digest, label):
+        """Why the commit just made is not the change of its dry run, as the policy's
+        witness saw it on the router itself; "" when it is, and when there is no
+        witness for this router. A production router that the witness cannot read is
+        held back as one whose commit differs, unless the policy says otherwise."""
+        if not (policy.witness and a.witness_command):
+            return ""
+        text = await witness.read(policy.witness, router, a.witness_command)
+        problem = witness.differs(a, plan, text, policy.redact, policy.mgmt(router))
+        st.audit("witness-read", router=router, hash=digest[:8],
+                 read=text is not None, same=not problem, note=problem,
+                 **({"witness": policy.redact.text(text)} if problem and text else {}))
+        if text is None and not (policy.witness_required and label == "production"):
+            return ""
+        return problem
 
     async def bgp_sessions(router):
         """{neighbour: Established} on a router, read with the adapter's own command; None
@@ -1711,6 +1727,8 @@ def build(upstream, policy, session, source=None):
                     session.used.add(digest)
                     differs = pol.commit_differs(a, plan, a.committed_diff(text),
                                                  policy.mgmt(router))
+                    differs = "; ".join(filter(None, (
+                        differs, await witnessed(router, a, plan, digest, verdict.label))))
                 timer = args.get(a.timer)
                 if timer:
                     again = {key: args[key] for key in (a.router, a.config, a.format)
@@ -1869,6 +1887,12 @@ async def run(user=""):
             sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
+        without = sorted(name for name, a in policy.adapters().items()
+                         if not a.witness_command)
+        if policy.witness and without:
+            st.audit("witness-unavailable", platforms=without,
+                     note="no witness for these platforms yet: their commits are held "
+                          "against the upstream's own change list only")
         async with stdio_server() as (aread, awrite):
             await server.run(aread, awrite, server.create_initialization_options())
 
