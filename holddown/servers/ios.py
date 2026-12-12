@@ -21,6 +21,8 @@ import re
 
 from mcp.server.fastmcp import FastMCP
 
+from .. import filters, redact
+
 try:
     from netmiko import ConnectHandler
     from netmiko.exceptions import NetmikoBaseException
@@ -137,23 +139,46 @@ def get_router_list() -> str:
     return ", ".join(sorted(DEVICES))
 
 
+def sections(running_text, section):
+    """The parts of the running configuration whose first line matches `section`: each
+    line that starts at the margin, with the lines under it. The router's own `| section`
+    is not used: it matches against the secrets in a line too, and so answers whether a
+    guess at one is right. Here a line is matched as it reads without them."""
+    if not section.strip():
+        return running_text
+    wanted = re.compile(section.strip(), re.I)
+    kept, keep = [], False
+    for line in running_text.splitlines():
+        if line[:1] not in (" ", "\t", ""):
+            keep = line != "!" and bool(wanted.search(redact.scrub(line)[0]))
+        if keep:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 @mcp.tool()
 def get_config(router_name: str, section: str = "") -> str:
     """Show the running configuration. `section` limits it to the parts whose first line
     matches, for example 'interface Ethernet0/1' or 'router bgp'."""
     if not SECTION.match(section):
         raise ValueError(f"Not a section name: {section!r}")
-    command = "show running-config" + (f" | section {section.strip()}" if section.strip() else "")
     with Router(router_name) as router:
-        return router.run(command)
+        return sections(router.run("show running-config"), section)
 
 
 @mcp.tool()
-def execute_command(router_name: str, command: str) -> str:
+def execute_command(router_name: str, command: str, include: str = "", exclude: str = "",
+                    head: int = 0, tail: int = 0, count: bool = False) -> str:
     """Run one exec command on a router and return its output, for example 'show version'
-    or 'show ip bgp summary'."""
+    or 'show ip bgp summary'.
+
+    include / exclude keep the lines that match / do not match a regular expression (case
+    ignored); head / tail keep the first / last that many lines of what is left;
+    count=true gives only how many lines are left."""
+    filters.shape("", include, exclude, head, tail, count)      # refuse before running
     with Router(router_name) as router:
-        return router.run(command) or "(no output)"
+        return filters.shape(router.run(command) or "(no output)", include, exclude, head,
+                             tail, count)
 
 
 @mcp.tool()

@@ -10,7 +10,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.shared.memory import create_connected_server_and_client_session as connect
 
-from holddown import notify, proxy
+from holddown import notify, proxy, redact
 from holddown import policy as pol
 from holddown.state import (
     DiskPending,
@@ -282,7 +282,10 @@ def test_the_agent_is_told_the_command_rules_with_the_tool(name):
     told = asyncio.run(main())
     for tool, description in told.items():
         if tool in policy.command:
-            assert description == f"What {tool} does.\n\nThrough Holddown: {a.command_refusal}"
+            assert description == (f"What {tool} does.\n\nThrough Holddown: "
+                                   f"{a.command_refusal} {redact.TOLD}")
+        elif tool in policy.read:
+            assert description == f"What {tool} does.\n\nThrough Holddown: {redact.TOLD}"
         elif not tool.startswith("holddown_"):     # Holddown's own tools
             assert description == f"What {tool} does."
 

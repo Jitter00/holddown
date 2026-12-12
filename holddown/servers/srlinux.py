@@ -20,6 +20,8 @@ import urllib.request
 
 from mcp.server.fastmcp import FastMCP
 
+from .. import filters
+
 mcp = FastMCP("srlinux")
 DEVICES = {}
 
@@ -94,10 +96,17 @@ def get_config(router_name: str, path: str = "/") -> str:
 
 
 @mcp.tool()
-def execute_command(router_name: str, command: str) -> str:
+def execute_command(router_name: str, command: str, include: str = "", exclude: str = "",
+                    head: int = 0, tail: int = 0, count: bool = False) -> str:
     """Run one CLI command on a router and return its output, for example 'show version' or
-    'show network-instance default protocols bgp neighbor'."""
-    return "\n".join(cli(router_name, [command])) or "(no output)"
+    'show network-instance default protocols bgp neighbor'.
+
+    include / exclude keep the lines that match / do not match a regular expression (case
+    ignored); head / tail keep the first / last that many lines of what is left;
+    count=true gives only how many lines are left."""
+    filters.shape("", include, exclude, head, tail, count)      # refuse before running
+    return filters.shape("\n".join(cli(router_name, [command])) or "(no output)", include,
+                         exclude, head, tail, count)
 
 
 @mcp.tool()

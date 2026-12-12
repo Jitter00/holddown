@@ -15,9 +15,15 @@ not from a test.
 2. **The record of what was asked, decided and approved** (the audit log and the approval
    records).
 
-Not protected: what the agent can read. An agent may run any `show` command and fetch the
-configuration, so whatever a router shows its login (hashed and reversibly encoded secrets,
-addresses, topology) reaches the agent and whoever runs its model.
+3. **The secrets in a router's configuration**, as far as a list of patterns knows them:
+   hashed passwords, reversibly encoded keys (Junos `$9$`, Cisco type 7), SNMP communities
+   and the plain-text keys of a Cisco configuration. They are replaced in every reply to
+   the agent and in every diff that goes to an approver, to Slack, to the audit log or to
+   the policy's validator. See "What Holddown only limits".
+
+Not protected: the rest of what the agent can read. An agent may run any `show` command
+and fetch the configuration, so addresses, topology, names and whatever a router shows its
+login that no pattern takes for a secret reach the agent and whoever runs its model.
 
 ## The attacker
 
@@ -86,6 +92,9 @@ cover every row on every vendor.
 | --- | --- |
 | Run a command that changes state (`clear`, `request`, `restart`) | Only `show` commands are forwarded; one command per call |
 | Write a file on the router through a `show` command | Pipes are refused (Cisco) or limited to stages that read (Junos, SR Linux); `>` is refused (SR Linux); show commands with a word known to write or clear are refused (Cisco). See gap 9 |
+| Read a password hash, an encoded key or an SNMP community out of the configuration, a show command or a diff | Every reply is redacted where it leaves the proxy, whichever tool or transport it came through; an approver signs the redacted diff |
+| Find a secret out by guessing: a filter pattern, a section name or a piece of evidence that matches only when the guess is right | The filters of the command tools are applied by the proxy to the redacted output; `grep` is refused on SR Linux; evidence is looked for in the redacted output |
+| Put the redaction mark back into a change, so that it becomes the password | A change whose text holds the mark is refused (`redacted-value`), on lab routers too |
 | Run a second command behind a `show`, with a carriage return | A command has to be one line of printable ASCII |
 | Use a tool the rules do not know (PFE shell, templates, any new upstream tool) | Only tools named in the policy are listed or forwarded |
 | Commit without showing the change first | A commit is refused unless the same router and text were dry-run in this session |
@@ -219,6 +228,21 @@ production, an unknown tool is refused.
   than the one the summary command shows, and every other protocol. An interface,
   OSPF or static route change is confirmed on the agent's look alone, unless it costs a
   BGP session.
+
+**Redaction is a list of patterns.** `holddown/redact.py` knows the forms of a secret in
+the configurations of the six platforms, as text, set commands, XML and JSON, and two show
+commands that print one (`show snmp community`, `show key chain`). A secret in a form it
+does not know passes: a vendor's new statement, another show command (`show crypto isakmp
+key`), a password somebody wrote into an interface description. `redact.also` in the
+policy adds patterns. Three ways of guessing remain. A NETCONF subtree filter with a value
+in it (`filter_xml` of `get_config`) returns the element only when the value is exactly
+right, which confirms a whole secret but does not find one. On Junos through
+junos-mcp-server, and on SR Linux, `get_config` and the pipes that are left (`display`,
+`compare`, `head`, `tail`, `wc`) take no pattern. And the count in the audit log of what
+was redacted is not shown to the agent. Not tried against a person who sets out to defeat
+it. Where a platform can withhold secrets from the login itself (a Junos login class
+without the `secret` permission, NACM read rules on IOS XE), that is stronger, and
+Holddown has not been run that way.
 
 ## What Holddown does not stop
 

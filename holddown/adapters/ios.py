@@ -231,6 +231,7 @@ SERVER = Server(
     rollback_ok="Rolled back on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
+    filters=("include", "exclude", "head", "tail", "count"),
     predicted_diff=True,
     tools={
         "hidden": [],
@@ -258,7 +259,9 @@ PLATFORM = Platform(
     command_banned=("|",),
     command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "
-                     "'| tee' and '| append' write files). Commands that change state "
+                     "'| tee' and '| append' write files): to filter the output use the "
+                     "tool's include, exclude, head, tail and count arguments. Commands "
+                     "that change state "
                      "(clear, configure, reload, copy, ...) are not allowed, and neither "
                      "is a show command with one of the words tech-support, to-file, "
                      "extract-pcap, clear or leaks, in full or cut short: those write a "

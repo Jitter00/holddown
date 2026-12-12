@@ -67,7 +67,7 @@ def test_findings(diff, expected):
     ("get_config", {"router_name": "srl1"}, Session(), "allow", "read"),
     ("execute_command", {"router_name": "srl1", "command": "show version"}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "srl1", "command": "info from state / interface ethernet-1/1"}, Session(), "allow", "show-command"),
-    ("execute_command", {"router_name": "srl1", "command": "show version | grep Hostname"}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "srl1", "command": "show version | grep Hostname"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "srl1", "command": "tools system reboot"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "srl1", "command": "enter candidate private"}, Session(), "deny", "command-not-allowed"),
     # SR Linux writes a command's output to a file on the router with > and >>.
@@ -87,7 +87,8 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "srl1", "command": 'show version |'}, Session(), "deny", "command-not-allowed"),
     # The router reads ' as a quote, which would hide the pipe from Holddown.
     ("execute_command", {"router_name": "srl1", "command": 'show version | grep \'"\' | yq . | grep \'"\''}, Session(), "deny", "command-not-allowed"),
-    ("execute_command", {"router_name": "srl1", "command": 'show version | grep -i -E "host|chassis" | head --lines 2'}, Session(), "allow", "show-command"),
+    ("execute_command", {"router_name": "srl1", "command": 'show version | grep -i -E "host|chassis" | head --lines 2'}, Session(), "deny", "command-not-allowed"),
+    ("execute_command", {"router_name": "srl1", "command": "show version | head --lines 2"}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "srl1", "command": 'show version | as json'}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "srl1", "command": 'info from state / system name | wc --lines'}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),

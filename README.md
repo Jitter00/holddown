@@ -393,6 +393,48 @@ adapter.
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
      upstream did something else. The router then rolls back when the timer runs out.
 
+### Secrets in what a router shows
+
+A router shows its login the hashed passwords, the reversibly encoded keys and a few
+plain-text secrets of its configuration, and an agent may read the configuration. The
+proxy replaces them with `REDACTED-BY-HOLDDOWN` before a text leaves it:
+
+- in every reply to the agent, from a read tool or a show command, as text, set commands,
+  XML or JSON, on production and lab routers alike;
+- in the diff of a dry run and of a commit, as the agent sees it and as an approver, Slack,
+  the audit log and the policy's validator get it. The approver signs the redacted diff.
+  The rules still read the diff as the router gave it, so a change of a login is a
+  `lockout` as before.
+
+What is replaced: values of the form `$1$...`, `$6$...`, `$9$...` and the like wherever
+they stand, private keys in PEM, and the value after a word that takes a secret
+(`password`, `secret`, `key-string`, `authentication-key`, `pre-shared-key`, the `key` of
+a TACACS+ or RADIUS server, an SNMP `community`, the `auth` and `priv` of an SNMP user),
+on a command line and as an XML element or a JSON member. The audit log records how many
+values were replaced in a reply (`redacted`), never the values.
+
+Two things follow for the agent, and the tool descriptions tell it both:
+
+- A change whose text holds `REDACTED-BY-HOLDDOWN` is refused (`redacted-value`): sent
+  back to a router, the mark would become the password. A change leaves out the statements
+  that hold a secret it does not set.
+- Filtering a command's output is the proxy's work. The `include`, `exclude`, `head`,
+  `tail` and `count` arguments of the command tools (multivendor-netconf-mcp and
+  Holddown's two servers have them) are taken off the call, the upstream is asked for the
+  whole output, and the filter is applied to the redacted text. A filter that ran on the
+  router or in the upstream would see the secrets, and a pattern that matches or not reads
+  one out a character at a time. For the same reason `| grep` is refused on SR Linux, the
+  IOS server cuts a `section` of the configuration itself, and evidence for a reason is
+  looked for in the redacted output.
+
+In the policy file:
+
+    redact:
+      also: ['license key (\S+)']   # the site's own patterns; the first group is replaced
+      # secrets: false              # turn redaction off
+
+This is a list of patterns, not a guarantee: see [Limits](#limits).
+
 ### A change on more than one router
 
 Both ends of a link, or a filter and the routers that use it, are one change to the person
@@ -1010,6 +1052,11 @@ the MCP configuration.
   the management network only needs approval. Before a confirm the proxy checks the BGP sessions
   and nothing else; for any other kind of change, any `show` command by the agent satisfies
   the check.
+- **Redaction knows the secrets it has a pattern for.** A secret in a statement or a show
+  command that `holddown/redact.py` does not know reaches the agent; addresses, names and
+  topology always do. Now and then it replaces a word that is not a secret: the word after
+  "password" in a line of prose, the text of an XML element named `key`. The patterns were written from the
+  configuration syntax of each platform and run against made-up values in the tests.
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
 - **A change set is confirmed router by router.** There is no commit across routers. All

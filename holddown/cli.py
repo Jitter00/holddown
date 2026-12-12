@@ -48,6 +48,14 @@ tools:
 commands:
   allow_prefixes: [{prefixes}]
 
+# Passwords, keys and SNMP communities in what a router shows are replaced by
+# REDACTED-BY-HOLDDOWN before the text reaches the agent, an approver, Slack or the audit
+# log. The patterns are in holddown/redact.py; a site adds its own here.
+# redact:
+#   also: ['license key (\\S+)'] # regular expressions; the first group is replaced, or
+#                                 # the whole match when there is none
+#   secrets: false                # turn redaction off
+
 production:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval

@@ -19,7 +19,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from . import adapters, events, notify, signing, slack
+from . import adapters, events, filters, notify, redact, signing, slack
 from . import policy as pol
 from . import state as st
 
@@ -77,7 +77,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
         elif status in ("approved", "denied"):
             alone = str(record.get("alone") or "")
             behalf = str(record.get("on_behalf_of") or "")
-            msg = signing.message(digest, request.nonce, status, plan.router, plan.diff,
+            msg = signing.message(digest, request.nonce, status, plan.router,
+                                  policy.redact.text(plan.diff),
                                   alone, plan.reason, plan.evidence, plan.note,
                                   plan.summary, plan.affected, plan.expected, behalf)
             # An answer given in Slack is signed by the Slack service in an approver's
@@ -128,7 +129,9 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             "label": verdict.label, "findings": list(verdict.findings),
             "requester": session.user, "four_eyes": policy.four_eyes,
             "timer_seconds": timer,
-            "diff": plan.diff, "config_text": plan.config_text,
+            # What an approver is shown and signs, and Slack with them: without the
+            # secrets in it. The agent's own text is the change the hash is of.
+            "diff": policy.redact.text(plan.diff), "config_text": plan.config_text,
             **({"reason": plan.reason} if plan.reason else {}),
             **({"evidence": plan.evidence} if plan.evidence else {}),
             **({"validator": plan.note} if plan.note else {}),
@@ -283,6 +286,7 @@ def build(upstream, policy, session, source=None):
     """`source` is the MCP session to the inventory's server, when the policy has one."""
     server = Server("holddown")
     s = policy.server       # what is the same for every router; a router's adapter has the rest
+    st.scrubber = policy.redact
 
     schemas = {}        # tool name -> the input schema the upstream declares
 
@@ -457,7 +461,10 @@ def build(upstream, policy, session, source=None):
                 refuse(name, "evidence-not-read",
                        f"Holddown could not run `{command}` on {router} to check your "
                        f"evidence ({notify._plain(text)}). Nothing was dry-run.", routers)
-            lines = [notify._plain(line.strip(), 200) for line in text.splitlines()
+            # Looked for in the output as the agent may see it: a search of the secrets
+            # in it would say whether a guess at one is right.
+            lines = [notify._plain(line.strip(), 200)
+                     for line in policy.redact.text(text).splitlines()
                      if shows.lower() in line.lower()][:pol.LINES_KEPT]
             st.audit("evidence-checked", router=router, command=command, shows=shows,
                      found=bool(lines), lines=lines)
@@ -485,7 +492,8 @@ def build(upstream, policy, session, source=None):
                    f"Holddown could not run your query on {source.name} to check your "
                    f"evidence ({notify._plain(str(error))}). Nothing was dry-run.", routers)
         total = len(lines)
-        lines = [notify._plain(line.strip(), 300) for line in lines[:pol.LINES_KEPT]]
+        lines = [notify._plain(policy.redact.text(line.strip()), 300)
+                 for line in lines[:pol.LINES_KEPT]]
         st.audit("evidence-checked", source=source.name, query=query, found=bool(lines),
                  lines=lines, total=total)
         if not lines:
@@ -506,7 +514,8 @@ def build(upstream, policy, session, source=None):
         cannot be run, or does not answer in time, refuses as well."""
         payload = json.dumps({
             "routers": list(routers), "label": label, "findings": list(findings),
-            "diff": diff, "reason": why, "evidence": proof, "user": session.user,
+            "diff": policy.redact.text(diff), "reason": why, "evidence": proof,
+            "user": session.user,
             **{key: value for key, value in (brief or {}).items() if value}}).encode()
         try:
             process = await asyncio.create_subprocess_exec(
@@ -554,6 +563,9 @@ def build(upstream, policy, session, source=None):
                 pol.EXPECTED: {"type": "object", "description":
                                "Through Holddown, with the dry run: " + pol.EXPECTED_HELP}}
             return tool.model_copy(update={"inputSchema": schema})
+        if tool.name in policy.read and policy.redact.on:
+            return tool.model_copy(update={"description": "\n\n".join(
+                filter(None, [tool.description, "Through Holddown: " + redact.TOLD]))})
         if tool.name not in policy.command:
             return tool
         kinds = policy.adapters()
@@ -567,6 +579,8 @@ def build(upstream, policy, session, source=None):
             rules = "Through Holddown, by the kind of router:" + "".join(
                 f"\n- {name} ({routers(a)}): {a.command_refusal}"
                 for name, a in sorted(kinds.items()))
+        if policy.redact.on:
+            rules += " " + redact.TOLD
         return tool.model_copy(update={
             "description": f"{tool.description}\n\n{rules}" if tool.description else rules})
 
@@ -660,11 +674,34 @@ def build(upstream, policy, session, source=None):
             content = await forward(name, args)
         except Refused as refusal:
             await tell()
-            raise Refused("\n\n".join([str(refusal), *(alert.text for alert in alerts)])) from None
+            words, hidden = policy.redact.counted(
+                "\n\n".join([str(refusal), *(alert.text for alert in alerts)]))
+            redacted(name, args, hidden)
+            raise Refused(words) from None
         await tell()
+        structured = None
         if isinstance(content, tuple):
-            return [*content[0], *alerts], content[1]
-        return [*content, *alerts]
+            content, structured = content
+        # Everything a router said leaves here, whichever tool it came through and
+        # whether it was a command or an RPC: this is where its secrets are taken out.
+        out, hidden = [], 0
+        for block in [*content, *alerts]:
+            if isinstance(block, types.TextContent):
+                text, count = policy.redact.counted(block.text)
+                block, hidden = block.model_copy(update={"text": text}), hidden + count
+            elif policy.redact.on:
+                continue        # an image, a resource: not something Holddown can read
+            out.append(block)
+        if structured is not None:
+            structured, count = policy.redact.value(structured)
+            hidden += count
+        redacted(name, args, hidden)
+        return out if structured is None else (out, structured)
+
+    def redacted(name, args, count):
+        """On the record: that a reply had secrets in it, never what they were."""
+        if count:
+            st.audit("redacted", tool=name, routers=pol.routers_of(s, args), count=count)
 
     async def wait_for_answer(name, args):
         """Tell the agent when one of its approval requests is answered. It is told what
@@ -1604,10 +1641,33 @@ def build(upstream, policy, session, source=None):
                     f"again and call {policy.confirm} again. {router} rolls back by itself "
                     f"in {left} seconds if the change is not confirmed by then; if the "
                     f"sessions do not get there, let it, and tell the human.{soon}")
+        asked = {}
+        if policy.redact.on and s.filters and name in policy.command:
+            # The upstream is asked for the whole output, and the filters are applied
+            # here to the redacted text: a pattern is never tried on a secret.
+            args, asked = filters.taken(args)
+            try:
+                filters.shape("", **asked)
+            except ValueError as error:
+                st.audit("decision", tool=name, routers=pol.routers_of(s, args),
+                         label=verdict.label, verdict="deny", rule="bad-argument",
+                         reason=str(error), hash="", findings=[],
+                         command=args.get(s.command), dry_run=False)
+                raise Refused(f"Holddown refused this call (bad-argument). {error}.") from None
         result = await upstream.call_tool(name, args)
         text = _text(result)
         content = list(result.content)
         failed = bool(result.isError) or text.lstrip().startswith(a.failure_prefixes)
+        structured = result.structuredContent
+        if asked and not result.isError:
+            def cut(words):
+                return filters.shaped(policy.redact.text(words), asked, s.failure_prefixes,
+                                      batch=bool(s.routers and s.routers in args))
+            content = [block.model_copy(update={"text": cut(block.text)})
+                       if isinstance(block, types.TextContent) else block
+                       for block in content]
+            if isinstance(structured, dict) and isinstance(structured.get("result"), str):
+                structured = {**structured, "result": cut(structured["result"])}
 
         if name == policy.commit:
             router, digest = args.get(a.router, ""), verdict.change_hash
@@ -1693,7 +1753,8 @@ def build(upstream, policy, session, source=None):
                     # The rules and the approver judged the dry run's diff. This is not it.
                     session.notices.append(st.audit(
                         "commit-differs", router=router, hash=digest[:8], note=differs,
-                        timer=timer, planned=plan.diff, committed=a.committed_diff(text)))
+                        timer=timer, planned=policy.redact.text(plan.diff),
+                        committed=policy.redact.text(a.committed_diff(text))))
                     after = (f"Holddown will not confirm it, and {router} rolls back by "
                              f"itself when the timer runs out." if timer else
                              f"It was committed without a timer, so it stays on {router}.")
@@ -1717,8 +1778,8 @@ def build(upstream, policy, session, source=None):
             raise Refused(text or "upstream error")
         # An upstream that declares an output schema also returns structured content, and
         # the agent's client checks the reply against that schema.
-        if result.structuredContent is not None:
-            return content, result.structuredContent
+        if structured is not None:
+            return content, structured
         return content
 
     return server
@@ -1743,6 +1804,7 @@ async def sweep():
     how many unconfirmed commits still have time."""
     policy = pol.load()
     st.context["by"] = "sweep"
+    st.scrubber = policy.redact
     session = st.Session(pending=st.DiskPending(policy.scope))
     if not session.due(policy.grace):
         return {}, len(session.pending)     # the usual case: the upstream is not started

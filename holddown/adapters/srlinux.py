@@ -207,12 +207,12 @@ SERVER = Server(
     rollback_ok="Rolled back on",
     failure_prefixes=("Error",),
     diff_of=diff_of,
-    # The router hands grep its options as they are, so only ones that cannot name a file.
+    filters=("include", "exclude", "head", "tail", "count"),
     # Not jq or yq: both read any file the login can (jq --rawfile, yq 'load(...)'), and
-    # yq -s writes files.
+    # yq -s writes files. Not grep: it runs on the router, on output that still holds the
+    # secrets, and a pattern that matches or not reads one out a character at a time. The
+    # command tool's include and exclude do its work, on the redacted output.
     pipes={
-        "grep": ("-i", "-v", "-e", "-c", "-n", "-w", "--ignore-case", "--invert-match",
-                 "--extended-regexp", "--count", "--line-number", "--word-regexp"),
         "head": ("--lines", "--bytes"),
         "tail": ("--lines", "--bytes"),
         "wc": ("--lines", "--words", "--chars", "--bytes", "--max-line-length"),
@@ -248,10 +248,12 @@ PLATFORM = Platform(
     command_banned=(">", "'"),
     command_refusal=("Only 'show' and 'info' commands may be run, and their output may not "
                      "be redirected to a file. Commands that change state (tools, enter "
-                     "candidate, ...) are not allowed. After a | only grep, head, tail, wc, "
-                     "as, filter, more and no-more may follow, with their plainest options "
-                     "(for grep: -i -v -E -c -n -w); jq and yq are refused because they "
-                     "read and write files on the router. Quote with \", not with '."),
+                     "candidate, ...) are not allowed. After a | only head, tail, wc, as, "
+                     "filter, more and no-more may follow, with their plainest options; "
+                     "jq and yq are refused because they read and write files on the "
+                     "router, and grep because it would search the router's secrets: to "
+                     "search the output use the tool's include and exclude arguments. "
+                     "Quote with \", not with '."),
     example_check="show network-instance default protocols bgp neighbor",
     config_problem=config_problem,
     allow_prefixes=("show", "info"),
