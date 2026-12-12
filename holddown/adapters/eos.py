@@ -15,24 +15,46 @@ OPENCONFIG = "{http://openconfig.net/yang/"
 #       bgp neighbors neighbor[10.0.4.2] config enabled = false      (one line)
 # Rules as for IOS XE: paths of element names, first match wins.
 _INSTANCE = ("network-instances", "network-instance")
+_IF = ("interfaces", "interface")
+_PROTOCOL = (*_INSTANCE, "protocols", "protocol")
 FINDING_RULES = [
     # Who can reach and log in to the switch: users and AAA, the SSH server and the other
     # management servers, control-plane traffic, every access list and where one is applied
     # (the whole acl tree), and VRFs: one that is made or removed, the interfaces put in
     # one, and policy-based forwarding.
-    ("lockout", (
-        ("system", frozenset("aaa ssh-server telnet-server grpc-servers grpc-server "
-                             "control-plane-traffic openflow session mac-address".split())),
-        ("acl",),
-        (*_INSTANCE, frozenset(("name", "config", "interfaces", "policy-forwarding"))),
+    ("lockout.mgmt", ((*_INSTANCE, frozenset(("name", "config", "interfaces",
+                                              "policy-forwarding"))),)),
+    ("lockout.aaa", (("system", "aaa"),)),
+    ("lockout.access", (("system", frozenset("ssh-server telnet-server grpc-servers "
+                                             "grpc-server openflow session "
+                                             "mac-address".split())),)),
+    ("lockout.filter", (("acl",), ("system", "control-plane-traffic"))),
+    ("description", ((*_IF, "config", "description", iosxe.END),)),
+    ("interface.admin", ((*_IF, "config", "enabled", iosxe.END),
+                         (*_IF, "subinterfaces", "subinterface", "config", "enabled",
+                          iosxe.END))),
+    ("interface.address", ((*_IF, "subinterfaces", "subinterface",
+                            frozenset(("ipv4", "ipv6")), "addresses"),)),
+    ("interface.l2", (
+        (*_IF, "aggregation"),
+        (*_IF, "ethernet", "switched-vlan"),
+        (*_IF, "ethernet", "config", "aggregate-id"),
+        (*_INSTANCE, "vlans"),
     )),
-    ("description", (("interfaces", "interface", "config", "description", iosxe.END),)),
-    ("bgp", ((*_INSTANCE, "protocols", "protocol", "bgp"),)),
-    ("routing", (
-        ("routing-policy",),
-        (*_INSTANCE, frozenset(("protocols", "tables", "table-connections",
-                                "inter-instance-policies", "mpls", "segment-routing"))),
-    )),
+    ("interface.physical", ((*_IF, "config", "mtu", iosxe.END), (*_IF, "ethernet", "config"))),
+    ("bgp", ((*_PROTOCOL, "bgp"),)),
+    ("routing.static", ((*_PROTOCOL, "static-routes"),)),
+    ("routing.igp", ((*_PROTOCOL, frozenset(("ospfv2", "ospfv3", "isis"))),)),
+    ("routing.policy", (("routing-policy",),
+                        (*_INSTANCE, frozenset(("inter-instance-policies",
+                                                "table-connections"))))),
+    ("routing.mpls", ((*_INSTANCE, frozenset(("mpls", "segment-routing"))),)),
+    ("routing", ((*_INSTANCE, frozenset(("protocols", "tables"))),)),
+    ("system.time", (("system", frozenset(("clock", "ntp"))),)),
+    ("system.logging", (("system", "logging"),)),
+    ("system.name", (("system", "config", frozenset(("hostname", "domain-name"))),
+                     ("system", "dns"))),
+    ("system.discovery", (("lldp",),)),
 ]
 
 

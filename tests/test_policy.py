@@ -2,6 +2,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 from holddown import policy as pol
 from holddown.state import Pending, Plan, Session
@@ -30,32 +31,32 @@ def planned(router, text, diff):
 @pytest.mark.parametrize("diff,expected", [
     (BGP_DIFF, ("bgp",)),
     (DESC_DIFF, ("description",)),
-    (SSH_DIFF, ("lockout",)),
-    (NEW_BLOCK, ("routing",)),
-    ("[edit interfaces]\n+   fxp0 {\n+       disable;\n+   }", ("lockout",)),
+    (SSH_DIFF, ('lockout.access',)),
+    (NEW_BLOCK, ('routing.igp',)),
+    ("[edit interfaces]\n+   fxp0 {\n+       disable;\n+   }", ('lockout.mgmt',)),
     # Wider lockout: the loopback filter, firewall filters, zones, the management instance, event policies, groups, and statements switched off.
-    ('[edit interfaces lo0 unit 0 family inet]\n+       filter {\n+           input PROTECT-RE;\n+       }', ('lockout',)),
-    ('[edit firewall family inet filter PROTECT-RE term ssh from]\n-        source-prefix-list {\n-            MGMT;\n-        }', ('lockout',)),
-    ('[edit security zones security-zone trust host-inbound-traffic system-services]\n-       ssh;', ('lockout',)),
-    ('[edit security zones security-zone trust]\n-      interfaces {\n-          ge-0/0/1.0;\n-      }', ('lockout',)),
-    ('[edit system]\n+  management-instance;', ('lockout',)),
-    ('[edit routing-instances mgmt_junos routing-options static]\n-    route 0.0.0.0/0 next-hop 192.168.122.1;', ('lockout',)),
-    ('[edit system]\n+  backup-router 192.168.122.1;', ('lockout',)),
-    ('[edit event-options policy X then]\n+     execute-commands {\n+         commands {\n+             "request system reboot";\n+         }\n+     }', ('lockout',)),
-    ('[edit groups BASE system services]\n-    ssh;', ('lockout',)),
+    ('[edit interfaces lo0 unit 0 family inet]\n+       filter {\n+           input PROTECT-RE;\n+       }', ('lockout.mgmt',)),
+    ('[edit firewall family inet filter PROTECT-RE term ssh from]\n-        source-prefix-list {\n-            MGMT;\n-        }', ('lockout.filter',)),
+    ('[edit security zones security-zone trust host-inbound-traffic system-services]\n-       ssh;', ('lockout.filter',)),
+    ('[edit security zones security-zone trust]\n-      interfaces {\n-          ge-0/0/1.0;\n-      }', ('lockout.filter',)),
+    ('[edit system]\n+  management-instance;', ('lockout.mgmt',)),
+    ('[edit routing-instances mgmt_junos routing-options static]\n-    route 0.0.0.0/0 next-hop 192.168.122.1;', ('lockout.mgmt',)),
+    ('[edit system]\n+  backup-router 192.168.122.1;', ('lockout.mgmt',)),
+    ('[edit event-options policy X then]\n+     execute-commands {\n+         commands {\n+             "request system reboot";\n+         }\n+     }', ('lockout.automation',)),
+    ('[edit groups BASE system services]\n-    ssh;', ('lockout.access',)),
     # A group whose quoted name reads like a description statement.
-    ('[edit]\n+ groups {\n+     "x interfaces ge-0/0/0 description y" {\n+         system {\n+             services {\n+                 telnet;\n+             }\n+         }\n+     }\n+ }', ('lockout',)),
-    ('[edit groups "x interfaces ge-0/0/0 description y" system services]\n+    telnet;', ('lockout',)),
+    ('[edit]\n+ groups {\n+     "x interfaces ge-0/0/0 description y" {\n+         system {\n+             services {\n+                 telnet;\n+             }\n+         }\n+     }\n+ }', ('lockout.access',)),
+    ('[edit groups "x interfaces ge-0/0/0 description y" system services]\n+    telnet;', ('lockout.access',)),
     # A wildcard interface name in a group can take in the management port.
-    ('[edit]\n+ groups {\n+     G {\n+         interfaces {\n+             <fxp*> {\n+                 disable;\n+             }\n+         }\n+     }\n+ }', ('lockout',)),
-    ('[edit groups G interfaces <*>]\n+    disable;', ('lockout',)),
-    ('[edit system]\n!  inactive: services {\n!      ssh;\n!  }', ('lockout',)),
-    ('[edit interfaces]\n!   inactive: fxp0 {\n!       unit 0;\n!   }', ('lockout',)),
+    ('[edit]\n+ groups {\n+     G {\n+         interfaces {\n+             <fxp*> {\n+                 disable;\n+             }\n+         }\n+     }\n+ }', ('lockout.mgmt',)),
+    ('[edit groups G interfaces <*>]\n+    disable;', ('lockout.mgmt',)),
+    ('[edit system]\n!  inactive: services {\n!      ssh;\n!  }', ('lockout.access',)),
+    ('[edit interfaces]\n!   inactive: fxp0 {\n!       unit 0;\n!   }', ('lockout.mgmt',)),
     ('[edit protocols bgp]\n!    inactive: group EBGP {\n!        type external;\n!    }', ('bgp',)),
     ('[edit security policies from-zone trust to-zone untrust policy P then]\n+       deny;', ('other',)),
-    ('[edit routing-options static]\n+    route 10.9.0.0/16 next-hop 10.0.1.2;', ('routing',)),
+    ('[edit routing-options static]\n+    route 10.9.0.0/16 next-hop 10.0.1.2;', ('routing.static',)),
     ('some text that is not a diff line', ('other',)),
-    ("[edit system]\n+  host-name x;", ("other",)),
+    ("[edit system]\n+  host-name x;", ('system.name',)),
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
     ("", ()),
 ])
@@ -244,3 +245,46 @@ def test_redaction_is_on_unless_the_policy_turns_it_off(tmp_path):
     for bad in ({"secrets": "no"}, {"also": ["("]}, {"patterns": []}, "off"):
         with pytest.raises(SystemExit, match="redact"):
             loaded(bad)
+
+
+NTP = "set system ntp server 192.0.2.1"
+NTP_DIFF = "[edit system ntp]\n+    server 192.0.2.1;"
+LOGIN = "set system login user ops class super-user"
+LOGIN_DIFF = "[edit system login]\n+    user ops {\n+        class super-user;\n+    }"
+
+
+def test_a_policy_names_a_family_or_one_kind_of_it():
+    """`lockout` denies every kind of lockout; `system.time` allows that kind only."""
+    import dataclasses
+    narrow = dataclasses.replace(POLICY, allow_findings={"description", "system.time"})
+    wide = dataclasses.replace(POLICY, allow_findings={"system"})
+    login = planned("vsrx1", LOGIN, LOGIN_DIFF)
+    assert JUNOS.findings(LOGIN_DIFF) == ("lockout.aaa",)
+    assert pol.decide(narrow, login, "load_and_commit_config",
+                      commit("vsrx1", LOGIN, confirm_timeout_mins=5)).rule == "deny-finding"
+    for policy in (narrow, wide):
+        ntp = planned("vsrx1", NTP, NTP_DIFF)
+        verdict = pol.decide(policy, ntp, "load_and_commit_config",
+                             commit("vsrx1", NTP, confirm_timeout_mins=5))
+        assert (verdict.decision, verdict.rule) == ("allow", "allowlisted-change")
+    both = NTP + "\nset routing-options static route 10.9.0.0/16 discard"
+    diff = NTP_DIFF + "\n[edit routing-options static]\n+    route 10.9.0.0/16 discard;"
+    assert pol.decide(wide, planned("vsrx1", both, diff), "load_and_commit_config",
+                      commit("vsrx1", both, confirm_timeout_mins=5)).decision == "ask"
+
+
+def test_an_unknown_finding_in_a_policy_is_refused(tmp_path):
+    raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+    raw["production"]["allow_findings"] = ["description", "system.tme"]
+    path = tmp_path / "policy.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(SystemExit, match="unknown finding"):
+        pol.load(path)
+
+
+def test_every_platform_gives_only_known_findings():
+    from holddown import adapters
+    from holddown.adapters import eos, ios, iosxe, iosxr, junos, junos_netconf, srlinux
+    for module in (eos, ios, iosxe, iosxr, junos, junos_netconf, srlinux):
+        rules = getattr(module, "FINDING_RULES", None) or module.FINDING_PATTERNS
+        assert {name for name, _ in rules} <= set(adapters.FINDINGS), module.__name__

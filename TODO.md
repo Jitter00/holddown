@@ -163,7 +163,11 @@ already listed further down, this names its section and the item stays there.
       management prefixes of each router, from the inventory.
 - [ ] Run a dry run of one change per new lockout pattern on each lab router: the patterns
       were written from the configuration syntax, and the path names in the IOS XE and
-      IOS XR change lists were not checked against a router.
+      IOS XR change lists were not checked against a router. The same goes for every kind
+      of `interface`, `routing` and `system`: the paths for EOS (OpenConfig), IOS XR (um)
+      and SR Linux were written from the models, not from a router's change list. A
+      wrong path falls to `other`, which needs an approval, so the risk is a change that
+      asks when it need not, not one that passes when it should not.
 
 ## The upstream's word
 

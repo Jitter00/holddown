@@ -136,27 +136,27 @@ def test_the_policy_takes_labels_from_the_inventory_alone(tmp_path):
 
 @pytest.mark.parametrize("adapter,mgmt,diff,expected", [
     # Without an inventory the lab's interface is assumed; with one, the named ones are.
-    ("iosxe", None, "+ interface GigabitEthernet[1] shutdown", ("lockout",)),
-    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[1] shutdown", ("other",)),
-    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[3] description = x", ("lockout",)),
-    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[3.10] description = x", ("lockout",)),
+    ("iosxe", None, "+ interface GigabitEthernet[1] shutdown", ("lockout.mgmt",)),
+    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[1] shutdown", ("interface.admin",)),
+    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[3] description = x", ("lockout.mgmt",)),
+    ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[3.10] description = x", ("lockout.mgmt",)),
     ("iosxe", ("GigabitEthernet3",), "+ interface GigabitEthernet[30] description = x", ("description",)),
-    ("iosxe", ("GigabitEthernet3", "Loopback9"), "+ interface Loopback[9] shutdown", ("lockout",)),
-    ("iosxr", ("GigabitEthernet0/0/0/1",), "+ interfaces interface[GigabitEthernet0/0/0/1] shutdown", ("lockout",)),
-    ("iosxr", ("GigabitEthernet0/0/0/1",), "+ interfaces interface[MgmtEth0/RP0/CPU0/0] shutdown", ("other",)),
-    ("iosxr", None, "+ interfaces interface[MgmtEth0/RP0/CPU0/0] shutdown", ("lockout",)),
-    ("ios", ("GigabitEthernet0/3",), "+ interface GigabitEthernet0/3 / shutdown", ("lockout",)),
-    ("ios", ("GigabitEthernet0/3",), "+ int gi0/3 / shutdown", ("lockout",)),
-    ("ios", ("GigabitEthernet0/3",), "+ interface range GigabitEthernet0/1 , GigabitEthernet0/3 / shutdown", ("lockout",)),
-    ("ios", ("GigabitEthernet0/3",), "+ interface GigabitEthernet0/30 / shutdown", ("other",)),
+    ("iosxe", ("GigabitEthernet3", "Loopback9"), "+ interface Loopback[9] shutdown", ("lockout.mgmt",)),
+    ("iosxr", ("GigabitEthernet0/0/0/1",), "+ interfaces interface[GigabitEthernet0/0/0/1] shutdown", ("lockout.mgmt",)),
+    ("iosxr", ("GigabitEthernet0/0/0/1",), "+ interfaces interface[MgmtEth0/RP0/CPU0/0] shutdown", ("interface.admin",)),
+    ("iosxr", None, "+ interfaces interface[MgmtEth0/RP0/CPU0/0] shutdown", ("lockout.mgmt",)),
+    ("ios", ("GigabitEthernet0/3",), "+ interface GigabitEthernet0/3 / shutdown", ("lockout.mgmt",)),
+    ("ios", ("GigabitEthernet0/3",), "+ int gi0/3 / shutdown", ("lockout.mgmt",)),
+    ("ios", ("GigabitEthernet0/3",), "+ interface range GigabitEthernet0/1 , GigabitEthernet0/3 / shutdown", ("lockout.mgmt",)),
+    ("ios", ("GigabitEthernet0/3",), "+ interface GigabitEthernet0/30 / shutdown", ("interface.admin",)),
     ("ios", ("GigabitEthernet0/3",), "+ interface Ethernet0/0 / description x", ("description",)),
-    ("ios", ("GigabitEthernet0/3",), "+ interface Ethernet0/1 / interface GigabitEthernet0/3", ("lockout",)),
-    ("ios", None, "+ interface Ethernet0/0 / description x", ("lockout",)),
+    ("ios", ("GigabitEthernet0/3",), "+ interface Ethernet0/1 / interface GigabitEthernet0/3", ("lockout.mgmt",)),
+    ("ios", None, "+ interface Ethernet0/0 / description x", ("lockout.mgmt",)),
     # Junos and SR Linux keep their own management interface and add the named ones.
-    ("junos", ("ge-0/0/5",), "[edit interfaces ge-0/0/5]\n+   description x;", ("lockout",)),
-    ("junos", ("ge-0/0/5",), "[edit interfaces fxp0]\n+   description x;", ("lockout",)),
+    ("junos", ("ge-0/0/5",), "[edit interfaces ge-0/0/5]\n+   description x;", ("lockout.mgmt",)),
+    ("junos", ("ge-0/0/5",), "[edit interfaces fxp0]\n+   description x;", ("lockout.mgmt",)),
     ("junos", ("ge-0/0/5",), "[edit interfaces ge-0/0/50]\n+   description x;", ("description",)),
-    ("srlinux", ("ethernet-1/9",), "insert / interface ethernet-1/9 description x", ("lockout",)),
+    ("srlinux", ("ethernet-1/9",), "insert / interface ethernet-1/9 description x", ("lockout.mgmt",)),
     ("srlinux", ("ethernet-1/9",), "insert / interface ethernet-1/90 description x", ("description",)),
 ])
 def test_management_interfaces_named_by_the_inventory(adapter, mgmt, diff, expected):
@@ -188,7 +188,7 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
     first, again = asyncio.run(main())
     # The dry-run reply (a description on GigabitEthernet2) is now a change to the management
     # interface.
-    assert not first.isError and next(iter(session.plans.values())).findings == ("lockout",)
+    assert not first.isError and next(iter(session.plans.values())).findings == ("lockout.mgmt",)
     # xe2 is lab in the policy file; the inventory makes it production.
     assert again.isError and "(plan-first)" in again.content[0].text
     # One read of the inventory served both calls.

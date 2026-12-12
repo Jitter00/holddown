@@ -29,6 +29,26 @@ ADAPTERS = {
     "eos": ("netconf_mcp", "eos"),
 }
 NAMES = tuple(ADAPTERS)
+# Every finding a platform may give, as family or family.kind. A policy names a family to
+# take in all its kinds: `lockout` covers `lockout.aaa`. `other` is a line no rule knows.
+FINDINGS = (
+    "lockout", "lockout.mgmt", "lockout.aaa", "lockout.access", "lockout.filter",
+    "lockout.automation",
+    "description",
+    "interface", "interface.admin", "interface.address", "interface.l2", "interface.physical",
+    "bgp",
+    "routing", "routing.static", "routing.igp", "routing.policy", "routing.mpls",
+    "routing.instance",
+    "system", "system.time", "system.logging", "system.name", "system.discovery", "system.snmp",
+    "other",
+)
+
+
+def covers(entries, finding):
+    """Whether a policy list names this finding or its family."""
+    return any(finding == e or finding.startswith(e + ".") for e in entries)
+
+
 # The module that holds each server.
 SERVERS = {
     "netconf_mcp": "iosxe",

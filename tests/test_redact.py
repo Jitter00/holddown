@@ -493,3 +493,26 @@ def test_the_policy_says_whether_and_what_else():
     for bad in ({"secrets": "yes"}, {"also": "x"}, {"also": ["("]}, {"other": 1}, []):
         with pytest.raises(ValueError):
             redact.load(bad)
+
+
+@pytest.mark.parametrize("shown,names", [
+    # `show configuration snmp` starts inside the SNMP part: no `snmp {` above.
+    ("community hd-ro {\n    authorization read-only;\n}\n", ["hd-ro"]),
+    ("community hd-ro;\n", ["hd-ro"]),
+    ("community one {\n    clients {\n        10.0.0.0/8;\n    }\n}\n"
+     "community two {\n    authorization read-write;\n}\n", ["one", "two"]),
+    ("+  community hd-ro {\n+      authorization read-only;\n+  }\n", ["hd-ro"]),
+])
+def test_a_community_shown_without_its_snmp_block_is_still_redacted(shown, names):
+    text, count = scrub(shown)
+    assert count == len(names) and not any(name in text for name in names)
+
+
+@pytest.mark.parametrize("shown", [
+    # `show configuration policy-options`: a BGP community, with its members, is no secret.
+    "community EXPORT {\n    members 65001:100;\n}\n",
+    "community EXPORT {\n    members [ 65001:100 65001:200 ];\n}\n",
+    "policy-options {\n    community EXPORT {\n        members 65001:100;\n    }\n}\n",
+])
+def test_a_bgp_community_is_left_alone(shown):
+    assert scrub(shown) == (shown, 0)

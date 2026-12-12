@@ -188,6 +188,28 @@ def _line(line, at, snmp, found, raw):
         take(len(words) - 3)
 
 
+def _loose_community(body, text, after):
+    """Whether a `community NAME` statement with nothing around it is SNMP's. Output that
+    starts inside the SNMP part (`show configuration snmp`) has no `snmp {` above its
+    communities. The only other Junos community is a BGP one in policy-options, which
+    always lists its `members`: a community block without them is taken for SNMP's, so an
+    unknown one is redacted rather than shown."""
+    words = body.split()
+    if len(words) < 2 or words[0] != "community":
+        return False
+    if not body.endswith("{"):
+        return True                     # community NAME;  (an SNMP community, no settings)
+    depth = 1
+    for line in text[after:].splitlines():
+        inner = line.strip()
+        if inner.split()[:1] == ["members"] and depth == 1:
+            return False
+        depth += inner.endswith("{") - inner.startswith("}")
+        if depth <= 0:
+            break
+    return True
+
+
 def _lines(text, found):
     """Every command line of a text. A configuration in braces is followed down its
     levels, to know which lines are SNMP's."""
@@ -204,7 +226,8 @@ def _lines(text, found):
         header = HEADER.match(body)
         if header:
             stack = [[part] for part in header.group(1).split()]
-        inside = any(SNMP.match(frame[0]) for frame in stack if frame)
+        inside = any(SNMP.match(frame[0]) for frame in stack if frame) or (
+            not stack and not header and _loose_community(body, text, at + len(line)))
         if bare and "<" not in bare[:1]:
             _line(line, at, inside, found, raw)
         if not header:

@@ -67,29 +67,61 @@ def _any_of(text):
 
 
 # First match wins.
+_IFX = ("interface", ANY)
 FINDING_RULES = [
     # As for the ios adapter: who can reach and log in to the router, every access list and
     # where one is applied, control-plane policing with its class and policy maps, VRFs,
     # and what runs commands later or changes what a command means.
-    ("lockout", (
-        (_any_of("line username aaa enable login privilege tacacs tacacs-server radius "
-                 "radius-server crypto control-plane event kron access-list archive alias "
-                 "parser vrf policy class-map policy-map netconf-yang restconf scripting "
-                 "guestshell iox"),),
-        ("ip", _any_of("ssh scp access-list http vrf tacacs radius telnet tftp ftp")),
+    ("lockout.mgmt", (("vrf",), ("ip", "vrf"), (*_IFX, "vrf"), (*_IFX, "ip", "vrf"))),
+    ("lockout.aaa", (
+        (_any_of("username aaa enable login privilege tacacs tacacs-server radius "
+                 "radius-server"),),
+        ("ip", _any_of("tacacs radius")),
+    )),
+    ("lockout.access", (
+        (_any_of("line crypto netconf-yang restconf snmp-server"),),
+        ("ip", _any_of("ssh scp http telnet tftp ftp")),
+    )),
+    ("lockout.filter", (
+        (_any_of("access-list control-plane policy class-map policy-map"),),
+        ("ip", "access-list"),
         ("ipv6", "access-list"),
-        ("interface", ANY, "ip", "access-group"),
-        ("interface", ANY, "ipv6", "traffic-filter"),
-        ("interface", ANY, "vrf"),
-        ("interface", ANY, "ip", "vrf"),
+        (*_IFX, "ip", "access-group"),
+        (*_IFX, "ipv6", "traffic-filter"),
     )),
-    ("description", (("interface", ANY, "description", END),)),
+    ("lockout.automation", ((_any_of("event kron archive alias parser scripting guestshell "
+                                     "iox"),),)),
+    ("description", ((*_IFX, "description", END),)),
+    ("interface.admin", ((*_IFX, "shutdown", END),)),
+    ("interface.address", ((*_IFX, _any_of("ip ipv6"), "address"),)),
+    ("interface.l2", (("vlan",), (*_IFX, _any_of("switchport channel-group encapsulation")))),
+    ("interface.physical", ((*_IFX, _any_of("mtu speed duplex negotiation")),)),
     ("bgp", (("router", "bgp"),)),
-    ("routing", (
-        ("ip", _any_of("route prefix-list prefix-lists as-path community-list")),
+    ("routing.static", ((_any_of("ip ipv6"), "route"),)),
+    ("routing.igp", (("router", _any_of("ospf ospfv3 eigrp isis rip")),)),
+    ("routing.policy", (
+        ("ip", _any_of("prefix-list prefix-lists as-path community-list")),
+        ("ipv6", "prefix-list"),
         ("route-map",),
-        ("router", _any_of("ospf ospfv3 eigrp isis rip")),
     )),
+    ("routing.mpls", (("mpls",),)),
+    ("system.time", ((_any_of("ntp clock"),),)),
+    ("system.logging", (("logging",),)),
+    ("system.name", (("hostname",), ("ip", _any_of("domain name-server")))),
+    ("system.discovery", ((_any_of("lldp cdp"),),)),
+]
+
+
+# SNMP that only reads: where it sends traps, what it says about the router, and a
+# read-only community. A read-write community, a user, a group, a view or the access list
+# of a community is a way in, and stays lockout.access.
+VALUE_RULES = [
+    ("system.snmp", ("snmp-server", _any_of("location contact host host-config trap-source "
+                                            "enable chassis-id")), None),
+    ("system.snmp", ("snmp-server", _any_of("community community-config"), "name", END), None),
+    ("system.snmp", ("snmp-server", "community", "RO", END), None),
+    ("system.snmp", ("snmp-server", "community-config", "permission", END),
+     frozenset(("ro",))),
 ]
 
 
@@ -115,9 +147,20 @@ def _mgmt(names):
     return management
 
 
-def classify(diff, rules, management):
+def by_value(names, value, value_rules):
+    """The finding of the first value rule this line meets: its path matches, and its
+    value is one of the rule's values (any value, for None). Read before the path rules,
+    for the few settings whose meaning is in the value (an SNMP community's access)."""
+    for finding, rule, values in value_rules:
+        if matches(names, rule) and (values is None or (value or "").lower() in values):
+            return finding
+    return None
+
+
+def classify(diff, rules, management, value_rules=()):
     """Findings for a change list of `+ path` and `- path` lines: lockout for anything on a
-    management interface, else by the first rule that matches the path."""
+    management interface, else by the first value rule, else by the first rule that
+    matches the path."""
     found = set()
     for line in diff.splitlines():
         if not line.strip():
@@ -129,7 +172,11 @@ def classify(diff, rules, management):
         steps = parsed[1]
         names = tuple(name for name, _ in steps)
         if management(steps):
-            found.add("lockout")
+            found.add("lockout.mgmt")
+            continue
+        special = by_value(names, parsed[2], value_rules)
+        if special:
+            found.add(special)
             continue
         found.add(next((finding for finding, paths in rules
                         if any(matches(names, rule) for rule in paths)), "other"))
@@ -139,7 +186,7 @@ def classify(diff, rules, management):
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, the lab's."""
-    return classify(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT))
+    return classify(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT), VALUE_RULES)
 
 
 def neighbor_touches(diff, find):

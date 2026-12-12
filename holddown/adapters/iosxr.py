@@ -13,27 +13,49 @@ UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 #   + router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown
 # Rules as for IOS XE: paths of element names, first match wins.
 _ACL = frozenset(("ipv4", "ipv6"))
+_IF = ("interfaces", "interface")
 FINDING_RULES = [
     # Who can reach and log in to the router: the management servers, users and their task
     # groups, every access list and where one is applied, the packets the router accepts
     # for itself (lpts, control-plane), VRFs, the Linux side (tpa, linux), and what runs
     # commands later (event manager).
-    ("lockout", (
-        (frozenset("ssh aaa netconf-yang netconf grpc telnet line vty-pool tacacs "
-                   "tacacs-server radius radius-server control-plane crypto username "
-                   "usergroup taskgroup lpts vrf vrfs event http xml tpa linux class-map "
-                   "policy-map alias".split()),),
+    ("lockout.mgmt", ((frozenset(("vrf", "vrfs")),), (*_IF, "vrf"))),
+    ("lockout.aaa", ((frozenset("aaa tacacs tacacs-server radius radius-server username "
+                                "usergroup taskgroup".split()),),)),
+    ("lockout.access", ((frozenset("ssh netconf-yang netconf grpc telnet line vty-pool http "
+                                   "xml crypto snmp-server".split()),),)),
+    ("lockout.filter", (
+        (frozenset(("control-plane", "lpts", "class-map", "policy-map")),),
         (_ACL, "access-list"),
-        ("interfaces", "interface", _ACL, "access-group"),
-        ("interfaces", "interface", "vrf"),
+        (*_IF, _ACL, "access-group"),
     )),
-    ("description", (("interfaces", "interface", "description", iosxe.END),)),
+    ("lockout.automation", ((frozenset(("event", "tpa", "linux", "alias")),),)),
+    ("description", ((*_IF, "description", iosxe.END),)),
+    ("interface.admin", ((*_IF, "shutdown", iosxe.END),)),
+    ("interface.address", ((*_IF, _ACL, "addresses"),)),
+    ("interface.l2", ((*_IF, frozenset(("encapsulation", "bundle", "l2transport"))),)),
+    ("interface.physical", ((*_IF, frozenset(("mtu", "speed", "duplex", "negotiation"))),)),
     ("bgp", (("router", "bgp"),)),
-    ("routing", (
-        (frozenset(("routing-policy", "route-policy", "prefix-set", "as-path-set",
-                    "community-set")),),
-        ("router", frozenset(("static", "ospf", "ospfv3", "isis", "rip", "eigrp"))),
-    )),
+    ("routing.static", (("router", "static"),)),
+    ("routing.igp", (("router", frozenset(("ospf", "ospfv3", "isis", "rip", "eigrp"))),)),
+    ("routing.policy", ((frozenset(("routing-policy", "route-policy", "prefix-set",
+                                    "as-path-set", "community-set")),),)),
+    ("routing.mpls", ((frozenset(("mpls", "rsvp")),),)),
+    ("system.time", ((frozenset(("ntp", "clock")),),)),
+    ("system.logging", (("logging",),)),
+    ("system.name", ((frozenset(("hostname", "domain")),),)),
+    ("system.discovery", ((frozenset(("lldp", "cdp")),),)),
+]
+
+
+_SNMP = "snmp-server"
+VALUE_RULES = [
+    # As for IOS XE: SNMP that only reads.
+    ("system.snmp", (_SNMP, frozenset(("location", "contact", "traps", "trap-source", "host",
+                                       "hosts"))), None),
+    ("system.snmp", (_SNMP, "communities", "community",
+                     frozenset(("community-name", "RO")), iosxe.END), None),
+    ("system.snmp", (_SNMP, "community", frozenset(("name", "RO")), iosxe.END), None),
 ]
 
 
@@ -53,7 +75,7 @@ def _mgmt(names):
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, every MgmtEth port."""
-    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())))
+    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())), VALUE_RULES)
 
 
 def _neighbor(steps):

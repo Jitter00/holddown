@@ -355,14 +355,15 @@ def test_one_signed_approval_is_for_every_router_of_the_set(signed, monkeypatch,
     (record,) = st.list_approvals()
     change_set = next(iter(session.sets.values()))
     assert record["hash"] == change_set.hash and record["router"] == "xe1, xe2"
-    assert [m["findings"] for m in record["change_set"]] == [["description"], ["other"]]
+    assert [m["findings"] for m in record["change_set"]] == [["description"], ["interface.address"]]
     assert DESCRIPTION in record["diff"] and ADDRESS in record["diff"]
     assert record["diff"].index("== 1. xe1 ==") < record["diff"].index("== 2. xe2 ==")
     assert "on xe1, the BGP session with 10.0.2.2 has to be Established" in record["diff"]
     assert record["timer_seconds"] == 240
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert "2 routers" in shown and "2. xe2 (production): other" in shown and ADDRESS in shown
+    assert "2 routers" in shown and ADDRESS in shown
+    assert "2. xe2 (production): interface.address" in shown
     assert "240 seconds" in shown and "10.0.2.2 has to be Established" in shown
 
     # A retry with a longer timer than the approver was shown is not what was approved.

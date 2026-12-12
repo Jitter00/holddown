@@ -341,7 +341,7 @@ def test_a_change_of_a_login_is_still_a_lockout(name):
     assert not refused and MARK in text
     assert "$6$" not in text and "$9$" not in text and "$y$" not in text
     (plan,) = session.plans.values()
-    assert "lockout" in plan.findings
+    assert any(f.startswith("lockout") for f in plan.findings)
     assert results[1][0] and "lockout" in results[1][1]
     assert [n for n, c in router.calls if not c.get(a.dry_run)] == []
 

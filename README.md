@@ -837,8 +837,33 @@ adapter is one server with one platform, and a policy for routers of one kind na
 | `junos_netconf` (default) | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
 | `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
 
-Findings have the same names in all of them (`lockout`, `description`, `bgp`, `routing`,
-`other`), so the `production:` section of a policy reads the same for any vendor.
+Findings have the same names in all of them, so the `production:` section of a policy reads
+the same for any vendor. A finding is a family or a kind of one (`family.kind`). A policy
+that names a family takes in all of its kinds: `deny_findings: [lockout]` denies
+`lockout.aaa`, and `allow_findings: [system.time]` allows NTP changes and nothing else under
+`system`. A name Holddown does not know is refused when the policy is loaded.
+
+| Family | Kinds | What it covers |
+|---|---|---|
+| `lockout` | `mgmt`, `aaa`, `access`, `filter`, `automation` | the management interface and VRF; users and AAA; SSH, NETCONF, HTTP, SNMP that can write or answer anyone, and other ways in; every access list, firewall filter, zone and control-plane policy; what runs commands later (event policies, scripts, kron, aliases) |
+| `description` | | an interface description |
+| `interface` | `admin`, `address`, `l2`, `physical` | shut or enabled; IP addresses; VLANs, switchports and LAGs; MTU, speed and duplex |
+| `bgp` | | BGP |
+| `routing` | `static`, `igp`, `policy`, `mpls`, `instance` | static routes; OSPF, IS-IS, EIGRP and RIP; prefix lists, route maps and policies; MPLS, LDP and RSVP; routing instances |
+| `system` | `time`, `logging`, `name`, `discovery`, `snmp` | NTP and the clock; syslog; host name and DNS; LLDP and CDP; SNMP that only reads (a read-only community, traps, location and contact) |
+| `other` | | a line that no rule knows, which is never ignored |
+
+SNMP is split by what it grants. A read-only community (on Junos and IOS, one that does
+not say otherwise), traps, location and contact are `system.snmp`. A read-write community,
+an SNMPv3 user, group or view, the clients or access list of a community, and a community
+line written in a form Holddown does not read are `lockout.access`. On IOS, a community
+line taken away with its access list is `lockout.access`: what is left may answer anyone.
+SR Linux answers SNMP reads only, so all of its SNMP is `system.snmp`. EOS is configured
+through OpenConfig, which has no SNMP, so there it is `other`.
+
+The management interface is always `lockout.mgmt`, whatever is changed on it. A family can
+also appear on its own, as `routing` does for a part of the routing configuration that no
+kind names.
 
 ### Two built-in MCP servers
 
