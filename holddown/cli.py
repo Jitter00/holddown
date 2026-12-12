@@ -203,18 +203,44 @@ def _disconnected(record):
 
 
 def _touched(diff, most=20):
-    """The parts of the configuration a Junos-style diff changes: its `[edit ...]`
-    paths, under the router's name where the diff is a change set's. Nothing for a diff
-    of another form."""
-    found, router = [], ""
+    """The parts of the configuration a Junos-style diff changes: the `[edit ...]` path of
+    each hunk with the statements changed right under it (`system ntp`, `snmp` for a block
+    added at the root), under the router's name where the diff is a change set's. A block
+    keeps its name (`neighbor 10.0.2.2`); a statement shows its keyword and not its value
+    (`description`). The diff is the redacted one, so no secret is shown here. Nothing for
+    a diff of another form."""
+    found, router, path, top = [], "", None, None
+
+    def note(where):
+        where = router + where
+        if where not in found:
+            found.append(where)
+
+    def close():
+        if path is not None and top is None:
+            note(path or "the configuration root")     # a hunk with nothing marked
+
     for line in diff.splitlines():
-        line = line.strip()
-        if line.startswith("== ") and line.endswith(" =="):
-            router = line.strip("= ").split(". ", 1)[-1] + ": "
-        elif line.startswith("[edit") and line.endswith("]"):
-            where = router + (line[5:-1].strip() or "the top level")
-            if where not in found:
-                found.append(where)
+        bare = line.strip()
+        if bare.startswith("== ") and bare.endswith(" =="):
+            close()
+            router, path = bare.strip("= ").split(". ", 1)[-1] + ": ", None
+        elif bare.startswith("[edit") and bare.endswith("]"):
+            close()
+            path, top = bare[5:-1].strip(), None
+        elif path is not None and bare[:1] in "+-!" and len(bare) > 1:
+            text = line.lstrip()[1:]
+            depth = len(text) - len(text.lstrip())
+            words = [w for w in text.split() if w not in ("inactive:", "active:")]
+            if not words or words[0] in ("}", "{") or words[0].startswith("#"):
+                continue
+            if top is None or depth < top:
+                top = depth
+            if depth == top:
+                block = "{" in words
+                name = words[:words.index("{")] if block else words[:1]
+                note(" ".join(filter(None, (path, *(w.rstrip(";") for w in name)))))
+    close()
     return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
 
 
@@ -258,7 +284,7 @@ def fields(record):
                for line in pol.expected_text(its, router)])
     touched = _touched(record.get("diff", ""))
     if touched:
-        field("Touches", "as Holddown reads the diff:", touched)
+        field("Touches", "", touched)
     if record.get("reason"):
         field("Agent reason", "", [record["reason"]])
     elif not request:

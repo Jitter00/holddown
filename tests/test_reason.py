@@ -569,8 +569,15 @@ def test_a_policy_can_take_a_reason_only_with_a_summary_and_a_set_carries_it(tmp
 
 def test_holddown_lists_the_parts_of_the_configuration_a_junos_diff_touches():
     from holddown import cli
-    assert cli._touched(JUNOS_DIFF) == ["protocols bgp group EBGP", "interfaces ge-0/0/2"]
+    touched = ["protocols bgp group EBGP neighbor 10.0.2.2", "interfaces ge-0/0/2 description"]
+    assert cli._touched(JUNOS_DIFF) == touched
     assert cli._touched(f"== 1. vsrx1 ==\n{JUNOS_DIFF}\n== 2. vsrx2 ==\n[edit]\n+ x;\n") == [
-        "vsrx1: protocols bgp group EBGP", "vsrx1: interfaces ge-0/0/2",
-        "vsrx2: the top level"]
+        *(f"vsrx1: {where}" for where in touched), "vsrx2: x"]
+    # A block added at the root is named, not "the top level"; a value is left out.
+    assert cli._touched("[edit]\n+  snmp {\n+      location lab;\n+  }") == ["snmp"]
+    assert cli._touched("[edit system]\n+   ntp {\n+       server 192.0.2.1;\n+   }") == [
+        "system ntp"]
+    assert cli._touched("[edit system]\n!  inactive: services {\n!      ssh;\n!  }") == [
+        "system services"]
+    assert cli._touched("[edit system]\n+  host-name lab1;") == ["system host-name"]
     assert cli._touched(ADDRESS) == []
