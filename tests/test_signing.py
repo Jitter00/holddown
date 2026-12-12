@@ -304,7 +304,7 @@ def test_the_cli_tells_the_requester_at_once(pair, monkeypatch, capsys):
         approve(monkeypatch, policy, bob, rid(session), "nobody else on call")
     assert "without --alone" in str(stop.value)
     approve(monkeypatch, policy, alice, rid(session), "nobody else on call")
-    assert "asked by  alice's agent" in capsys.readouterr().out
+    assert "Asked by: alice's agent" in capsys.readouterr().out
     assert ask(policy, session).rule == "approved-break-glass"
 
 

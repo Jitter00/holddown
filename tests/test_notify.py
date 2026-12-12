@@ -125,7 +125,7 @@ def test_a_webhook_that_fails_is_reported_without_its_address(hook):
 
 ASKED = {"event": "approval-requested", "router": "vsrx1", "request": "ab12cd34",
          "hash": "86acd10a"}
-SHOWN = ("request   ab12cd34   status: pending\nfindings  routing\n\n"
+SHOWN = ("Request: ab12cd34   status: pending\nFindings: routing\n\n"
          "    [edit routing-options static]\n    +    route 203.0.113.0/24 discard;\n")
 
 
@@ -167,7 +167,7 @@ def test_the_proxy_describes_the_request_as_holddown_show_does(tmp_path, monkeyp
     record = {**ASKED, "request": "ab12cd34" * 4}
     wanted = SimpleNamespace(notify=notify.Notifier(command=("true",), detail=True))
     text = proxy._detail(wanted, record)
-    assert "findings  routing" in text and "+    route 203.0.113.0/24 discard;" in text
+    assert "Findings: routing" in text and "+    route 203.0.113.0/24 discard;" in text
     assert "after 300 seconds" in text
     assert proxy._detail(SimpleNamespace(notify=notify.Notifier(command=("true",))), record) == ""
     assert proxy._detail(wanted, {**record, "event": "break-glass"}) == ""

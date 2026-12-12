@@ -240,6 +240,24 @@ async def look_after_timers(upstream, policy, session):
     return states
 
 
+async def watch_inherited(upstream, policy, session, now=time.time):
+    """Look after the unconfirmed commits a proxy finds on disk when it starts: those of an
+    earlier proxy (an agent that reconnected) or of another user's. The proxy that made one
+    was watching its timer; without this, nobody would look at the router until the next
+    tool call, and a commit the router did not roll back would go untold till then."""
+    async def one(router, pending):
+        grace = policy.grace(router)
+        if grace is None:
+            return                      # another policy's router
+        await asyncio.sleep(max(0, pending.deadline + grace - now()) + 1)
+        current = session.pending.get(router)
+        if current is not None and current.token == pending.token:
+            await look_after_timers(upstream, policy, session)
+
+    await asyncio.gather(*(one(router, pending)
+                           for router, pending in list(session.pending.items())))
+
+
 def _detail(policy, record):
     """What `holddown show` prints for the request of an `approval-requested` record, when
     the policy wants it in the message. Nothing if it cannot be made: the message without
@@ -1893,8 +1911,12 @@ async def run(user=""):
             st.audit("witness-unavailable", platforms=without,
                      note="no witness for these platforms yet: their commits are held "
                           "against the upstream's own change list only")
-        async with stdio_server() as (aread, awrite):
-            await server.run(aread, awrite, server.create_initialization_options())
+        inherited = asyncio.create_task(watch_inherited(upstream, policy, session))
+        try:
+            async with stdio_server() as (aread, awrite):
+                await server.run(aread, awrite, server.create_initialization_options())
+        finally:
+            inherited.cancel()
 
 
 def main(user=""):

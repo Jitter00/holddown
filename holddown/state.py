@@ -10,8 +10,6 @@ from collections.abc import MutableMapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import policy
-
 try:
     import fcntl
 except ImportError:         # not on Windows: no lock between proxies there
@@ -135,6 +133,8 @@ class ChangeSet:
         approver is shown and signs."""
         parts = [f"== {index}. {member['router']} ==\n{member[part]}"
                  for index, member in enumerate(self.members, 1)]
+        from . import policy  # here: policy imports state, through slack
+
         def order(sessions):
             return [*(r for r in self.routers if r in sessions),
                     *sorted(set(sessions) - set(self.routers))]

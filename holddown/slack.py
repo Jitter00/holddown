@@ -163,8 +163,8 @@ def _button(words, action, request, style, question):
 
 class Desk:
     """The requests shown in the channel and the answers given there. `web` is Slack's Web
-    API (a slack_sdk WebClient, or what stands in for one in a test), `describe` turns an
-    approval record into the text `holddown show` prints."""
+    API (a slack_sdk WebClient, or what stands in for one in a test), `describe`
+    (cli.fields) turns an approval record into what `holddown show` prints, field by field."""
 
     def __init__(self, policy, web, describe, same_person, now=time.time):
         self.policy, self.config, self.web = policy, policy.slack, web
@@ -198,7 +198,7 @@ class Desk:
                 f"approval*\nrequest `{escape(rid)}`"
                 + (f", asked by {escape(asked)}'s agent" if asked else ""))
         blocks = [{"type": "section", "text": _text(head)},
-                  {"type": "section", "text": _text(f"```{piece}```")}]
+                  {"type": "section", "text": _text(piece)}]
         if state:
             return blocks + [{"type": "context", "elements": [_text(state)]}]
         return blocks + [
@@ -212,8 +212,26 @@ class Desk:
                 f"message. It lapses at <!date^{lapse}^{{time}}|{lapse}>.")]}]
 
     def _pieces(self, record):
-        said = re.sub(r"   requested \d+s ago", "", self.describe(record))
-        return chunks(escape(said.strip()))
+        """The description in pieces that each fit one block: the fields as text with
+        their labels in bold (what the agent wrote set off as a quote), then the diff as
+        code."""
+        found, heading, diff = self.describe(record)
+        lines = []
+        for label, value, more in found:
+            if label == "Request":
+                value = re.sub(r"   requested \d+s ago", "", value)
+            lines.append(f"*{escape(label)}:*" + (f" {escape(value)}" if value else ""))
+            lines += [f">{escape(line)}" for line in more]
+        lines.append(f"*{escape(heading)}:*")
+        pieces = chunks("\n".join(lines)) + [f"```{piece}```"
+                                             for piece in chunks(escape(diff), CHUNK - 6)]
+        merged = pieces[:1]
+        for piece in pieces[1:]:                # as few messages as will hold it
+            if len(merged[-1]) + 1 + len(piece) <= CHUNK:
+                merged[-1] += "\n" + piece
+            else:
+                merged.append(piece)
+        return merged
 
     def _show(self, record):
         rid = record["id"]
@@ -229,7 +247,7 @@ class Desk:
         for piece in pieces[1:CHUNKS]:
             self.web.chat_postMessage(
                 channel=self.config.channel, thread_ts=posted["ts"], text="the rest",
-                blocks=[{"type": "section", "text": _text(f"```{piece}```")}])
+                blocks=[{"type": "section", "text": _text(piece)}])
         self.shown[rid] = {"ts": posted["ts"], "buttons": buttons}
         self._keep()
         st.audit("slack-shown", request=rid, router=record.get("router"), buttons=buttons)
@@ -433,7 +451,7 @@ def run(policy, once=False):
     except Exception as error:      # noqa: BLE001
         raise SystemExit(f"holddown: Slack does not take the bot token: {_plain(error)}") \
             from None
-    desk, lock = Desk(policy, web, cli.described, pol.same_person), threading.Lock()
+    desk, lock = Desk(policy, web, cli.fields, pol.same_person), threading.Lock()
 
     def heard(client, request):
         client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))

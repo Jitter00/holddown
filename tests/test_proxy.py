@@ -774,3 +774,50 @@ def test_a_router_that_stays_reserved_is_reported_as_busy(monkeypatch):
                 if tool == policy.commit and not sent.get("dry_run")]) == 1
     denied = [e["rule"] for e in audit_events("decision") if e["verdict"] == "deny"]
     assert denied == ["router-busy"]
+
+
+def test_a_proxy_looks_after_the_commits_it_finds_on_disk_when_it_starts(monkeypatch):
+    """An agent that reconnects gets a new proxy; the old one was watching the timer of its
+    unconfirmed commit. The new one looks at the router when that timer and the grace have
+    run out, without waiting for a tool call."""
+    policy = pol.load(Path(__file__).with_name("policy.yaml"))
+    session = Session(pending={"vsrx1": Pending("abc", 1000.0),
+                               "vsrx2": Pending("def", 1000.0)})
+    clock = [1000.0]
+    looked, slept = [], []
+
+    async def look(upstream, policy, session):
+        looked.append(sorted(session.pending))
+        session.pending.pop("vsrx1", None)          # the router was looked at
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(proxy, "look_after_timers", look)
+    monkeypatch.setattr(proxy.asyncio, "sleep", sleep)
+    asyncio.run(proxy.watch_inherited(None, policy, session, now=lambda: clock[0]))
+    grace = policy.grace("vsrx1")
+    # Each waits until its timer and the grace are over; the clock is shared, so the
+    # second has only the last second left.
+    assert slept == [grace + 1, 1]
+    # One look took in vsrx1; vsrx2's commit was still there, so it was looked at too.
+    assert looked == [["vsrx1", "vsrx2"], ["vsrx2"]]
+
+
+def test_a_commit_already_settled_is_not_looked_at_again(monkeypatch):
+    policy = pol.load(Path(__file__).with_name("policy.yaml"))
+    pending = Pending("abc", 1000.0)
+    session = Session(pending={"vsrx1": pending})
+    looked = []
+
+    async def look(upstream, policy, session):
+        looked.append(True)
+
+    async def sleep(seconds):
+        session.pending.pop("vsrx1")                # settled by a tool call meanwhile
+
+    monkeypatch.setattr(proxy, "look_after_timers", look)
+    monkeypatch.setattr(proxy.asyncio, "sleep", sleep)
+    asyncio.run(proxy.watch_inherited(None, policy, session, now=lambda: 2000.0))
+    assert looked == []

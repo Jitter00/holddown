@@ -203,99 +203,133 @@ def _disconnected(record):
 
 
 def _touched(diff, most=20):
-    """The parts of the configuration a Junos-style diff changes: its `[edit ...]`
-    paths, under the router's name where the diff is a change set's. Nothing for a diff
-    of another form."""
-    found, router = [], ""
+    """The parts of the configuration a Junos-style diff changes: the `[edit ...]` path of
+    each hunk with the statements changed right under it (`system ntp`, `snmp` for a block
+    added at the root), under the router's name where the diff is a change set's. A block
+    keeps its name (`neighbor 10.0.2.2`); a statement shows its keyword and not its value
+    (`description`). The diff is the redacted one, so no secret is shown here. Nothing for
+    a diff of another form."""
+    found, router, path, top = [], "", None, None
+
+    def note(where):
+        where = router + where
+        if where not in found:
+            found.append(where)
+
+    def close():
+        if path is not None and top is None:
+            note(path or "the configuration root")     # a hunk with nothing marked
+
     for line in diff.splitlines():
-        line = line.strip()
-        if line.startswith("== ") and line.endswith(" =="):
-            router = line.strip("= ").split(". ", 1)[-1] + ": "
-        elif line.startswith("[edit") and line.endswith("]"):
-            where = router + (line[5:-1].strip() or "the top level")
-            if where not in found:
-                found.append(where)
+        bare = line.strip()
+        if bare.startswith("== ") and bare.endswith(" =="):
+            close()
+            router, path = bare.strip("= ").split(". ", 1)[-1] + ": ", None
+        elif bare.startswith("[edit") and bare.endswith("]"):
+            close()
+            path, top = bare[5:-1].strip(), None
+        elif path is not None and bare[:1] in "+-!" and len(bare) > 1:
+            text = line.lstrip()[1:]
+            depth = len(text) - len(text.lstrip())
+            words = [w for w in text.split() if w not in ("inactive:", "active:")]
+            if not words or words[0] in ("}", "{") or words[0].startswith("#"):
+                continue
+            if top is None or depth < top:
+                top = depth
+            if depth == top:
+                block = "{" in words
+                name = words[:words.index("{")] if block else words[:1]
+                note(" ".join(filter(None, (path, *(w.rstrip(";") for w in name)))))
+    close()
     return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
 
 
-def _describe(record):
+def fields(record):
+    """What `holddown show` says about an approval record: ([(label, first line, further
+    lines)], the heading of the diff, the diff). Slack shows the labels in bold."""
+    fields = []
+
+    def field(label, value="", more=()):
+        fields.append((label, value, list(more)))
+
     age = int(time.time() - record.get("requested_at", time.time()))
-    print(f"request   {_rid(record)}   status: {record['status']}   requested {age}s ago")
+    field("Request", f"{_rid(record)}   status: {record['status']}   requested {age}s ago")
     members = record.get("change_set")
     if members:
-        print(f"change set {record['hash'][:8]}: {len(members)} routers, committed in this "
-              f"order and confirmed all together or not at all")
-        for index, member in enumerate(members, 1):
-            print(f"  {index}. {member['router']} ({member['label']}): "
-                  f"{', '.join(member['findings']) or 'no change found'}")
+        field("Change set", f"{record['hash'][:8]}: {len(members)} routers, committed in this "
+              f"order and confirmed all together or not at all",
+              [f"{index}. {member['router']} ({member['label']}): "
+               f"{', '.join(member['findings']) or 'no change found'}"
+               for index, member in enumerate(members, 1)])
     else:
-        print(f"change    {record['hash'][:8]}")
-        print(f"router    {record['router']} ({record['label']})")
-        print(f"findings  {', '.join(record['findings'])}")
+        field("Change", record["hash"][:8])
+        field("Router", f"{record['router']} ({record['label']})")
+        field("Findings", ", ".join(record["findings"]))
     request = record.get("change") or {}
     if request:
-        print(f"for       change request {request.get('name')}, on file"
+        field("For", f"change request {request.get('name')}, on file"
               + (f": {request['summary']}" if request.get("summary") else ""))
     if record.get("summary"):
-        print(f"summary   the agent's own account of the change, which nobody has checked:\n"
-              f"              {record['summary']}")
+        field("Agent summary", "", [record["summary"]])
     if record.get("affected"):
-        print("affected  what the agent says the change could affect; the list may not "
-              "be complete:")
-        for one in record["affected"]:
-            print(f"              - {one}")
+        field("Declared change scope", "", [f"- {one}" for one in record["affected"]])
     down = record.get("expected_down") or {}
     if down:
-        print("takes down  what the agent says the change is meant to take down. Holddown "
-              "lets these go,\n              and rolls the change back for anything else "
-              "that was up before it and is not after:")
         # A set has them by router; one change has them by kind.
         by_router = down if members else {"": down}
-        for router, its in by_router.items():
-            for line in pol.expected_text(its, router):
-                print(f"              - {line}")
+        field("Takes down", "what the agent says the change is meant to take down. Holddown "
+              "lets these go, and rolls the change back for anything else that was up before "
+              "it and is not after:",
+              [f"- {line}" for router, its in by_router.items()
+               for line in pol.expected_text(its, router)])
     touched = _touched(record.get("diff", ""))
     if touched:
-        print("touches   as Holddown reads the diff:")
-        for where in touched:
-            print(f"              {where}")
+        field("Holddown review of change scope", "", touched)
     if record.get("reason"):
-        print(f"reason    the agent's own words, which nobody has checked:\n"
-              f"              {record['reason']}")
+        field("Agent reason", "", [record["reason"]])
     elif not request:
-        print("reason    none given, and no change request")
+        field("Agent reason", "none given, and no change request")
     if record.get("evidence"):
-        print("evidence  read by Holddown itself at the dry run; it shows that this was "
-              "there to read,\n          not that the change is the right answer to it:")
+        lines = []
         for piece in record["evidence"]:
             if "source" in piece:
                 more = piece.get("total", 0) - len(piece["lines"])
-                print(f"              {piece['source']} ({piece.get('kind', 'events')}), "
-                      f"`{piece['query']}`, returns:")
+                lines.append(f"{piece['source']} ({piece.get('kind', 'events')}), "
+                             f"`{piece['query']}`, returns:")
             else:
                 more = 0
-                print(f"              {piece['router']}, `{piece['command']}`, "
-                      f"holds \"{piece['shows']}\":")
-            for line in piece["lines"]:
-                print(f"                  {line}")
+                lines.append(f"{piece['router']}, `{piece['command']}`, "
+                             f"holds \"{piece['shows']}\":")
+            lines += [f"    {line}" for line in piece["lines"]]
             if more > 0:
-                print(f"                  and {more} more")
+                lines.append(f"    and {more} more")
+        field("Evidence", "read by Holddown itself at the dry run; it shows that this was "
+              "there to read, not that the change is the right answer to it:", lines)
     if record.get("validator"):
-        print(f"validator the policy's program accepted the reason, and said:\n"
-              f"              {record['validator']}")
+        field("Validator", "the policy's program accepted the reason, and said:",
+              [record["validator"]])
     if record.get("requester"):
-        print(f"asked by  {record['requester']}'s agent"
+        field("Asked by", f"{record['requester']}'s agent"
               + ("   (needs another person to approve)" if record.get("four_eyes") else ""))
     if record["status"] == "pending" and _disconnected(record):
-        print("agent     not connected right now; an approval waits for it to reconnect and "
+        field("Agent", "not connected right now; an approval waits for it to reconnect and "
               "retry, until the request lapses")
     if record.get("timer_seconds"):
-        print(f"timer     {'each router' if record.get('change_set') else 'the router'} "
-              f"takes the change back after {record['timer_seconds']} "
-              f"seconds unless the agent confirms it")
-    print("changes the routers reported in their dry runs; your one signature is for all "
-          "of them:\n" if members else "change the router reported in the dry run:\n")
-    print("    " + record["diff"].replace("\n", "\n    ") + "\n")
+        field("Timer", f"{'each router' if members else 'the router'} takes the change back "
+              f"after {record['timer_seconds']} seconds unless the agent confirms it")
+    heading = (f"Dry-run diffs on {', '.join(m['router'] for m in members)} (one approval "
+               f"covers every router)" if members else f"Dry-run diff on {record['router']}")
+    return fields, heading, record["diff"]
+
+
+def _describe(record):
+    found, heading, diff = fields(record)
+    for label, value, more in found:
+        print(f"{label}:" + (f" {value}" if value else ""))
+        for line in more:
+            print(f"    {line}")
+    print(f"{heading}:\n")
+    print("    " + diff.replace("\n", "\n    ") + "\n")
 
 
 def described(record):

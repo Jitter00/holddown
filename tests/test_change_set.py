@@ -364,6 +364,7 @@ def test_one_signed_approval_is_for_every_router_of_the_set(signed, monkeypatch,
     shown = capsys.readouterr().out
     assert "2 routers" in shown and ADDRESS in shown
     assert "2. xe2 (production): interface.address" in shown
+    assert "Dry-run diffs on xe1, xe2 (one approval covers every router):" in shown
     assert "240 seconds" in shown and "10.0.2.2 has to be Established" in shown
 
     # A retry with a longer timer than the approver was shown is not what was approved.
