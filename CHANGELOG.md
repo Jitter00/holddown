@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/Jitter00/holddown/compare/v0.25.0...v0.26.0) (2026-12-12)
+
+
+### Features
+
+* redact secrets in what a router shows the agent ([#56](https://github.com/Jitter00/holddown/issues/56)) ([57a95cf](https://github.com/Jitter00/holddown/commit/57a95cf2d48fea556539d4d70e3b26cd37cf5aa6))
+
 ## [0.25.0](https://github.com/Jitter00/holddown/compare/v0.24.0...v0.25.0) (2026-12-11)
 
 
