@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/Jitter00/holddown/compare/v0.27.0...v0.28.0) (2026-12-12)
+
+
+### Features
+
+* finer findings, as family.kind, with SNMP split by access ([#60](https://github.com/Jitter00/holddown/issues/60)) ([2e3ff4a](https://github.com/Jitter00/holddown/commit/2e3ff4ab29e38754ba0a807620a0084f308fec56))
+
 ## [0.27.0](https://github.com/Jitter00/holddown/compare/v0.26.0...v0.27.0) (2026-12-12)
 
 
