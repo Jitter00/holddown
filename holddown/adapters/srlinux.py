@@ -7,21 +7,38 @@ from . import Platform, Server, expectations
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
 # count as lockout when they are named on their own.
+_SYS = r"^system "
+_NI = r"^network-instance \S+ "
 FINDING_PATTERNS = [
     # Every ACL counts: the diff does not say which filter guards the control plane. So do
     # the event handler, which runs scripts later, and the roles that say what a login may do.
-    ("lockout", re.compile(
-        r"^(system|interface|network-instance|acl)$"
-        r"|^interface mgmt0\b|^network-instance mgmt\b|^acl\b"
-        r"|^system (aaa|ssh-server|json-rpc-server|grpc-server|gnmi-server|netconf-server"
-        r"|tls|control-plane-traffic|management|event-handler|configuration|ndk-server"
-        r"|boot)\b")),
+    ("lockout.mgmt", re.compile(
+        r"^(system|interface|network-instance)$"
+        r"|^interface mgmt0\b|^network-instance mgmt\b|^system (management|boot)\b")),
+    ("lockout.aaa", re.compile(rf"{_SYS}aaa\b")),
+    ("lockout.access", re.compile(
+        rf"{_SYS}(ssh-server|json-rpc-server|grpc-server|gnmi-server|netconf-server"
+        rf"|tls)\b")),
+    ("lockout.filter", re.compile(rf"^acl$|^acl\b|{_SYS}control-plane-traffic\b")),
+    ("lockout.automation", re.compile(rf"{_SYS}(event-handler|configuration|ndk-server)\b")),
     ("description", re.compile(r"^interface \S+( subinterface \d+)? description ")),
-    ("bgp", re.compile(r"^network-instance \S+ protocols bgp\b")),
-    ("routing", re.compile(
-        r"^routing-policy\b"
-        r"|^network-instance \S+ (protocols|static-routes|next-hop-groups|aggregate-routes"
-        r"|inter-instance-policies|route-table)\b")),
+    ("interface.admin", re.compile(r"^interface \S+( subinterface \d+)? admin-state ")),
+    ("interface.address", re.compile(r"^interface \S+ subinterface \d+ ipv[46] address\b")),
+    ("interface.l2", re.compile(
+        r"^interface \S+ (vlan-tagging|lag|ethernet aggregate-id|subinterface \d+ vlan)\b")),
+    ("interface.physical", re.compile(r"^interface \S+ (mtu|ethernet)\b")),
+    ("bgp", re.compile(rf"{_NI}protocols bgp\b")),
+    ("routing.static", re.compile(rf"{_NI}(static-routes|next-hop-groups)\b")),
+    ("routing.igp", re.compile(rf"{_NI}protocols (ospf|isis)\b")),
+    ("routing.policy", re.compile(rf"^routing-policy\b|{_NI}inter-instance-policies\b")),
+    ("routing.mpls", re.compile(rf"{_NI}(protocols (ldp|mpls|rsvp)|mpls|segment-routing)\b")),
+    ("routing", re.compile(rf"{_NI}(protocols|aggregate-routes|route-table)\b")),
+    ("system.time", re.compile(rf"{_SYS}(ntp|clock)\b")),
+    ("system.logging", re.compile(rf"{_SYS}logging\b")),
+    # SR Linux's SNMP agent answers reads only: no community or user can change anything.
+    ("system.snmp", re.compile(rf"{_SYS}snmp\b")),
+    ("system.name", re.compile(rf"{_SYS}(name|dns)\b")),
+    ("system.discovery", re.compile(rf"{_SYS}lldp\b")),
 ]
 
 # One change per line: `set / ...` or `delete / ...`. The upstream runs these lines in a CLI
@@ -47,7 +64,7 @@ def findings(diff, mgmt=None):
                 found.add("other")      # a line this parser does not know is never ignored
             continue
         if any(pattern.search(path) for pattern in named):
-            found.add("lockout")
+            found.add("lockout.mgmt")
             continue
         for name, pattern in FINDING_PATTERNS:
             if pattern.search(path):

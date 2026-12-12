@@ -30,27 +30,64 @@ KEYWORDS = ("tech-support", "to-file", "extract-pcap", "clear", "leaks")
 # list does not say which interface carries the management traffic), control-plane policing
 # and its class and policy maps, VRFs (the management interface may sit in one), and what
 # runs commands later or changes what a command means (event manager, kron, alias).
-LOCKOUT = re.compile(
-    rf"^(?:{kw('line', 2)}|{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}"
-    rf"|{kw('login', 3)}|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
-    rf"|{kw('crypto', 2)}|{kw('archive', 2)}|{kw('access-list', 2)}"
-    rf"|{kw('control-plane', 4)}|{kw('event', 2)}|{kw('kron', 2)}"
-    rf"|{kw('alias', 2)}|{kw('parser', 3)}|{kw('vrf', 2)}|{kw('class-map', 2)}"
-    rf"|{kw('policy-map', 3)}|{kw('netconf-yang', 4)}\S*|{kw('restconf', 4)}"
-    rf"|{kw('scripting', 3)}|{kw('guestshell', 2)}|{kw('iox', 3)}"
-    rf"|ip (?:{kw('ssh', 2)}|{kw('scp', 2)}|{kw('access-list', 2)}|{kw('access-group', 8)}"
-    rf"|{kw('http', 2)}|{kw('vrf', 2)}|{kw('tacacs', 2)}|{kw('radius', 2)}|{kw('telnet', 3)}"
-    rf"|{kw('tftp', 3)}|{kw('ftp', 2)})"
-    rf"|ipv6 (?:{kw('access-list', 2)}|{kw('traffic-filter', 2)})"
-    rf"|{kw('access-class', 8)})(?: |$)", re.I)
+def _words(text):
+    return re.compile(rf"^(?:{text})(?: |$)", re.I)
+
+
+LOCKOUT_AAA = _words(
+    rf"{kw('username', 2)}|{kw('aaa', 2)}|{kw('enable', 3)}|{kw('login', 3)}"
+    rf"|{kw('privilege', 2)}|{kw('tacacs', 2)}\S*|{kw('radius', 2)}\S*"
+    rf"|ip (?:{kw('tacacs', 2)}|{kw('radius', 2)})")
+LOCKOUT_ACCESS = _words(
+    rf"{kw('line', 2)}|{kw('crypto', 2)}|{kw('netconf-yang', 4)}\S*|{kw('restconf', 4)}"
+    rf"|{kw('snmp-server', 2)}|{kw('access-class', 8)}"
+    rf"|ip (?:{kw('ssh', 2)}|{kw('scp', 2)}|{kw('http', 2)}|{kw('telnet', 3)}"
+    rf"|{kw('tftp', 3)}|{kw('ftp', 2)})")
+LOCKOUT_FILTER = _words(
+    rf"{kw('access-list', 2)}|{kw('control-plane', 4)}|{kw('class-map', 2)}"
+    rf"|{kw('policy-map', 3)}|ip (?:{kw('access-list', 2)}|{kw('access-group', 8)})"
+    rf"|ipv6 (?:{kw('access-list', 2)}|{kw('traffic-filter', 2)})")
+LOCKOUT_AUTOMATION = _words(
+    rf"{kw('archive', 2)}|{kw('event', 2)}|{kw('kron', 2)}|{kw('alias', 2)}"
+    rf"|{kw('parser', 3)}|{kw('scripting', 3)}|{kw('guestshell', 2)}|{kw('iox', 3)}")
+# The management interface may sit in a VRF.
+LOCKOUT_MGMT = _words(rf"{kw('vrf', 2)}|ip {kw('vrf', 2)}")
+# A setting of the interface itself, and nothing under it.
+_IF = r"^interface \S+ / "
+_ONLY = r"(?:(?! / ).)*$"
+# SNMP that only reads: traps, what it says about the router, and a community that is
+# read-only (which it is unless it says RW), with or without an access list. A view, a
+# user, a group or RW is a way in. Written out in full: an abbreviation is lockout.
+SNMP_READ = re.compile(
+    r"^snmp-server (?:(?:location|contact|chassis-id|host|trap-source|enable traps)\b"
+    r"|community \S+(?: RO)?(?: (?!(?:RW|RO|view|ipv6)$)\S+)?$)", re.I)
+# A community line with an access list. Taken away, the community may answer anyone.
+SNMP_ACL = re.compile(r"^snmp-server community \S+ (?:RO )?(?!RO$)\S+$", re.I)
 FINDING_PATTERNS = [
-    ("lockout", LOCKOUT),
+    ("lockout.mgmt", LOCKOUT_MGMT),
+    ("system.snmp", SNMP_READ),
+    ("lockout.aaa", LOCKOUT_AAA),
+    ("lockout.access", LOCKOUT_ACCESS),
+    ("lockout.filter", LOCKOUT_FILTER),
+    ("lockout.automation", LOCKOUT_AUTOMATION),
     # A description and nothing under it: a deeper line would run in interface mode.
-    ("description", re.compile(r"^interface \S+ / description (?:(?! / ).)*$", re.I)),
+    ("description", re.compile(rf"{_IF}description {_ONLY}", re.I)),
+    ("interface.admin", re.compile(rf"{_IF}{kw('shutdown', 2)}$", re.I)),
+    ("interface.address", re.compile(rf"{_IF}ipv?6? address\b{_ONLY}", re.I)),
+    ("interface.l2", re.compile(
+        rf"^vlan \d|{_IF}(?:switchport|channel-group|encapsulation dot1q)\b{_ONLY}", re.I)),
+    ("interface.physical", re.compile(
+        rf"{_IF}(?:mtu|speed|duplex|negotiation)\b{_ONLY}", re.I)),
     ("bgp", re.compile(r"^router bgp\b", re.I)),
-    ("routing", re.compile(
-        r"^(?:ip route|ip prefix-list|ip as-path|ip community-list|route-map"
-        r"|router (?:ospf|ospfv3|eigrp|isis|rip))\b", re.I)),
+    ("routing.static", re.compile(r"^ipv?6? route\b", re.I)),
+    ("routing.igp", re.compile(r"^router (?:ospf|ospfv3|eigrp|isis|rip)\b", re.I)),
+    ("routing.policy", re.compile(
+        r"^(?:ipv?6? prefix-list|ip as-path|ip community-list|route-map)\b", re.I)),
+    ("routing.mpls", re.compile(r"^mpls\b", re.I)),
+    ("system.time", re.compile(r"^(?:ntp|clock)\b", re.I)),
+    ("system.logging", re.compile(r"^logging\b", re.I)),
+    ("system.name", re.compile(r"^(?:hostname|ip domain|ip name-server)\b", re.I)),
+    ("system.discovery", re.compile(r"^(?:lldp|cdp)\b", re.I)),
 ]
 NEGATION = re.compile(rf"^(?:no|{kw('default', 3)}) ", re.I)
 
@@ -102,8 +139,10 @@ def findings(diff, mgmt=None):
             found.add("other")          # a line this parser does not know is never ignored
             continue
         parts = [NEGATION.sub("", " ".join(part.split())) for part in rest.split(" / ")]
-        if any(management.search(part) for part in parts):
-            found.add("lockout")
+        if sign == "-" and SNMP_ACL.search(parts[-1]):
+            found.add("lockout.access")
+        elif any(management.search(part) for part in parts):
+            found.add("lockout.mgmt")
         else:
             found.add(_classify(" / ".join(parts)) or "other")
         for start in range(1, len(parts)):

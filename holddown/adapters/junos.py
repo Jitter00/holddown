@@ -11,19 +11,39 @@ from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
 # and what runs commands later (event policies, scripts). An interface name in angle
 # brackets is a wildcard in a group, which can take in the management port.
 FINDING_PATTERNS = [
-    ("lockout", re.compile(
+    ("lockout.mgmt", re.compile(
         r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|interfaces <"
-        r"|firewall\b|security zones\b"
-        r"|event-options\b|access\b"
         r"|routing-instances mgmt_junos\b"
-        r"|system (services|login|root-authentication|authentication-order|radius-server"
-        r"|tacplus-server|radius-options|tacplus-options|accounting|management-instance"
-        r"|backup-router|inet6-backup-router|scripts|ports|password)\b)")),
+        r"|system (management-instance|backup-router|inet6-backup-router)\b)")),
+    ("lockout.aaa", re.compile(
+        r"^(access\b|system (login|root-authentication|authentication-order|radius-server"
+        r"|tacplus-server|radius-options|tacplus-options|accounting|password)\b)")),
+    # SNMP that only reads (see junos_netconf); anything else under snmp is a way in.
+    ("system.snmp", re.compile(
+        r"^snmp ((location|contact|description|name|trap-group|trap-options)\b"
+        r"|community \S+( authorization read-only)?$)")),
+    ("lockout.access", re.compile(r"^(system (services|ports)\b|snmp\b)")),
+    ("lockout.filter", re.compile(r"^(firewall\b|security zones\b)")),
+    ("lockout.automation", re.compile(r"^(event-options\b|system scripts\b)")),
     ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
+    ("interface.admin", re.compile(r"^interfaces \S+( unit \d+)? disable$")),
+    ("interface.address", re.compile(r"^interfaces \S+ unit \d+ family inet6? address\b")),
+    ("interface.l2", re.compile(
+        r"^(vlans\b|interfaces \S+ (vlan-tagging|native-vlan-id|aggregated-ether-options"
+        r"|ether-options 802\.3ad|unit \d+ (vlan-id|family ethernet-switching))\b)")),
+    ("interface.physical", re.compile(
+        r"^interfaces \S+ (mtu|speed|link-mode|gigether-options|ether-options)\b")),
     ("bgp", re.compile(r"^protocols bgp\b")),
-    ("routing", re.compile(
-        r"^(routing-options|policy-options|routing-instances"
-        r"|protocols (ospf3?|isis|mpls|ldp|rsvp|static))\b")),
+    ("routing.static", re.compile(r"^(routing-options (rib \S+ )?static|protocols static)\b")),
+    ("routing.igp", re.compile(r"^protocols (ospf3?|isis|rip|ripng)\b")),
+    ("routing.policy", re.compile(r"^policy-options\b")),
+    ("routing.mpls", re.compile(r"^protocols (mpls|ldp|rsvp)\b")),
+    ("routing.instance", re.compile(r"^routing-instances\b")),
+    ("routing", re.compile(r"^routing-options\b")),
+    ("system.time", re.compile(r"^system (ntp|time-zone)\b")),
+    ("system.logging", re.compile(r"^system syslog\b")),
+    ("system.name", re.compile(r"^system (host-name|domain-name|domain-search|name-server)\b")),
+    ("system.discovery", re.compile(r"^protocols lldp\b")),
 ]
 
 
@@ -94,7 +114,7 @@ def findings(diff, mgmt=None):
         if block:
             continue                    # judged by the statements inside it
         if any(pattern.search(statement) for pattern in named):
-            found.add("lockout")
+            found.add("lockout.mgmt")
             continue
         for name, pattern in FINDING_PATTERNS:
             if pattern.search(statement):

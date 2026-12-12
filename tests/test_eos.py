@@ -65,28 +65,28 @@ def planned(router, text, diff):
     (f"+ {PEER} config description = x", ("bgp",)),
     (DESC_DIFF, ("description",)),
     ("+ interfaces interface[Loopback5] config description = x", ("description",)),
-    (SSH_DIFF, ("lockout",)),
-    ("+ interfaces interface[Management0] config enabled = false", ("lockout",)),
-    ("+ interfaces interface[Management0] config description = x", ("lockout",)),
-    ("+ interfaces interface[Management1] config description = x", ("lockout",)),
-    ("+ lldp interfaces interface[Management0] config enabled = false", ("lockout",)),
-    ("+ interfaces interface[Ethernet1] config enabled = false", ("other",)),
+    (SSH_DIFF, ("lockout.access",)),
+    ("+ interfaces interface[Management0] config enabled = false", ("lockout.mgmt",)),
+    ("+ interfaces interface[Management0] config description = x", ("lockout.mgmt",)),
+    ("+ interfaces interface[Management1] config description = x", ("lockout.mgmt",)),
+    ("+ lldp interfaces interface[Management0] config enabled = false", ("lockout.mgmt",)),
+    ("+ interfaces interface[Ethernet1] config enabled = false", ("interface.admin",)),
     ("+ system aaa authentication users user[x] username = x\n"
-     "+ system aaa authentication users user[x] config role = network-admin", ("lockout",)),
-    ("- system aaa authentication users user[holddown] config password-hashed = $6$fpjr3ZIWAauJRf/d$q..In01", ("lockout",)),
-    ("+ system control-plane-traffic ingress acl acl-set[MGMT,ACL_IPV4] set-name = MGMT", ("lockout",)),
+     "+ system aaa authentication users user[x] config role = network-admin", ("lockout.aaa",)),
+    ("- system aaa authentication users user[holddown] config password-hashed = $6$fpjr3ZIWAauJRf/d$q..In01", ("lockout.aaa",)),
+    ("+ system control-plane-traffic ingress acl acl-set[MGMT,ACL_IPV4] set-name = MGMT", ("lockout.filter",)),
     # Every access list and where one is applied, and VRFs.
-    ("+ acl acl-sets acl-set[MGMT,ACL_IPV4] config name = MGMT", ("lockout",)),
-    ("+ acl interfaces interface[Ethernet1] ingress-acl-sets ingress-acl-set[MGMT,ACL_IPV4] set-name = MGMT", ("lockout",)),
+    ("+ acl acl-sets acl-set[MGMT,ACL_IPV4] config name = MGMT", ("lockout.filter",)),
+    ("+ acl interfaces interface[Ethernet1] ingress-acl-sets ingress-acl-set[MGMT,ACL_IPV4] set-name = MGMT", ("lockout.filter",)),
     ("+ network-instances network-instance[MGMT] name = MGMT\n"
-     "+ network-instances network-instance[MGMT] config type = oc-ni-types:L3VRF", ("lockout",)),
-    ("+ network-instances network-instance[MGMT] interfaces interface[Ethernet1] id = Ethernet1", ("lockout",)),
-    ("- system config hostname = eos1\n+ system config hostname = other", ("other",)),
-    ("+ system ntp servers server[10.9.9.9] address = 10.9.9.9", ("other",)),
-    ("+ routing-policy defined-sets prefix-sets prefix-set[PS] name = PS", ("routing",)),
-    ("+ network-instances network-instance[default] protocols protocol[oc-pol-types:STATIC,STATIC] static-routes static[10.9.0.0/16] prefix = 10.9.0.0/16", ("routing",)),
+     "+ network-instances network-instance[MGMT] config type = oc-ni-types:L3VRF", ("lockout.mgmt",)),
+    ("+ network-instances network-instance[MGMT] interfaces interface[Ethernet1] id = Ethernet1", ("lockout.mgmt",)),
+    ("- system config hostname = eos1\n+ system config hostname = other", ("system.name",)),
+    ("+ system ntp servers server[10.9.9.9] address = 10.9.9.9", ("system.time",)),
+    ("+ routing-policy defined-sets prefix-sets prefix-set[PS] name = PS", ("routing.policy",)),
+    ("+ network-instances network-instance[default] protocols protocol[oc-pol-types:STATIC,STATIC] static-routes static[10.9.0.0/16] prefix = 10.9.0.0/16", ("routing.static",)),
     ("+ network-instances network-instance[default] protocols protocol[oc-pol-types:OSPF,1] name = 1", ("routing",)),
-    ("+ network-instances network-instance[default] vlans vlan[10] vlan-id = 10", ("other",)),
+    ("+ network-instances network-instance[default] vlans vlan[10] vlan-id = 10", ("interface.l2",)),
     ("+ interfaces interface[Loopback5] name = Loopback5", ("other",)),
     ("+ systemx = 1", ("other",)),
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),
@@ -94,11 +94,11 @@ def planned(router, text, diff):
     ("a line in a format this parser has never seen", ("other",)),
     ("", ()),
     # A key or a value is never read as part of the path.
-    ("+ interfaces interface[x\\] config description = y] config enabled = false", ("other",)),
-    ("+ interfaces interface[Management0.5] config description = x", ("lockout",)),
+    ("+ interfaces interface[x\\] config description = y] config enabled = false", ("interface.admin",)),
+    ("+ interfaces interface[Management0.5] config description = x", ("lockout.mgmt",)),
     ("+ interfaces interface[Ethernet1] config description extra = x", ("other",)),
     ("+ interfaces interface[Ethernet1] subinterfaces subinterface[0] config description = x", ("other",)),
-    ("+ system config hostname = x system ssh-server", ("other",)),
+    ("+ system config hostname = x system ssh-server", ("system.name",)),
     ("+ system config login-banner = acl acl-sets", ("other",)),
 ])
 def test_findings(diff, expected):
@@ -108,8 +108,8 @@ def test_findings(diff, expected):
 def test_management_interfaces_from_an_inventory():
     mgmt = ("Ethernet2",)
     for line, expected in (
-            ("+ interfaces interface[Ethernet2] config description = x", ("lockout",)),
-            ("+ interfaces interface[Ethernet2.7] config description = x", ("lockout",)),
+            ("+ interfaces interface[Ethernet2] config description = x", ("lockout.mgmt",)),
+            ("+ interfaces interface[Ethernet2.7] config description = x", ("lockout.mgmt",)),
             ("+ interfaces interface[Ethernet20] config description = x", ("description",)),
             ("+ interfaces interface[Management0] config description = x", ("description",))):
         assert EOS.findings(line, mgmt) == expected

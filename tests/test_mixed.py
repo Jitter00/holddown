@@ -59,7 +59,8 @@ def test_each_router_has_the_adapter_of_its_platform(tmp_path):
     assert junos.platform is adapters.get("junos_netconf").platform
     assert xe.server is junos.server is policy.server
     # The same text is a different change on each: every classifier reads its own paths.
-    assert xe.findings(JUNOS_DIFF) == ("other",) and junos.findings(JUNOS_DIFF) == ("lockout",)
+    assert xe.findings(JUNOS_DIFF) == ("other",)
+    assert junos.findings(JUNOS_DIFF) == ("lockout.access",)
     assert policy.label("xe1") == policy.label("vsrx1") == "production"
     assert policy.label("eos9") == "lab"
     assert policy.scope == "netconf_mcp"
@@ -220,7 +221,7 @@ def test_the_proxy_judges_each_router_by_its_own_platform(tmp_path):
         ("confirm_commit", {"router_name": "xe1"}),
         ("load_and_commit_config", {**xe, "router_name": "xe7", "dry_run": True}),
     ])
-    assert [plan.findings for plan in session.plans.values()] == [("lockout",)]
+    assert [plan.findings for plan in session.plans.values()] == [("lockout.access",)]
     # The Junos change, sent to the IOS XE router, is not a change IOS XE can be given.
     wrong = pol.decide(load(tmp_path), Session(), "load_and_commit_config",
                        {**junos, "router_name": "xe1", "dry_run": True})

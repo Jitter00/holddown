@@ -22,24 +22,58 @@ DEFAULT_MGMT = ("fxp0", "lo0", "em0", "me0", "vme")
 # filter, security zones, authentication, the management servers, and what runs commands
 # later (event policies, scripts). The management routing instance and the management
 # interfaces are told by their names, in findings().
+_IF = ("interfaces", "interface")
 FINDING_RULES = [
-    ("lockout", (
-        (frozenset(("firewall", "event-options", "access")),),
-        ("security", "zones"),
+    ("lockout.mgmt", (
         ("interfaces", "interface-range"),
+        ("system", frozenset(("management-instance", "backup-router", "inet6-backup-router"))),
+    )),
+    ("lockout.aaa", (
+        ("access",),
         ("system", frozenset((
-            "services", "login", "root-authentication", "authentication-order",
-            "radius-server", "tacplus-server", "radius-options", "tacplus-options",
-            "accounting", "management-instance", "backup-router", "inet6-backup-router",
-            "scripts", "ports", "password"))),
+            "login", "root-authentication", "authentication-order", "radius-server",
+            "tacplus-server", "radius-options", "tacplus-options", "accounting",
+            "password"))),
     )),
-    ("description", (("interfaces", "interface", "description", END),
-                     ("interfaces", "interface", "unit", "description", END))),
+    ("lockout.access", (("system", frozenset(("services", "ports"))), ("snmp",))),
+    ("lockout.filter", (("firewall",), ("security", "zones"))),
+    ("lockout.automation", (("event-options",), ("system", "scripts"))),
+    ("description", ((*_IF, "description", END), (*_IF, "unit", "description", END))),
+    ("interface.admin", ((*_IF, "disable", END), (*_IF, "unit", "disable", END))),
+    ("interface.address", ((*_IF, "unit", "family", frozenset(("inet", "inet6")),
+                            "address"),)),
+    ("interface.l2", (
+        ("vlans",),
+        (*_IF, frozenset(("vlan-tagging", "native-vlan-id", "aggregated-ether-options"))),
+        (*_IF, "ether-options", "ieee-802.3ad"),
+        (*_IF, "unit", "vlan-id"),
+        (*_IF, "unit", "family", "ethernet-switching"),
+    )),
+    ("interface.physical", (
+        (*_IF, frozenset(("mtu", "speed", "link-mode", "gigether-options", "ether-options"))),
+    )),
     ("bgp", (("protocols", "bgp"),)),
-    ("routing", (
-        (frozenset(("routing-options", "policy-options", "routing-instances")),),
-        ("protocols", frozenset(("ospf", "ospf3", "isis", "mpls", "ldp", "rsvp", "static"))),
-    )),
+    ("routing.static", (("routing-options", "static"), ("routing-options", "rib", "static"),
+                        ("protocols", "static"))),
+    ("routing.igp", (("protocols", frozenset(("ospf", "ospf3", "isis", "rip", "ripng"))),)),
+    ("routing.policy", (("policy-options",),)),
+    ("routing.mpls", (("protocols", frozenset(("mpls", "ldp", "rsvp"))),)),
+    ("routing.instance", (("routing-instances",),)),
+    ("routing", (("routing-options",),)),
+    ("system.time", (("system", frozenset(("ntp", "time-zone"))),)),
+    ("system.logging", (("system", "syslog"),)),
+    ("system.name", (("system", frozenset((
+        "host-name", "domain-name", "domain-search", "name-server"))),)),
+    ("system.discovery", (("protocols", "lldp"),)),
+]
+# SNMP that only reads: what it says about the router, where it sends traps, and a
+# community that is read-only (which a community is unless it says otherwise). Its clients
+# (the addresses allowed to ask), views, v3 users and a read-write community stay lockout.
+VALUE_RULES = [
+    ("system.snmp", ("snmp", frozenset(("location", "contact", "description", "name",
+                                        "trap-group", "trap-options"))), None),
+    ("system.snmp", ("snmp", "community", "name", END), None),
+    ("system.snmp", ("snmp", "community", "authorization", END), frozenset(("read-only",))),
 ]
 _INTERFACE = ("interfaces", "interface")
 _INSTANCE = ("routing-instances", "instance")
@@ -77,9 +111,13 @@ def findings(diff, mgmt=None):
             continue
         steps = _in_place(parsed[1])
         if management(parsed[1]):
-            found.add("lockout")
+            found.add("lockout.mgmt")
             continue
         path = tuple(name for name, _ in steps)
+        special = iosxe.by_value(path, parsed[2], VALUE_RULES)
+        if special:
+            found.add(special)
+            continue
         found.add(next((finding for finding, rules in FINDING_RULES
                         if any(matches(path, rule) for rule in rules)), "other"))
     return tuple(sorted(found))

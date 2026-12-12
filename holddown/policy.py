@@ -28,6 +28,7 @@ from . import inventory as inv
 from . import notify as nt
 from . import redact as rd
 from . import slack as sl
+from .adapters import FINDINGS, covers
 
 
 @dataclass(frozen=True)
@@ -332,6 +333,17 @@ def impact_problem(summary, affected):
             return (f"`{AFFECTED}` is a list of 1 to {AFFECTED_MAX} entries, each a line "
                     f"of plain text of {AFFECTED_ITEM_MAX} characters at most.")
     return ""
+
+
+def _findings(prod, key):
+    """A list of finding names from the production rules; an unknown name is refused, so a
+    misspelt one cannot leave a change allowed or a lockout undenied."""
+    names = prod.get(key) or []
+    unknown = sorted(set(names) - set(FINDINGS))
+    if unknown:
+        raise SystemExit(f"holddown: production: {key}: unknown finding(s) "
+                         f"{', '.join(unknown)}; known: {', '.join(FINDINGS)}")
+    return set(names)
 
 
 def _reason_rule(value, name="reason"):
@@ -742,8 +754,8 @@ def load(path=None):
         commit=tools["commit"],
         confirm=tools["confirm"],
         allow_prefixes=tuple(p.lower() for p in commands.get("allow_prefixes") or []),
-        deny_findings=set(prod.get("deny_findings") or []),
-        allow_findings=set(prod.get("allow_findings") or []),
+        deny_findings=_findings(prod, "deny_findings"),
+        allow_findings=_findings(prod, "allow_findings"),
         reason_required=_reason_rule(prod.get("reason")),
         evidence_required=_reason_rule(prod.get("evidence"), "evidence"),
         summary_required=_reason_rule(prod.get("summary"), "summary"),
@@ -1014,13 +1026,13 @@ def forecast(policy, router, findings, expected=None):
     if label != "production":
         return f"Holddown: {router} is {label}, so this change can be committed as it is."
     what = ", ".join(findings) or "no change found"
-    denied = sorted(set(findings) & policy.deny_findings)
+    denied = sorted([f for f in findings if covers(policy.deny_findings, f)])
     if denied:
         return (f"Holddown: a commit of this change will be refused. It could cut management "
                 f"access to {router} ({', '.join(denied)}): {NEXT_DENIED}")
     steps = (f"commit the identical change with {a.timer} (for example {a.timer_example}), "
              f"check the result with a show command, then call {policy.confirm}")
-    if set(findings) <= policy.allow_findings and not expected:
+    if all(covers(policy.allow_findings, f) for f in findings) and not expected:
         held = [THINGS[kind] for kind in policy.baseline if kind in a.baseline]
         watch = (f" Holddown reads the {', '.join(held)} of {router} before the commit and "
                  f"before the confirm: what is up now has to be up then. If this change is "
@@ -1198,7 +1210,7 @@ def _commit(policy, state, args):
                        f"(same {a.router} and {a.config} with {a.dry_run}=true), then commit.",
                        label, digest)
     found = plan.findings
-    denied = sorted(set(found) & policy.deny_findings)
+    denied = sorted([f for f in found if covers(policy.deny_findings, f)])
     if denied:
         return Verdict("deny", "deny-finding",
                        f"This change could cut management access to {router} "
@@ -1224,10 +1236,10 @@ def _commit(policy, state, args):
                        f"{router} is production, where a change may stay unconfirmed for "
                        f"{policy.max_timer // 60} minutes at most. Commit with {a.timer} of "
                        f"{longest} or less.", label, digest, found)
-    if set(found) <= policy.allow_findings and not plan.expected:
+    if all(covers(policy.allow_findings, f) for f in found) and not plan.expected:
         return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,
                        findings=found)
-    if set(found) <= policy.allow_findings:
+    if all(covers(policy.allow_findings, f) for f in found):
         return Verdict("ask", "approval-required",
                        f"{router} is production and this change says it takes something "
                        f"down ({'; '.join(expected_text(plan.expected))}): that always "
@@ -1271,7 +1283,8 @@ def set_label(policy, change_set):
 
 def set_denied(policy, change_set):
     """{router: findings} for the production members whose change is never allowed."""
-    found = {member["router"]: sorted(set(member["findings"]) & policy.deny_findings)
+    found = {member["router"]: sorted(f for f in member["findings"]
+                                      if covers(policy.deny_findings, f))
              for member in change_set.members if policy.label(member["router"]) == "production"}
     return {router: denied for router, denied in found.items() if denied}
 
@@ -1279,7 +1292,7 @@ def set_denied(policy, change_set):
 def set_needs_approval(policy, change_set):
     # A set that says it takes something down is always for a person to approve.
     return bool(change_set.expected) or any(policy.label(member["router"]) == "production"
-               and not set(member["findings"]) <= policy.allow_findings
+               and not all(covers(policy.allow_findings, f) for f in member["findings"])
                for member in change_set.members)
 
 
