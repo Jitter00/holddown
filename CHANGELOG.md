@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/Jitter00/holddown/compare/v0.28.0...v0.29.0) (2026-12-12)
+
+
+### Features
+
+* clearer approval requests, bold labels in Slack ([#62](https://github.com/Jitter00/holddown/issues/62)) ([542dfa9](https://github.com/Jitter00/holddown/commit/542dfa9eafec96b8830aa55dc2767ab6819aac00))
+
 ## [0.28.0](https://github.com/Jitter00/holddown/compare/v0.27.0...v0.28.0) (2026-12-12)
 
 
