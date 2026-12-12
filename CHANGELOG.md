@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.1](https://github.com/Jitter00/holddown/compare/v0.29.0...v0.29.1) (2026-12-12)
+
+
+### Bug fixes
+
+* show the request id once in a Slack approval message ([#64](https://github.com/Jitter00/holddown/issues/64)) ([542afc8](https://github.com/Jitter00/holddown/commit/542afc8638927ddc7e49685eaf9251353a04acbe))
+
 ## [0.29.0](https://github.com/Jitter00/holddown/compare/v0.28.0...v0.29.0) (2026-12-12)
 
 
