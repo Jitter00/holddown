@@ -90,9 +90,10 @@ def _neighbor(steps):
 
 
 def bgp_expect(diff):
-    """A neighbour in a VRF is not in `show bgp summary`, so nothing is expected of it."""
+    """A neighbour in a VRF is named with its VRF (fx.peer_key), as `show bgp vrf all
+    summary` is read."""
     touches = iosxe.neighbor_touches(diff, _neighbor)
-    return expectations(touches), False
+    return expectations(t[:3] for t in touches), False
 
 
 def _place(sign, steps, value, finding):
@@ -110,17 +111,18 @@ def _place(sign, steps, value, finding):
         found = _neighbor(steps)
         if found:
             between, peer, below = found
-            if between:                 # a VRF: not in the topology
-                return [fx.Effect(fx.UNKNOWN, "bgp vrf")]
             # The address families of a neighbour sit under it on IOS XR.
             family = bool(below) and below[0][0] == "address-families"
             if family:
                 below = below[2:] if len(below) > 2 else below
             return iosxe.bgp_place(sign, finding, ("af",) if family else (), peer, below,
-                                   area)
-        if names[3:] in ([], ["as"], ["as-number"]):
-            return fx.of_finding(sign, finding, role=fx.WHOLE, group="")
-        return fx.of_finding(sign, finding, group="", keyword=names[3] if len(names) > 3 else "")
+                                   area, vrf=iosxe.vrf_in(between))
+        vrf, rest = "", names[3:]
+        if rest[:2] == ["vrfs", "vrf"] and steps[4][1] is not None:
+            vrf, rest = steps[4][1], rest[2:]
+        if rest in ([], ["as"], ["as-number"]):
+            return fx.of_finding(sign, finding, role=fx.WHOLE, group="", vrf=vrf)
+        return fx.of_finding(sign, finding, group="", keyword=rest[0] if rest else "", vrf=vrf)
     return fx.of_finding(sign, finding, area=area,
                          keyword=names[1] if len(names) > 1 else "")
 
@@ -173,6 +175,7 @@ PLATFORM = dataclasses.replace(
     findings=findings,
     effects=effects,
     bgp_command="show bgp summary",
+    bgp_vrf_command=lambda vrf: f"show bgp vrf {vrf} summary",
     baseline=BASELINE,
     ping=ping,
     route=(lambda prefix: f"show route {prefix}", cisco_route),

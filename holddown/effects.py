@@ -43,10 +43,19 @@ class Effect:
     kind: str
     target: str = ""      # neighbour address, interface, group, area of the configuration
     what: str = ""        # the keyword that changed
+    vrf: str = ""         # a session's or group's VRF; "" for the default
 
     def __post_init__(self):
         if self.kind not in KINDS:
             raise ValueError(f"unknown effect kind '{self.kind}'")
+
+
+def peer_key(address, vrf=""):
+    """How a BGP neighbour is named in what a router shows (its state), in what a change
+    expects of it and in what an agent or a change file names: its address, and
+    `@VRF` after it where the VRF is not the default (10.9.9.2@CUST). One word, so that
+    `expected_down` can name it."""
+    return f"{address}@{vrf}" if vrf and vrf != "default" else str(address)
 
 
 def settle(effects):
@@ -59,20 +68,22 @@ def settle(effects):
     for kind_down, kind_up, kind_reset in ((SESSION_DOWN, SESSION_UP, SESSION_RESET),
                                            (GROUP_DOWN, GROUP_UP, GROUP_RESET)):
         for e in [e for e in found if e.kind == kind_down and not e.what]:
-            again = Effect(kind_up, e.target)
+            again = Effect(kind_up, e.target, vrf=e.vrf)
             if again in found:
                 found -= {e, again}
-                found.add(Effect(kind_reset, e.target))
-    down = {(e.kind.split(".")[0], e.target) for e in found
-            if e.kind in (SESSION_DOWN, LINK_DOWN, GROUP_DOWN)}
+                found.add(Effect(kind_reset, e.target, vrf=e.vrf))
+
+    def key(e):
+        return (e.kind.split(".")[0], e.target, e.vrf)
+
+    down = {key(e) for e in found if e.kind in (SESSION_DOWN, LINK_DOWN, GROUP_DOWN)}
     gone = {e for e in found
             if e.kind in (SESSION_RESET, SESSION_UP, LINK_DISRUPTED, LINK_UP, GROUP_RESET,
                           GROUP_UP)
-            and (e.kind.split(".")[0], e.target) in down}
+            and key(e) in down}
     # A session or group that comes up is new: what is set inside it resets nothing.
-    up = {(e.kind.split(".")[0], e.target) for e in found if e.kind in (SESSION_UP, GROUP_UP)}
-    gone |= {e for e in found if e.kind in (SESSION_RESET, GROUP_RESET)
-             and (e.kind.split(".")[0], e.target) in up}
+    up = {key(e) for e in found if e.kind in (SESSION_UP, GROUP_UP)}
+    gone |= {e for e in found if e.kind in (SESSION_RESET, GROUP_RESET) and key(e) in up}
     return tuple(sorted(found - gone))
 
 
@@ -85,11 +96,13 @@ WHOLE, SHUT, QUIET_SETTING, POLICY, ADDRESS, SETTING = (
 
 
 def of_finding(sign, finding, *, role=SETTING, interface=None, neighbor=None, group=None,
-               keyword="", area=""):
+               keyword="", area="", vrf=""):
     """The effects of one changed line, for a platform that has found its finding and
     what it is under: an interface name, a BGP neighbour address, or a BGP group ("" for
-    BGP as a whole). The vendor-neutral part of reading a diff; `area` names what an
-    UNKNOWN or MANAGEMENT effect is about."""
+    BGP as a whole), and the VRF a neighbour or group is in ("" or "default" for the
+    default). The vendor-neutral part of reading a diff; `area` names what an UNKNOWN or
+    MANAGEMENT effect is about."""
+    vrf = "" if vrf == "default" else vrf or ""
     if finding.startswith("lockout"):
         if finding == "lockout.filter":         # a filter can also stop transit traffic
             return [Effect(MANAGEMENT, area, finding), Effect(UNKNOWN, area)]
@@ -102,15 +115,16 @@ def of_finding(sign, finding, *, role=SETTING, interface=None, neighbor=None, gr
         if role == WHOLE:
             if neighbor is None and sign == "+":
                 return []                       # a new group: its neighbours say what starts
-            return [Effect(down if sign == "-" else up, target)]
+            return [Effect(down if sign == "-" else up, target, vrf=vrf)]
         if role == SHUT:
             return [Effect(down if sign == "+" else up, target, "" if sign == "+" else
-                           "shutdown")]
+                           "shutdown", vrf)]
         if role == QUIET_SETTING:
             return [Effect(NONE, "bgp", keyword)]
         if role == POLICY:
-            return [Effect(ROUTING, f"bgp {target}".strip(), keyword)]
-        return [Effect(reset, target, keyword)]
+            where = f"bgp {target}".strip() + (f" vrf {vrf}" if vrf else "")
+            return [Effect(ROUTING, where, keyword)]
+        return [Effect(reset, target, keyword, vrf)]
     if interface is not None:
         if finding == "description":
             return [Effect(NONE, "interface", "description")]

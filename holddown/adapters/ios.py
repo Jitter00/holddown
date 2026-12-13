@@ -158,6 +158,15 @@ SHUTDOWN = re.compile(rf"^{kw('shutdown', 2)}(?: |$)", re.I)
 REMOTE_AS = re.compile(rf"^{kw('remote-as', 2)}(?: |$)", re.I)
 ACTIVATE = re.compile(rf"^{kw('activate', 2)}(?: |$)", re.I)
 BGP = re.compile(rf"^{kw('router', 3)} {kw('bgp', 2)}(?: |$)", re.I)
+# A VRF's address family under `router bgp`: its neighbours are the VRF's sessions.
+VRF_FAMILY = re.compile(rf"^{kw('address-family', 3)} ipv[46](?: \S+)? {kw('vrf', 2)} (\S+)$",
+                        re.I)
+
+
+def _vrf(parts):
+    """The VRF a BGP line is in, from its address family; "" for the default."""
+    found = VRF_FAMILY.match(parts[1]) if len(parts) > 2 else None
+    return found.group(1) if found else ""
 
 
 def bgp_expect(diff):
@@ -176,14 +185,16 @@ def bgp_expect(diff):
             wide = wide or (len(parts) == 1 and sign == "-")
             continue
         peer, what = neighbor.group(1), neighbor.group(2) or ""
+        vrf = _vrf(parts)
         if not ADDRESS.match(peer):
             wide = True
-        elif len(parts) > 2 or ACTIVATE.match(what):
+        elif (len(parts) > 2 and not vrf) or ACTIVATE.match(what):
             touches.append((peer, sign, "any"))     # one address family of the session
         else:
+            # In a VRF's address family the neighbour is the session itself.
             kind = ("shutdown" if SHUTDOWN.match(what) else
                     "self" if REMOTE_AS.match(what) or not what else "other")
-            touches.append((peer, sign, kind))
+            touches.append((fx.peer_key(peer, vrf), sign, kind))
     return expectations(touches), wide
 
 
@@ -235,11 +246,16 @@ def _line_effects(sign, parts, named):
         neighbor = NEIGHBOR.match(parts[-1])
         if not neighbor:
             word = parts[-1].split()[0].lower() if parts[-1].split() else ""
+            family = VRF_FAMILY.match(parts[1]) if len(parts) == 2 else None
+            if family:                  # a VRF's BGP as a whole
+                return fx.of_finding(sign, "bgp", role=fx.WHOLE, group="",
+                                     vrf=family.group(1))
             if len(parts) == 2 and word == "address-family":
                 return fx.of_finding(sign, "routing.policy", keyword="address-family")
-            return fx.of_finding(sign, "bgp", group="", keyword=word)
+            return fx.of_finding(sign, "bgp", group="", keyword=word, vrf=_vrf(parts))
         peer, what = neighbor.group(1), (neighbor.group(2) or "").split()
-        role = neighbor_role(what[0] if what else "", in_family=len(parts) > 2)
+        vrf = _vrf(parts)
+        role = neighbor_role(what[0] if what else "", in_family=len(parts) > 2 and not vrf)
         keyword = what[0].lower() if what else ""
         if role == fx.WHOLE and sign == "+":
             # The change list shows the remote-as added, not the one it replaces: a
@@ -248,8 +264,8 @@ def _line_effects(sign, parts, named):
             role, keyword = fx.SETTING, "remote-as"
         if not ADDRESS.match(peer):
             return fx.of_finding(sign, "bgp", role=role if role != fx.WHOLE else fx.SETTING,
-                                 group=peer, keyword=keyword)
-        return fx.of_finding(sign, "bgp", role=role, neighbor=peer, keyword=keyword)
+                                 group=peer, keyword=keyword, vrf=vrf)
+        return fx.of_finding(sign, "bgp", role=role, neighbor=peer, keyword=keyword, vrf=vrf)
     return fx.of_finding(sign, finding, area=area,
                          keyword=parts[0].split()[1] if len(parts[0].split()) > 1 else "")
 
@@ -378,6 +394,7 @@ PLATFORM = Platform(
     name="ios",
     dry_run_ok="Dry run: changes worked out",
     bgp_command="show ip bgp summary",
+    bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     ping=ping,
     route=ROUTE,

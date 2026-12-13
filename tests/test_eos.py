@@ -123,8 +123,8 @@ def test_management_interfaces_from_an_inventory():
     (f"- {PEER} config peer-as = 65002\n+ {PEER} config peer-as = 65009", {"10.0.4.2": "up"}, False),
     (f"+ {PEER} config description = x", {"10.0.4.2": "any"}, False),
     (f"+ {PEER} timers config hold-time = 9", {"10.0.4.2": "up"}, False),
-    # A neighbour in a VRF is not in the summary; a peer group reaches sessions not named.
-    (BGP_DIFF.replace("[default]", "[RED]"), {"10.0.4.2": "any"}, False),
+    # A neighbour in a VRF is named with it; a peer group reaches sessions not named.
+    (BGP_DIFF.replace("[default]", "[RED]"), {"10.0.4.2@RED": "down"}, False),
     (GROUP, {}, True),
     (DESC_DIFF, {}, False),
     # A value that reads like a neighbour's path is a value.

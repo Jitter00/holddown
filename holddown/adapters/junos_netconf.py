@@ -24,6 +24,7 @@ DEFAULT_MGMT = ("fxp0", "lo0", "em0", "me0", "vme")
 # later (event policies, scripts). The management routing instance and the management
 # interfaces are told by their names, in findings().
 _IF = ("interfaces", "interface")
+_INSTANCE = ("routing-instances", "instance")
 FINDING_RULES = [
     ("lockout.mgmt", (
         ("interfaces", "interface-range"),
@@ -53,7 +54,7 @@ FINDING_RULES = [
     ("interface.physical", (
         (*_IF, frozenset(("mtu", "speed", "link-mode", "gigether-options", "ether-options"))),
     )),
-    ("bgp", (("protocols", "bgp"),)),
+    ("bgp", (("protocols", "bgp"), (*_INSTANCE, "protocols", "bgp"))),
     ("routing.static", (("routing-options", "static"), ("routing-options", "rib", "static"),
                         ("protocols", "static"))),
     ("routing.igp", (("protocols", frozenset(("ospf", "ospf3", "isis", "rip", "ripng"))),)),
@@ -77,7 +78,6 @@ VALUE_RULES = [
     ("system.snmp", ("snmp", "community", "authorization", END), frozenset(("read-only",))),
 ]
 _INTERFACE = ("interfaces", "interface")
-_INSTANCE = ("routing-instances", "instance")
 
 
 def _in_place(steps):
@@ -178,7 +178,9 @@ def bgp_expect(diff):
         if parsed is None:
             continue
         sign, steps, _ = parsed
-        names = [name for name, _ in steps]
+        names, vrf = [name for name, _ in steps], ""
+        if tuple(names[:2]) == _INSTANCE and steps[1][1] is not None:
+            vrf, steps, names = steps[1][1], steps[2:], names[2:]
         if names[:1] != ["protocols"]:
             continue
         if names in (["protocols", "inactive"], ["protocols", "bgp", "inactive"],
@@ -200,7 +202,7 @@ def bgp_expect(diff):
         kind = ("self" if what in ("", "name") else
                 "shutdown" if what in ("shutdown", "inactive") and len(names) == at + 2
                 else "other")
-        touches.append((steps[at][1], sign, kind))
+        touches.append((fx.peer_key(steps[at][1], vrf), sign, kind))
     return expectations(touches), wide
 
 
@@ -214,6 +216,7 @@ PLATFORM = dataclasses.replace(
     # the junos adapter saw up to 109.
     rollback_grace=75,
     bgp_command="show bgp summary",
+    bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=junos.bgp_states,
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,

@@ -497,7 +497,7 @@ def _devices(listed, server, default):
 
 def sessions(listed, where):
     """{router: [neighbour addresses]} from a `router: [addresses]` section of a policy
-    or change file; ValueError when it is not one."""
+    or change file; ValueError when it is not one. A neighbour in a VRF is address@VRF."""
     if listed is None:
         return {}
     if not isinstance(listed, dict):
@@ -506,8 +506,9 @@ def sessions(listed, where):
     for router, peers in listed.items():
         peers = [peers] if isinstance(peers, str) else peers
         if not isinstance(peers, list) or not peers or not all(
-                isinstance(peer, str) and adapters.ADDRESS.match(peer) for peer in peers):
-            raise ValueError(f"{where}: {router} takes a list of BGP neighbour addresses")
+                isinstance(peer, str) and adapters.is_peer(peer) for peer in peers):
+            raise ValueError(f"{where}: {router} takes a list of BGP neighbour addresses "
+                             f"(address@VRF in a VRF)")
         found[str(router)] = list(dict.fromkeys(peers))
     return found
 

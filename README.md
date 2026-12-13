@@ -1017,11 +1017,12 @@ How it is worked out:
    SNMP, syslog, names, descriptions). Every platform reads effects: Junos, IOS, IOS XE,
    IOS XR, EOS and SR Linux. Where a platform's diff shows a peer AS added without the
    one it replaces (IOS, SR Linux), that reads as a session that flaps, never as a new
-   one. A neighbour in a VRF or a network instance other than the default is "impact not
-   determined": the topology has no VRFs.
+   one. A neighbour in a VRF (a routing instance on Junos, a network instance on SR
+   Linux and EOS) is read with its VRF, on every platform.
 2. **The effects are placed on a topology**: a directly connected session on the link its
    neighbour's subnet is on, an iBGP or multihop session on the router whose loopback is
-   its neighbour.
+   its neighbour. A session in a VRF is looked for on that VRF's interfaces and loopbacks
+   only.
 3. **What is lost is judged by what still connects**: with the link gone, can the two
    sites (or, within one site, the two routers) still reach each other? A readdressed link
    whose far end is not readdressed in the same change set stops carrying traffic.
@@ -1076,10 +1077,39 @@ links between them:
         b: vsrx2:ge-0/0/0
         circuit: AMS-LON-01        # optional
 
+A router's VRFs say which of its interfaces and loopbacks are not in the default VRF;
+whatever no VRF lists is in the default:
+
+    devices:
+      vsrx1:
+        interfaces:
+          ge-0/0/0: [10.0.1.1/30]
+          ge-0/0/1: [10.0.9.1/30]
+        vrfs:
+          CUST:
+            interfaces: [ge-0/0/1]     # a unit is in its port's VRF unless listed itself
+            loopbacks: [10.255.9.1]
+
+A BGP neighbour in CUST is then placed on CUST's interfaces and loopbacks, so two VRFs may
+use the same addresses. A link is physical and carries every VRF: it is listed once, under
+`links`. Holddown also reads the BGP sessions of each VRF a router has in the topology,
+one show command per VRF (`show bgp summary instance CUST` on Junos, `show ip bgp vpnv4
+vrf CUST summary` on IOS and IOS XE, `show bgp vrf CUST summary` on IOS XR, `show ip bgp
+summary vrf CUST` on EOS; SR Linux shows every network instance at once). In what a router
+shows, in `established`, in a change file and in `expected_down`, a neighbour in a VRF is
+`address@VRF`: `10.0.9.2@CUST`.
+
 Limits, so that nobody reads more into the words than is there:
 
-- **"Another path" means another link in the topology file**, not that the IGP uses it,
-  nor that routes for the same destinations arrive over it.
+- **"Another path" means another link in the topology file**, whatever VRF it is in, not
+  that the IGP uses it, nor that routes for the same destinations arrive over it.
+- **A neighbour in a VRF the topology does not give its router** is "impact not
+  determined", and its session is not read (except on SR Linux, which shows them all): a
+  change to it is not held to anything.
+- **On Junos, `show bgp summary` lists the peers of every routing instance** under their
+  bare addresses, so a neighbour in a VRF is also seen there as if it were in the default.
+  Where a VRF peer has the same address as a default one, the default's state may be
+  read wrong.
 - **An iBGP or multihop session that flaps is "impact not determined"** unless the change
   also cuts its two routers off: which routes it carries is not modelled.
 - **A whole BGP group is "impact not determined"**: the topology does not list a group's
