@@ -343,8 +343,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       Done 2026-12-13, each with approve, four_eyes or deny. Not run on a lab yet.
 - [x] The topology from NetBox and Nautobot: interfaces, cables, circuit terminations, IP
       addresses, sites. Done 2026-12-13: read against the sot VM's NetBox 4.7 and
-      Nautobot 2.4 (devices, sites, addresses; neither holds cables yet, so links were
-      tested only on stand-in data). Not run through the proxy on the bastion.
+      Nautobot 2.4, with the five lab links cabled there (one through a circuit). NetBox
+      was read through its REST API with the same fields, not through netbox-mcp-server;
+      not run through the proxy on the bastion.
 - [x] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux). Dry-run on
       every lab on 2026-12-13.
 - [x] The routers' own IGP neighbours next to the file, so that "another path" means one
