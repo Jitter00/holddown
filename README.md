@@ -1156,6 +1156,64 @@ Limits, so that nobody reads more into the words than is there:
   impact where it is down now, and is said to be an edge port, whose hosts or customers
   are not in the topology, where it is up with no adjacency.
 
+### The topology from NetBox or Nautobot
+
+With an `inventory` section, the topology can be read from the same source of truth, each
+time the inventory is read:
+
+    topology:
+      source: inventory
+      file: topology.yaml     # optional: what the source of truth does not hold
+
+What is read:
+- **Sites:** each device's site (its location on Nautobot).
+- **Links:** an interface's cable to another device's interface, followed through a
+  circuit where the cable ends on one, and named by the circuit's ID.
+- **Addresses:** each interface's addresses from IPAM. One with the `loopback` role, or on
+  an interface named like a loopback, is a loopback.
+- **VRFs:** an interface's own VRF. An address's VRF in IPAM is not used: it is often an
+  address space kept for bookkeeping, not a VRF on the router.
+
+Management interfaces (`mgmt_only`) are left out. A loopback that two devices share in one
+VRF (lab pairs that reuse addresses) cannot tell them apart, so it is left out for both.
+From the file, a device the source of truth does not have, and links between devices it
+does not link, are added.
+
+Until the first read, the topology is what the file holds, or nothing. A read that fails
+keeps the topology last read (`topology-unavailable` in the audit log); a missing link
+makes the analysis "impact not determined", never "no impact". `topology-loaded` logs how
+many routers and links each read found.
+
+### Policy rules on the analysis
+
+The analysis can decide what a production change meets, as findings of its own:
+
+- **`no_redundant_path`**: the verdict is "Service impacting: no redundant path".
+- **`impact_unknown`**: the verdict is "Impact not determined".
+- **`impact_undeclared`**: a line of the analysis that says something is lost, or cannot
+  be told, names routers, circuits or addresses of which the agent's `affected` mentions
+  none. An agent is shown the analysis in the answer to its dry run, so it can name them.
+
+Each can be given one action under `production`:
+
+    production:
+      impact:
+        no_redundant_path: four_eyes
+        impact_unknown: approve
+        impact_undeclared: deny
+
+- **`approve`**: a human approval, even for a change whose findings are all in
+  `allow_findings`.
+- **`four_eyes`**: an approval by someone other than the person the agent works for, for
+  this request, whether or not `approvals: four_eyes` is on. The proxy then has to be
+  started with `--user NAME`.
+- **`deny`**: refused. Refused for `impact_undeclared` alone, the agent is told to dry-run
+  again with an `affected` that names what Holddown found.
+
+A finding with no action changes nothing. The same rules hold a change set, judged on the
+analysis of the whole set. The findings are listed with the change's own in the approval
+request and the audit log.
+
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same

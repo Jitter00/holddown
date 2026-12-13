@@ -87,7 +87,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             # name: from here on it is that approver's answer, or nobody's.
             signer = slack.answered_by(policy.slack, signing.verify(
                 policy.allowed_signers, msg, record.get("signature")), behalf)
-            solo = policy.four_eyes and pol.same_person(session.user, signer)
+            solo = ((policy.four_eyes or verdict.four_eyes)
+                    and pol.same_person(session.user, signer))
             if signer is None:
                 st.audit("approval-rejected", request=request.id, hash=short,
                          router=plan.router, note="no valid signature from an allowed signer")
@@ -129,7 +130,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
             "label": verdict.label, "findings": list(verdict.findings),
-            "requester": session.user, "four_eyes": policy.four_eyes,
+            "requester": session.user, "four_eyes": policy.four_eyes or verdict.four_eyes,
             "timer_seconds": timer,
             # What an approver is shown and signs, and Slack with them: without the
             # secrets in it. The agent's own text is the change the hash is of.
@@ -148,7 +149,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"reason": plan.reason} if plan.reason else {}),
             **({"summary": plan.summary} if plan.summary else {}),
             **({"change": change["name"]} if change else {})))
-    who = ("Ask the human to have another approver" if policy.four_eyes
+    who = ("Ask the human to have another approver" if policy.four_eyes or verdict.four_eyes
            else "Ask the human to")
     where = ("answer it in Slack or run" if policy.slack else "run")
     return result("deny", "approval-required",
@@ -171,11 +172,7 @@ def _set_gate(verdict, session, policy, timer):
                     reason=change_set.reason, evidence=change_set.evidence,
                     note=change_set.note, summary=change_set.summary,
                     affected=change_set.affected, expected=change_set.expected,
-                    impact=impact_of(policy, [(m["router"], m["diff"])
-                                              for m in change_set.members],
-                                     {m["router"]: m["state"][m["router"]]
-                                      for m in change_set.members
-                                      if m.get("state", {}).get(m["router"])}))
+                    impact=pol.set_impact(policy, change_set))
     on_file = pol.read_change(policy, change_set.change)[0] if change_set.change else None
     request = ({"name": change_set.change, "summary": (on_file or {}).get("summary", "")}
                if change_set.change else None)
@@ -189,14 +186,8 @@ def _set_gate(verdict, session, policy, timer):
 MOST_PEERS = 16
 
 def impact_of(policy, changes, state=None):
-    """Holddown's impact analysis of [(router, diff)], from the routers' own diffs and
-    what they showed at the dry run, in the form an approval record keeps and an approver
-    signs."""
-    found = []
-    for router, diff in changes:
-        a = policy.adapter_for(router)
-        found.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
-    return impact.analyse(policy.topology, found, state).record()
+    """See policy.impact_record."""
+    return pol.impact_record(policy, changes, state)
 
 
 def _in_set(value):
@@ -320,6 +311,14 @@ async def refresh_inventory(policy, source):
     else:
         st.audit("inventory-unavailable", source=inventory.settings.get("source"),
                  note=inventory.error)
+    if inventory.wants_topology:
+        if inventory.topology_error:
+            st.audit("topology-unavailable", source=inventory.settings.get("source"),
+                     note=inventory.topology_error)
+        else:
+            policy.topology = inventory.topology
+            st.audit("topology-loaded", source=inventory.settings.get("source"),
+                     routers=len(policy.topology.sites), links=len(policy.topology.links))
 
 
 def build(upstream, policy, session, source=None):
@@ -2015,7 +2014,8 @@ def build(upstream, policy, session, source=None):
                                      router=router, note="dry-run by itself")
                     content.append(types.TextContent(
                         type="text", text=pol.forecast(policy, router, plan.findings,
-                                                        plan.expected)))
+                                                        plan.expected, plan.impact,
+                                                        plan.affected)))
             elif not args.get(a.dry_run) and text.startswith(a.commit_ok):
                 plan, differs = session.plans.pop(digest, None), ""
                 if plan is not None:
@@ -2142,6 +2142,10 @@ async def run(user=""):
     if policy.four_eyes and not user:
         raise SystemExit("holddown: this policy has four_eyes, so the proxy has to be told "
                          "who the agent works for: holddown proxy --user NAME")
+    if pol.FOUR_EYES in policy.impact_rules.values() and not user:
+        raise SystemExit("holddown: this policy's production: impact asks for four_eyes, so "
+                         "the proxy has to be told who the agent works for: holddown proxy "
+                         "--user NAME")
     if user:
         st.context["user"] = user
     params, expand = upstream_command(policy)

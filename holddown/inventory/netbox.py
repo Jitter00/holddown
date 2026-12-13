@@ -54,3 +54,51 @@ async def fetch(client, settings, environment=None):
         label = production(said.pop()) if len(said) == 1 else "production"
         facts[name] = Facts(label, tuple(sorted(mgmt.get(name, ()))))
     return facts
+
+
+def _role(value):
+    """An IP address's role from NetBox: a choice ({"value": "loopback"}) or a word."""
+    if isinstance(value, dict):
+        value = value.get("value") or value.get("label")
+    return str(value or "").lower()
+
+
+def _name(value):
+    return (value or {}).get("name") if isinstance(value, dict) else None
+
+
+async def topology(client, settings, environment=None):
+    """The topology structure (holddown.topology.parse) from NetBox: each device's site,
+    the addresses of its interfaces (IPAM), the VRF of an interface, and its links: a
+    cable to another device's interface, or through a circuit, named by the circuit's
+    ID. Management interfaces are left out."""
+    from ..topology import Port, from_source
+    devices = await _all(client, "dcim.device", {}, ["name", "site"])
+    interfaces = await _all(client, "dcim.interface", {"mgmt_only": False}, [
+        "id", "name", "device", "vrf", "connected_endpoints", "connected_endpoints_type",
+        "link_peers", "link_peers_type"])
+    addresses = await _all(client, "ipam.ipaddress", {"assigned_object_type": "dcim.interface"},
+                           ["address", "role", "assigned_object_id"])
+    sites = {d["name"]: _name(d.get("site")) or "" for d in devices if d.get("name")}
+    held = {}
+    for one in addresses:
+        held.setdefault(one.get("assigned_object_id"), []).append(
+            (one["address"], "loopback" if _role(one.get("role")) == "loopback" else ""))
+    ports, links = [], []
+    for port in interfaces:
+        device = _name(port.get("device"))
+        if not device or not port.get("name"):
+            continue
+        ports.append(Port(device, port["name"], tuple(held.get(port.get("id"), ())),
+                          _name(port.get("vrf")) or ""))
+        if port.get("connected_endpoints_type") != "dcim.interface":
+            continue
+        circuit = ""
+        if port.get("link_peers_type") == "circuits.circuittermination":
+            circuit = next((str((peer.get("circuit") or {}).get("cid") or "")
+                            for peer in port.get("link_peers") or ()), "")
+        for far in port.get("connected_endpoints") or ():
+            there = _name(far.get("device"))
+            if there and far.get("name"):
+                links.append((device, port["name"], there, far["name"], circuit))
+    return from_source(sites, ports, links)

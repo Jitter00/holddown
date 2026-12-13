@@ -1,8 +1,8 @@
 """Topology: the links between routers, so that Holddown can say what a change does to the
 network and not only which parts of a configuration it touches.
 
-A topology is read from a file every policy names (`topology: {file: topology.yaml}`); NetBox
-and Nautobot come later and fill in the same model.
+A topology is read from a file every policy names (`topology: {file: topology.yaml}`), or
+from NetBox or Nautobot with the inventory (`source: inventory`, see from_source).
 
     devices:
       vsrx1:
@@ -272,6 +272,104 @@ def _loopbacks(loopbacks, name, vrf, listed):
         loopbacks[key] = name
 
 
+LOOPBACK_NAME = re.compile(r"^(?:lo\d*|Loopback\d+|loopback\d*|system\d*)(?:\.\d+)?$", re.I)
+
+
+@dataclass(frozen=True)
+class Port:
+    """An interface as a source of truth holds it, for from_source(). Management
+    interfaces are left out by the reader."""
+    device: str
+    name: str
+    addresses: tuple = ()          # (address with length, role): role "loopback" or ""
+    vrf: str = ""                  # the VRF the interface itself is in, where it has one
+
+
+def from_source(sites, ports, links):
+    """The YAML structure of a topology (see parse) from a source of truth: `sites` is
+    {device: site}, `ports` [Port], `links` [(device, interface, device, interface,
+    circuit)]. An address with the loopback role, or on an interface named like a
+    loopback, is a loopback, in the VRF of its interface. Only an interface's own VRF
+    places it: a VRF on an address in IPAM is often an address space kept for
+    bookkeeping, not one on the router. A loopback that two devices share in one VRF
+    (lab pairs that reuse addresses) cannot tell them apart, so it is left out for
+    both. Links whose ends are not among the devices are left out, and each pair is
+    listed once."""
+    devices = {name: {"site": site or "", "interfaces": {}, "loopbacks": [], "vrfs": {}}
+               for name, site in sites.items()}
+    owners = {}
+    for port in ports:
+        if port.device not in devices:
+            continue
+        vrf = "" if port.vrf in (None, "", "default", "Global") else str(port.vrf)
+        if vrf and not VRF_NAME.match(vrf):
+            continue                    # a name the parser refuses: not placed at all
+        for address, role in port.addresses:
+            if role == "loopback" or LOOPBACK_NAME.match(port.name):
+                ip = str(address).split("/")[0]
+                owners.setdefault((vrf, ip), set()).add(port.device)
+    shared = {key for key, names in owners.items() if len(names) > 1}
+    for port in ports:
+        device = devices.get(port.device)
+        vrf = "" if port.vrf in (None, "", "default", "Global") else str(port.vrf)
+        if device is None or (vrf and not VRF_NAME.match(vrf)):
+            continue
+        inside = device["vrfs"].setdefault(vrf, {"interfaces": [], "loopbacks": []}) \
+            if vrf else None
+        for address, role in port.addresses:
+            if role == "loopback" or LOOPBACK_NAME.match(port.name):
+                if (vrf, str(address).split("/")[0]) not in shared:
+                    (inside or device)["loopbacks"].append(str(address))
+                continue
+            device["interfaces"].setdefault(port.name, []).append(str(address))
+            if inside is not None and port.name not in inside["interfaces"]:
+                inside["interfaces"].append(port.name)
+    for device in devices.values():
+        device["vrfs"] = {vrf: inside for vrf, inside in device["vrfs"].items()
+                          if inside["interfaces"] or inside["loopbacks"]}
+    seen, listed = set(), []
+    for one, here, two, there, circuit in links:
+        if one not in devices or two not in devices or one == two:
+            continue
+        key = frozenset(((one, here), (two, there)))
+        if key in seen:
+            continue
+        seen.add(key)
+        listed.append({"a": f"{one}:{here}", "b": f"{two}:{there}",
+                       **({"circuit": circuit} if circuit else {})})
+    return {"devices": devices, "links": sorted(listed, key=lambda link: (link["a"], link["b"]))}
+
+
+def merge(primary, extra):
+    """A topology structure with what a file adds to a source of truth: a device the
+    source does not have, and links between devices it does not link."""
+    if not extra:
+        return primary
+    devices = dict(primary.get("devices") or {})
+    for name, said in (extra.get("devices") or {}).items():
+        devices.setdefault(str(name), said)
+    have = {frozenset((str(link["a"]), str(link["b"]))) for link in primary.get("links") or ()}
+    links = list(primary.get("links") or ())
+    links += [link for link in extra.get("links") or ()
+              if frozenset((str(link.get("a")), str(link.get("b")))) not in have]
+    return {"devices": devices, "links": links}
+
+
+def read_file(settings, base=None):
+    """The YAML structure of the file a topology section names, or {} without one."""
+    if not settings.get("file"):
+        return {}
+    path = Path(settings["file"]).expanduser()
+    if not path.is_absolute() and base is not None:
+        path = Path(base) / path
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+        parse(raw)
+        return raw
+    except (OSError, yaml.YAMLError, ValueError) as error:
+        raise SystemExit(f"holddown: {path}: {error}") from None
+
+
 def load(settings, base=None):
     """The topology a policy's `topology` section names. Every policy names one: without it
     no change's impact on the network can be judged."""
@@ -279,8 +377,13 @@ def load(settings, base=None):
         raise SystemExit("holddown: the policy names no topology. Add `topology: {file: "
                          "topology.yaml}` and list the routers and links there: without one "
                          "Holddown cannot say what a change does to the network")
+    if isinstance(settings, dict) and settings.get("source") == "inventory":
+        # Filled in from the source of truth when the inventory is read (see
+        # policy.load): until then, what the file holds, or nothing.
+        return parse(read_file(settings, base))
     if not isinstance(settings, dict) or not settings.get("file"):
-        raise SystemExit("holddown: topology: `file:` names a topology YAML file")
+        raise SystemExit("holddown: topology: `file:` names a topology YAML file, or "
+                         "`source: inventory` reads it from the policy's inventory")
     path = Path(settings["file"]).expanduser()
     if not path.is_absolute() and base is not None:
         path = Path(base) / path

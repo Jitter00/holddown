@@ -42,6 +42,7 @@ class Verdict:
     request: str = ""             # the approval request that let it through, and who
     approver: str = ""            # signed it
     change_set: str = ""          # the hash of the change set the call is part of, if any
+    four_eyes: bool = False       # this request needs an approver who is not the requester
 
 
 @dataclass
@@ -61,6 +62,9 @@ class Policy:
     approval_ttl: int = 900       # seconds an approval request stays open
     approval_wait: int = 50       # seconds one call of the wait tool holds on
     four_eyes: bool = False       # the requester may not approve their own change
+    # What the impact analysis makes a production change meet: {finding: action}, the
+    # findings of IMPACT_FINDINGS and the actions of IMPACT_ACTIONS. Absent: nothing.
+    impact_rules: dict = field(default_factory=dict)
     break_glass: bool = False     # ... unless they say why, and that is logged
     max_timer: int = 900          # longest rollback timer on a production router, seconds
     plan_ttl: int = 3600          # seconds a dry run stays good for its commit
@@ -334,6 +338,69 @@ def impact_problem(summary, affected):
             return (f"`{AFFECTED}` is a list of 1 to {AFFECTED_MAX} entries, each a line "
                     f"of plain text of {AFFECTED_ITEM_MAX} characters at most.")
     return ""
+
+
+# Findings from the impact analysis of a production change, and what a policy can make of
+# each: a human approval even where the findings of the diff are allowlisted, an approver
+# who is not the person the agent works for, or a refusal.
+NO_REDUNDANT_PATH, IMPACT_UNKNOWN, IMPACT_UNDECLARED = (
+    "no_redundant_path", "impact_unknown", "impact_undeclared")
+IMPACT_FINDINGS = (NO_REDUNDANT_PATH, IMPACT_UNKNOWN, IMPACT_UNDECLARED)
+APPROVE, FOUR_EYES, DENY = "approve", "four_eyes", "deny"
+IMPACT_ACTIONS = (APPROVE, FOUR_EYES, DENY)
+
+
+def _impact_rules(prod):
+    rules = prod.get("impact") or {}
+    if not isinstance(rules, dict) or not all(
+            str(name) in IMPACT_FINDINGS and action in IMPACT_ACTIONS
+            for name, action in rules.items()):
+        raise SystemExit(f"holddown: production: impact maps any of "
+                         f"{', '.join(IMPACT_FINDINGS)} to one of "
+                         f"{', '.join(IMPACT_ACTIONS)}")
+    return {str(name): action for name, action in rules.items()}
+
+
+def impact_findings(record, affected):
+    """The findings of an impact analysis (its record) for the policy, given what the
+    agent said the change could affect."""
+    if not record:
+        return []
+    from .impact import SERVICE, UNKNOWN, undeclared
+    found = []
+    if record.get("verdict") == SERVICE:
+        found.append(NO_REDUNDANT_PATH)
+    if record.get("verdict") == UNKNOWN:
+        found.append(IMPACT_UNKNOWN)
+    if undeclared(record, affected):
+        found.append(IMPACT_UNDECLARED)
+    return found
+
+
+def impact_text(record, affected, found):
+    """Why each impact finding is there, in a few words for the agent and the approver."""
+    from .impact import HEADLINE, undeclared
+    said = []
+    for name in found:
+        if name == IMPACT_UNDECLARED:
+            missed = undeclared(record, affected)
+            said.append(f"{name}: `affected` does not name what Holddown found: "
+                        + "; ".join(missed[:3]) + (f" and {len(missed) - 3} more"
+                                                   if len(missed) > 3 else ""))
+        else:
+            said.append(f"{name}: {HEADLINE[record['verdict']]}")
+    return " ".join(said)
+
+
+def impact_verdict(policy, record, affected):
+    """(denied, escalated, four_eyes, found): the impact findings the policy refuses, those
+    that need an approval, whether an approver other than the requester is needed, and
+    every impact finding with a rule."""
+    found = [f for f in impact_findings(record, affected) if f in policy.impact_rules]
+    denied = [f for f in found if policy.impact_rules[f] == DENY]
+    escalated = [f for f in found if policy.impact_rules[f] in (APPROVE, FOUR_EYES)]
+    four = any(policy.impact_rules[f] == FOUR_EYES for f in found)
+    return denied, escalated, four, found
 
 
 def _findings(prod, key):
@@ -746,7 +813,7 @@ def load(path=None):
     window = (raw.get("checks") or {}).get("seconds") or 0
     if isinstance(window, bool) or not isinstance(window, int) or window < 0:
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
-    return Policy(
+    policy = Policy(
         upstream=raw["upstream"],
         server=server,
         devices=labels,
@@ -768,13 +835,14 @@ def load(path=None):
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         approval_wait=_wait(approvals.get("wait_seconds", 50)),
         four_eyes=approvals.get("four_eyes") is True,
+        impact_rules=_impact_rules(prod),
         break_glass=approvals.get("break_glass") is True,
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
         plan_ttl=60 * int(prod.get("plan_ttl_minutes", 60)),
         bgp_check=prod.get("bgp_check") is not False,
         events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
-        topology=topology.load(raw.get("topology"), path.parent),
+        topology=_topology(raw, path),
         notify=nt.load(raw.get("notify")),
         slack=sl.load(approvals.get("slack"), Path(path).parent),
         raw=raw,
@@ -793,6 +861,24 @@ def load(path=None):
         check_seconds=window,
         redact=redaction,
     )
+    settings = raw.get("topology")
+    if isinstance(settings, dict) and settings.get("source") == "inventory":
+        policy.inventory.wants_topology = True
+        policy.inventory.topology_extra = topology.read_file(settings, path.parent)
+        policy.inventory.topology = policy.topology
+    return policy
+
+
+def _topology(raw, path):
+    """The topology the policy names. With `source: inventory` it is read from the
+    policy's inventory, with what the file adds, each time the inventory is read."""
+    settings = raw.get("topology")
+    found = topology.load(settings, path.parent)
+    if isinstance(settings, dict) and settings.get("source") == "inventory":
+        if not raw.get("inventory"):
+            raise SystemExit("holddown: topology: `source: inventory` needs the policy's "
+                             "`inventory` section")
+    return found
 
 
 def _wait(seconds):
@@ -1019,20 +1105,65 @@ def undeclared(schema, args):
     return sorted(set(args) - set(schema.get("properties") or {}))
 
 
+IMPACT_UNDECLARED_NEXT = (
+    "Dry-run it again with an `affected` that names what the impact analysis found (it is "
+    "in the dry run's answer), if you agree it could be affected.")
 NEXT_DENIED = ("a person has to make it, on the router. Do not retry it, reword it or split "
                "it into smaller changes; tell the human what you wanted to change and why.")
 
 
-def forecast(policy, router, findings, expected=None):
-    """What a commit of a change with these findings will meet, said at its dry run."""
-    a, label = policy.adapter_for(router), policy.label(router)
+def analysis_text(record):
+    """The impact analysis as the agent is shown it at the dry run."""
+    if not record:
+        return ""
+    from .impact import HEADLINE
+    return (f" Holddown's impact analysis: {HEADLINE[record['verdict']]} "
+            + " ".join(record.get("lines") or []))
+
+
+def impact_forecast(policy, record, affected):
+    """What the impact findings will make a commit meet, said at the dry run; "" when
+    nothing."""
+    refused, escalated, four, _ = impact_verdict(policy, record, affected)
+    if refused:
+        return (f" The policy refuses a change whose impact is this: "
+                f"{impact_text(record, affected, refused)}."
+                + (f" {IMPACT_UNDECLARED_NEXT}" if refused == [IMPACT_UNDECLARED] else ""))
+    if escalated:
+        return (f" The impact analysis means it needs a human approval: "
+                f"{impact_text(record, affected, escalated)}."
+                + (" Someone other than the person you work for has to approve it."
+                   if four else ""))
+    return ""
+
+
+def forecast(policy, router, findings, expected=None, record=None, affected=None):
+    """What a commit of a change with these findings will meet, said at its dry run, with
+    the impact analysis (its record) and what the policy makes of it."""
+    label = policy.label(router)
     if label != "production":
-        return f"Holddown: {router} is {label}, so this change can be committed as it is."
+        return (f"Holddown: {router} is {label}, so this change can be committed as it "
+                f"is.{analysis_text(record)}")
+    said = forecast_production(policy, router, findings, expected, record, affected)
+    return said + analysis_text(record)
+
+
+def forecast_production(policy, router, findings, expected, record, affected):
+    a = policy.adapter_for(router)
     what = ", ".join(findings) or "no change found"
     denied = sorted([f for f in findings if covers(policy.deny_findings, f)])
     if denied:
         return (f"Holddown: a commit of this change will be refused. It could cut management "
                 f"access to {router} ({', '.join(denied)}): {NEXT_DENIED}")
+    refused, escalated, _, _ = impact_verdict(policy, record, affected)
+    if refused:
+        return (f"Holddown: a commit of this change will be refused."
+                f"{impact_forecast(policy, record, affected)}")
+    if escalated:
+        return (f"Holddown: a commit of this change ({what}) on {router} will need a human "
+                f"approval.{impact_forecast(policy, record, affected)} Next: commit the "
+                f"identical change with {a.timer} (for example {a.timer_example}); the "
+                f"refusal will carry the request id to give the human.")
     steps = (f"commit the identical change with {a.timer} (for example {a.timer_example}), "
              f"check the result with a show command, then call {policy.confirm}")
     if all(covers(policy.allow_findings, f) for f in findings) and not expected:
@@ -1220,6 +1351,15 @@ def _commit(policy, state, args):
                        f"({', '.join(denied)}). It is not allowed through the agent, with or "
                        f"without approval: {NEXT_DENIED}",
                        label, digest, found)
+    refused, escalated, four, impacted = impact_verdict(policy, plan.impact,
+                                                        plan.affected)
+    if refused:
+        return Verdict("deny", "impact-finding",
+                       f"The policy does not let a change through the agent whose impact "
+                       f"is this: {impact_text(plan.impact, plan.affected, refused)}. "
+                       + (IMPACT_UNDECLARED_NEXT if refused == [IMPACT_UNDECLARED] else
+                          "Do not retry it; tell the human what you wanted to change and "
+                          "why."), label, digest, (*found, *impacted))
     clash = clashes(a, plan.diff, policy.established.get(router))
     if clash:
         return Verdict("deny", "contradicts-check",
@@ -1239,17 +1379,28 @@ def _commit(policy, state, args):
                        f"{router} is production, where a change may stay unconfirmed for "
                        f"{policy.max_timer // 60} minutes at most. Commit with {a.timer} of "
                        f"{longest} or less.", label, digest, found)
-    if all(covers(policy.allow_findings, f) for f in found) and not plan.expected:
+    allowed = all(covers(policy.allow_findings, f) for f in found)
+    if allowed and not plan.expected and not escalated:
         return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,
                        findings=found)
-    if all(covers(policy.allow_findings, f) for f in found):
+    why = (f" The impact analysis needs it too: "
+           f"{impact_text(plan.impact, plan.affected, escalated)}." if escalated else "")
+    if four:
+        why += " It has to be approved by someone other than the person you work for."
+    found = (*found, *impacted)
+    if allowed and plan.expected:
         return Verdict("ask", "approval-required",
                        f"{router} is production and this change says it takes something "
                        f"down ({'; '.join(expected_text(plan.expected))}): that always "
-                       f"needs a human approval.", label, digest, found)
+                       f"needs a human approval.{why}", label, digest, found, four_eyes=four)
+    if allowed:
+        return Verdict("ask", "approval-required",
+                       f"{router} is production and this change needs a human approval."
+                       f"{why}", label, digest, found, four_eyes=four)
     return Verdict("ask", "approval-required",
-                   f"{router} is production and this change ({', '.join(found)}) needs a human "
-                   f"approval.", label, digest, found)
+                   f"{router} is production and this change "
+                   f"({', '.join(f for f in found if f not in impacted)}) needs a human "
+                   f"approval.{why}", label, digest, found, four_eyes=four)
 
 
 # Change sets: changes on two or more routers, approved as one, committed by Holddown in
@@ -1278,6 +1429,26 @@ def set_member(state, router, digest):
     return None
 
 
+def impact_record(policy, changes, state=None):
+    """Holddown's impact analysis of [(router, diff)], from the routers' own diffs and
+    what they showed at the dry run, in the form an approval record keeps and an approver
+    signs."""
+    from . import impact
+    found = []
+    for router, diff in changes:
+        a = policy.adapter_for(router)
+        found.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
+    return impact.analyse(policy.topology, found, state).record()
+
+
+def set_impact(policy, change_set):
+    """The impact analysis of a whole change set, from each member's diff and state."""
+    return impact_record(policy, [(m["router"], m["diff"]) for m in change_set.members],
+                         {m["router"]: m["state"][m["router"]]
+                          for m in change_set.members
+                          if (m.get("state") or {}).get(m["router"])})
+
+
 def set_label(policy, change_set):
     """production if any member is; else what the first one is."""
     labels = [policy.label(router) for router in change_set.routers]
@@ -1292,11 +1463,19 @@ def set_denied(policy, change_set):
     return {router: denied for router, denied in found.items() if denied}
 
 
+def set_impact_verdict(policy, change_set):
+    """impact_verdict for a set with a production member; nothing for one without."""
+    if set_label(policy, change_set) != "production":
+        return [], [], False, []
+    return impact_verdict(policy, set_impact(policy, change_set), change_set.affected)
+
+
 def set_needs_approval(policy, change_set):
     # A set that says it takes something down is always for a person to approve.
-    return bool(change_set.expected) or any(policy.label(member["router"]) == "production"
-               and not all(covers(policy.allow_findings, f) for f in member["findings"])
-               for member in change_set.members)
+    return bool(change_set.expected) or bool(set_impact_verdict(policy, change_set)[1]) or any(
+        policy.label(member["router"]) == "production"
+        and not all(covers(policy.allow_findings, f) for f in member["findings"])
+        for member in change_set.members)
 
 
 def set_seconds(change_set):
@@ -1360,6 +1539,11 @@ def set_forecast(policy, change_set):
     seconds, _, _, problem = set_timers(policy, change_set)
     if problem:
         return f"Holddown: the commit of change set {name} will be refused. {problem}"
+    record = set_impact(policy, change_set)
+    if set_impact_verdict(policy, change_set)[0]:
+        return (f"Holddown: the commit of change set {name} will be refused."
+                f"{impact_forecast(policy, record, change_set.affected)}"
+                f"{analysis_text(record)}")
     window = change_set.check or policy.check_seconds
     soon = (f" If the checks Holddown makes have not passed {window} seconds after the "
             f"commit, it rolls the set back at once." if window else "")
@@ -1372,7 +1556,10 @@ def set_forecast(policy, change_set):
             f"{seconds} seconds. After that, check every router with a show command and "
             f"call {SET_CONFIRM} with change_set={name}. Holddown confirms all the members "
             f"or none; a member that is not confirmed rolls back by itself when its timer "
-            f"runs out.{soon}")
+            f"runs out.{soon}"
+            + (impact_forecast(policy, record, change_set.affected)
+               if set_label(policy, change_set) == "production" else "")
+            + analysis_text(record))
 
 
 def _waiting(state, change_set, member):
@@ -1427,6 +1614,16 @@ def _commit_set(policy, state, args):
                     f"Change set {name} could cut management access ({where}). It is not "
                     f"allowed through the agent, with or without approval, and no member "
                     f"of it is committed: {NEXT_DENIED}")
+    refused, _, four, impacted = set_impact_verdict(policy, change_set)
+    if refused:
+        record = set_impact(policy, change_set)
+        return deny("impact-finding",
+                    f"The policy does not let change set {name} through the agent: "
+                    f"{impact_text(record, change_set.affected, refused)}. "
+                    + ("Make the set again with an `affected` that names what the impact "
+                       "analysis found, if you agree it could be affected."
+                       if refused == [IMPACT_UNDECLARED] else
+                       "Do not retry it; tell the human what you wanted to change and why."))
     clash = set_clashes(policy, change_set)
     if clash:
         where = "; ".join(f"{peer} on {r}" for r, peers in clash.items() for peer in peers)
@@ -1441,11 +1638,17 @@ def _commit_set(policy, state, args):
         return Verdict("allow", "change-set-commit", label=label,
                        change_hash=change_set.hash, findings=found,
                        change_set=change_set.hash)
+    escalated = set_impact_verdict(policy, change_set)[1]
+    why = (f" The impact analysis needs it too: "
+           f"{impact_text(set_impact(policy, change_set), change_set.affected, escalated)}."
+           if escalated else "")
+    if four:
+        why += " It has to be approved by someone other than the person you work for."
     return Verdict("ask", "approval-required",
                    f"Change set {name} ({', '.join(change_set.routers)}) has production "
                    f"routers and changes ({', '.join(found)}) that need a human approval, "
-                   f"one for the whole set.", label, change_set.hash, found,
-                   change_set=change_set.hash)
+                   f"one for the whole set.{why}", label, change_set.hash,
+                   (*found, *impacted), change_set=change_set.hash, four_eyes=four)
 
 
 def find_set(state, name):

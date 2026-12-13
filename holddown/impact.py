@@ -49,6 +49,10 @@ QUIET_NAMES = {"time": "NTP", "snmp": "SNMP", "logging": "syslog",
 class Impact:
     verdict: str
     lines: tuple
+    # For each line that says something is lost or cannot be told: the routers, addresses
+    # and circuits it names, one tuple a line. An agent that names none of one line's in
+    # what it says a change could affect has left that out (policy: impact_undeclared).
+    touches: tuple = ()
 
     @property
     def headline(self):
@@ -56,7 +60,31 @@ class Impact:
 
     def record(self):
         """The form kept in an approval record and signed."""
-        return {"verdict": self.verdict, "lines": list(self.lines)}
+        return {"verdict": self.verdict, "lines": list(self.lines),
+                "touches": [list(names) for names in self.touches]}
+
+
+ADDRESS_IN = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?(?![\d.])")
+
+
+def names_in(line, topo):
+    """The routers, circuits and addresses a line of the analysis names, in the order of
+    the topology and then of the line."""
+    known = [*(topo.sites if topo else ()),
+             *(link.circuit for link in (topo.links if topo else ()) if link.circuit)]
+    found = [name for name in known if re.search(
+        rf"(?<![\w.-]){re.escape(name)}(?![\w-])", line)]
+    return tuple(dict.fromkeys([*found, *ADDRESS_IN.findall(line)]))
+
+
+def undeclared(impact_record, affected):
+    """The lines of an analysis (its record) that name something lost or not determined,
+    none of whose routers, circuits or addresses the agent's `affected` mentions."""
+    said = " ".join(affected or ()).lower()
+    lines = (impact_record or {}).get("lines") or []
+    return [line for line, names in zip(lines, (impact_record or {}).get("touches") or [],
+                                        strict=False)
+            if names and not any(name.lower() in said for name in names)]
 
 
 def _quiet_name(effect):
@@ -215,7 +243,7 @@ def down_links(topo, state):
 
 class _Analysis:
     def __init__(self, topo, state=None):
-        self.topo, self.lines, self.verdict = topo, [], NONE
+        self.topo, self.lines, self.verdict, self.touches = topo, [], NONE, []
         self.state = state or {}
         self.losing_peers = {}          # router -> neighbour keys the change takes down
         if topo and state:
@@ -231,6 +259,7 @@ class _Analysis:
     def say(self, level, line):
         if line not in self.lines:      # two effects can read the same
             self.lines.append(line)
+            self.touches.append(names_in(line, self.topo) if level != NONE else ())
         if RANK.index(level) > RANK.index(self.verdict):
             self.verdict = level
 
@@ -356,7 +385,8 @@ def analyse(topo, changes, state=None):
     if state:
         an.lines += igp_lines(an, state)
         an.lines += state_lines(state, topo)
-    return Impact(an.verdict, tuple(an.lines))
+    touches = an.touches + [()] * (len(an.lines) - len(an.touches))
+    return Impact(an.verdict, tuple(an.lines), tuple(touches))
 
 
 def igp_lines(an, state):
