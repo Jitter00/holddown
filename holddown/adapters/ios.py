@@ -3,6 +3,7 @@
 import ipaddress
 import re
 
+from .. import effects as fx
 from . import ADDRESS, Platform, Server, cisco_route, expectations, ospf_neighbors
 
 
@@ -186,6 +187,94 @@ def bgp_expect(diff):
     return expectations(touches), wide
 
 
+# What a BGP neighbour keyword does on IOS, IOS XE and IOS XR: its description changes
+# nothing that runs; a route map, prefix list or route policy changes routes, not the
+# session; any other setting of the session (password, update-source, ebgp-multihop,
+# timers, activate) starts it again.
+BGP_POLICY = ("route-map", "prefix-list", "filter-list", "distribute-list", "route-policy",
+              "unsuppress-map")
+
+
+def neighbor_role(keyword, in_family=False):
+    """How a changed neighbour keyword stands to the session (holddown.effects roles):
+    `remote-as` is what makes a neighbour one. Under an address family only `activate`
+    starts the session again; the rest is routing."""
+    word = keyword.lower()
+    if word.startswith("remote-as") or word in ("", "id", "neighbor-address"):
+        return fx.WHOLE
+    if word.startswith("shutdown"):
+        return fx.SHUT
+    if word == "description":
+        return fx.QUIET_SETTING
+    if word in BGP_POLICY or (in_family and word != "activate"):
+        return fx.POLICY
+    return fx.SETTING
+
+
+IF_NAME = re.compile(rf"^{kw('interface', 3)} (\S+(?: ?\d\S*)?)$", re.I)
+
+
+def _line_effects(sign, parts, named):
+    """The effects of one line of the change list, its parts without `no` or `default`."""
+    statement = " / ".join(parts)
+    finding = ("lockout.mgmt" if any(named.search(part) for part in parts)
+               else _classify(statement) or "other")
+    area = " ".join(parts[0].split()[:2])
+    top = IF_NAME.match(parts[0])
+    if top and len(parts) <= 2 and finding != "lockout.mgmt":
+        name = top.group(1).replace(" ", "")
+        if len(parts) == 1:
+            return fx.of_finding(sign, "interface", role=fx.WHOLE, interface=name)
+        word = parts[1].split()[0].lower()
+        role = (fx.SHUT if re.match(rf"^{kw('shutdown', 2)}$", parts[1], re.I) else
+                fx.ADDRESS if finding == "interface.address" else fx.SETTING)
+        return fx.of_finding(sign, finding, role=role, interface=name, keyword=word)
+    if BGP.match(parts[0]) and finding == "bgp":
+        if len(parts) == 1:
+            return fx.of_finding(sign, "bgp", role=fx.WHOLE, group="")
+        neighbor = NEIGHBOR.match(parts[-1])
+        if not neighbor:
+            word = parts[-1].split()[0].lower() if parts[-1].split() else ""
+            if len(parts) == 2 and word == "address-family":
+                return fx.of_finding(sign, "routing.policy", keyword="address-family")
+            return fx.of_finding(sign, "bgp", group="", keyword=word)
+        peer, what = neighbor.group(1), (neighbor.group(2) or "").split()
+        role = neighbor_role(what[0] if what else "", in_family=len(parts) > 2)
+        keyword = what[0].lower() if what else ""
+        if role == fx.WHOLE and sign == "+":
+            # The change list shows the remote-as added, not the one it replaces: a
+            # neighbour that is new reads the same as one whose AS changed, so it is
+            # read as a session that starts again. A removed remote-as is the neighbour gone.
+            role, keyword = fx.SETTING, "remote-as"
+        if not ADDRESS.match(peer):
+            return fx.of_finding(sign, "bgp", role=role if role != fx.WHOLE else fx.SETTING,
+                                 group=peer, keyword=keyword)
+        return fx.of_finding(sign, "bgp", role=role, neighbor=peer, keyword=keyword)
+    return fx.of_finding(sign, finding, area=area,
+                         keyword=parts[0].split()[1] if len(parts[0].split()) > 1 else "")
+
+
+def effects(diff, mgmt=None):
+    """What each line of the upstream's change list does to the network
+    (holddown.effects), once each. A leading `no` on the last part is that line taken
+    away."""
+    named = _mgmt(mgmt or DEFAULT_MGMT)
+    found = []
+    for line in diff.splitlines():
+        if not line.strip():
+            continue
+        sign, _, rest = line.strip().partition(" ")
+        if sign not in ("+", "-") or not rest:
+            found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
+            continue
+        parts = [" ".join(part.split()) for part in rest.split(" / ")]
+        if NEGATION.match(parts[-1]):
+            sign, parts[-1] = ("-" if sign == "+" else "+"), NEGATION.sub("", parts[-1])
+        parts = [NEGATION.sub("", part) for part in parts]
+        found += _line_effects(sign, parts, named)
+    return fx.settle(found)
+
+
 def bgp_states(text):
     """{neighbour: Established} from `show ip bgp summary`, or `show bgp summary` on
     IOS XR: the last column holds a prefix count once the session is up, else a state."""
@@ -295,6 +384,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     findings=findings,
+    effects=effects,
     command_banned=("|",),
     command_keywords=KEYWORDS,
     command_refusal=("Only 'show' commands may be run, without a pipe ('| redirect', "

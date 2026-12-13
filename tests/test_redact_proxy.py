@@ -343,7 +343,8 @@ def test_a_change_of_a_login_is_still_a_lockout(name):
     (plan,) = session.plans.values()
     assert any(f.startswith("lockout") for f in plan.findings)
     assert results[1][0] and "lockout" in results[1][1]
-    assert [n for n, c in router.calls if not c.get(a.dry_run)] == []
+    # Nothing but the dry run and the proxy's own reads of what is up reached the router.
+    assert [n for n, c in router.calls if not c.get(a.dry_run) and a.command not in c] == []
 
 
 @pytest.mark.parametrize("name", NAMES)

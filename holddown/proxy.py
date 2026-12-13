@@ -171,7 +171,10 @@ def _set_gate(verdict, session, policy, timer):
                     note=change_set.note, summary=change_set.summary,
                     affected=change_set.affected, expected=change_set.expected,
                     impact=impact_of(policy, [(m["router"], m["diff"])
-                                              for m in change_set.members]))
+                                              for m in change_set.members],
+                                     {m["router"]: m["state"][m["router"]]
+                                      for m in change_set.members
+                                      if m.get("state", {}).get(m["router"])}))
     on_file = pol.read_change(policy, change_set.change)[0] if change_set.change else None
     request = ({"name": change_set.change, "summary": (on_file or {}).get("summary", "")}
                if change_set.change else None)
@@ -181,14 +184,15 @@ def _set_gate(verdict, session, policy, timer):
     return dataclasses.replace(answer, change_set=change_set.hash)
 
 
-def impact_of(policy, changes):
-    """Holddown's impact analysis of [(router, diff)], from the routers' own diffs, in
-    the form an approval record keeps and an approver signs."""
+def impact_of(policy, changes, state=None):
+    """Holddown's impact analysis of [(router, diff)], from the routers' own diffs and
+    what they showed at the dry run, in the form an approval record keeps and an approver
+    signs."""
     found = []
     for router, diff in changes:
         a = policy.adapter_for(router)
         found.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
-    return impact.analyse(policy.topology, found).record()
+    return impact.analyse(policy.topology, found, state).record()
 
 
 def _in_set(value):
@@ -669,6 +673,42 @@ def build(upstream, policy, session, source=None):
             except Exception:           # noqa: BLE001  output the parser does not know
                 seen[kind] = None
         return seen
+
+    async def state_now(router):
+        """What a router shows now, for the impact analysis, the approver and the commit:
+        {kind: states} for its BGP sessions, interfaces and OSPF neighbours, where the
+        platform can read them; a kind that cannot be read is None. Nothing is refused
+        here: the commit reads what it needs again."""
+        a, seen = policy.adapter_for(router), {}
+        if a.bgp_command and a.bgp_states:
+            seen["bgp"] = await bgp_sessions(router)
+        for kind in ("interfaces", "ospf"):
+            if kind not in a.baseline:
+                continue
+            command, parse = a.baseline[kind]
+            text = await shown(router, command)
+            try:
+                seen[kind] = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                seen[kind] = None
+        return seen
+
+    async def state_problems(router, state, digest, **where):
+        """What was up on a router at its dry run and is not now: [text]."""
+        before = (state or {}).get(router)
+        if not before:
+            return []
+        changed = impact.state_changes(before, await state_now(router))
+        st.audit("state-compared", router=router, hash=digest[:8], changed=changed, **where)
+        return changed
+
+    def state_refusal(changed, again):
+        return Refused(
+            f"Holddown refused this call (state-changed). The network is not what it was "
+            f"at the dry run, when this change was judged (and shown to the approver, "
+            f"where it needs one): {'; '.join(changed)}. A judgement or an approval of "
+            f"another network does not count, so nothing was committed. Tell the human "
+            f"what changed; {again} to have it judged again.")
 
     async def snapshot_before(router, digest):
         """The baseline of a router just before a commit. A kind that cannot be read
@@ -1374,7 +1414,7 @@ def build(upstream, policy, session, source=None):
                        f"{_text(types.CallToolResult(content=reply))[:500]}", routers,
                        policy.label(router))
             members.append({"router": router, "hash": digest, "args": dict(change),
-                            "diff": plan.diff,
+                            "diff": plan.diff, "state": plan.state,
                             "findings": list(plan.findings), "config_text": plan.config_text})
             content += [types.TextContent(type="text", text=f"== {len(members)}. {router} =="),
                         *reply]
@@ -1455,6 +1495,20 @@ def build(upstream, policy, session, source=None):
                      command=None, dry_run=False, **_in_set(verdict))
             if verdict.decision != "allow":
                 raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
+            # What the approver was shown is compared for every member before the first
+            # commit: after it, a member's commit may take down what the next one sees.
+            changed = []
+            for member in change_set.members:
+                changed += [f"{member['router']}: {text}" for text in await state_problems(
+                    member["router"], member.get("state"), member["hash"],
+                    change_set=change_set.id)]
+            if changed:
+                session.sets.pop(change_set.hash, None)
+                st.audit("decision", tool=name, routers=routers, label=verdict.label,
+                         verdict="deny", rule="state-changed", reason="; ".join(changed),
+                         hash="", findings=[], command=None, dry_run=False,
+                         change_set=change_set.id)
+                raise state_refusal(changed, f"make the set again with {pol.SET_TOOL}")
             # Every member is read before the first commit: a change on one router can
             # take down what another router of the set has up.
             try:
@@ -1648,6 +1702,16 @@ def build(upstream, policy, session, source=None):
                    and watched_on(router, a, verdict.label))
         before = None
         seen = {}
+        if (name == policy.commit and not args.get(a.dry_run) and not verdict.change_set
+                and (plan := session.plans.get(verdict.change_hash)) is not None):
+            changed = await state_problems(router, plan.state, verdict.change_hash)
+            if changed:
+                session.plans.pop(verdict.change_hash, None)
+                st.audit("decision", tool=name, routers=[router], label=verdict.label,
+                         verdict="deny", rule="state-changed", reason="; ".join(changed),
+                         hash=verdict.change_hash[:8], findings=list(verdict.findings),
+                         command=None, dry_run=False)
+                raise state_refusal(changed, "dry-run the change again")
         if name == policy.commit and not args.get(a.dry_run):
             seen = snapshots.pop(router, None)
             if seen is None and baseline_kinds(router):
@@ -1721,9 +1785,14 @@ def build(upstream, policy, session, source=None):
             router, digest = args.get(a.router, ""), verdict.change_hash
             if args.get(a.dry_run) and text.startswith(a.dry_run_ok):
                 diff = a.diff_of(text)
+                now = {router: await state_now(router)}
+                st.audit("state-read", router=router, hash=digest[:8],
+                         kinds={kind: None if states is None else len(states)
+                                for kind, states in now[router].items()})
                 plan = st.Plan(router, diff, a.findings(diff, policy.mgmt(router)),
                                args.get(a.config, ""), reason=why, evidence=list(proof),
-                               impact=impact_of(policy, [(router, diff)]), **(brief or {}))
+                               impact=impact_of(policy, [(router, diff)], now), state=now,
+                               **(brief or {}))
                 if (why and alone and policy.reason_validator
                         and verdict.label == "production"):
                     plan.note = await validated(name, [router], verdict.label,

@@ -43,6 +43,10 @@ class Plan:
     # What the change does to the network, as Holddown worked it out from the router's
     # own diff and the topology: holddown.impact.Impact.record(). Shown and signed.
     impact: dict = field(default_factory=dict)
+    # What the router showed at the dry run, {router: {kind: states}} (see
+    # holddown.impact.STATE_KINDS): the approver is shown it, the impact analysis uses it,
+    # and the commit is refused when what was up then is down at the commit.
+    state: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.findings = tuple(self.findings)        # a list, when read back from disk

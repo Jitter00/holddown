@@ -199,11 +199,14 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
     # The dry run comes back as the upstream gave it, followed by what the commit will meet.
     assert results[1].content[0].text == case["dry_run_reply"]
     assert "without an approval" in results[1].content[-1].text
-    # Only the allowed calls reached the upstream, and before the commit the proxy's own
-    # look at the BGP sessions.
-    assert [c[0] for c in calls] == [policy.commit, case["command_tool"], policy.commit,
-                                     case["command_tool"], policy.confirm]
-    assert calls[1][1][policy.adapter.command] == policy.adapter.bgp_command
+    # Only the allowed calls reached the upstream, and the proxy's own looks: at the dry
+    # run what is up now, before the commit that again and the BGP sessions.
+    assert [c[0] for c in calls if c[0] != case["command_tool"]] == [
+        policy.commit, policy.commit, policy.confirm]
+    a = policy.adapter
+    own = {a.bgp_command, "show version", *(command for command, _ in a.baseline.values())}
+    assert {c[1][a.command] for c in calls if c[0] == case["command_tool"]} <= own
+    assert calls[1][1][a.command] == a.bgp_command
     assert not session.pending and not session.plans
     assert set(listed) == policy.read | policy.command | {
         policy.commit, policy.confirm, pol.SET_TOOL, pol.SET_COMMIT, pol.SET_CONFIRM,
@@ -477,9 +480,10 @@ def test_a_timer_longer_than_the_policy_allows_is_refused(name):
         long = {a.timer: policy.max_timer // a.timer_seconds + 1}
         return [(policy.commit, {**change, a.dry_run: True}), (policy.commit, {**change, **long})]
 
-    _, session, calls, _, results = run(case, steps)
+    policy, session, calls, _, results = run(case, steps)
     assert "(timer-too-long)" in results[1].content[0].text
-    assert len(calls) == 1 and not session.pending
+    assert [c[0] for c in calls if c[0] != case["command_tool"]] == [policy.commit]
+    assert not session.pending
 
 
 def test_the_approver_is_shown_the_timer_and_a_retry_cannot_lengthen_it():
@@ -546,9 +550,11 @@ RESTORE = {
 def confirm_with_sessions(name, monkeypatch, diff, looks, config=None):
     """Commit a change whose dry run shows `diff` on a router where commits need no
     approval for it, then look and try to confirm twice. `looks` is what the proxy's BGP
-    reads return, in order."""
+    reads return, in order, from the one just before the commit: the dry run and the
+    commit's look at what the approver was shown read the first of them too."""
     case = CASES[name]
     head = case["dry_run_reply"].split("Changes:")[0]
+    looks = [looks[0], looks[0], *looks]
     case = {**case, "config": config or case["config"], "bgp": looks,
             "dry_run_reply": head + "Changes:\n" + diff,
             "commit_reply": case["commit_reply"].split("Changes:")[0] + "Changes:\n" + diff}
@@ -821,3 +827,57 @@ def test_a_commit_already_settled_is_not_looked_at_again(monkeypatch):
     monkeypatch.setattr(proxy.asyncio, "sleep", sleep)
     asyncio.run(proxy.watch_inherited(None, policy, session, now=lambda: 2000.0))
     assert looked == []
+
+
+def commit_after_state(name, monkeypatch, looks):
+    """Dry-run and commit a description where commits need no approval; `looks` is what
+    the proxy's BGP reads return, the first at the dry run."""
+    case = CASES[name]
+    case = {**case, "bgp": looks}
+    real = pol.load
+
+    def load(path=None):
+        policy = real(path)
+        policy.allow_findings = {"description", "bgp", "other"}
+        return policy
+    monkeypatch.setattr(pol, "load", load)
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]})]
+
+    _, session, calls, _, results = run(case, steps)
+    return session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_dry_run_reads_what_is_up_and_the_approver_is_shown_it(name, monkeypatch):
+    peer = PEER[name]
+    up = bgp_output(name, peer, True)
+    session, _, results = commit_after_state(name, monkeypatch, [up, up, up, up])
+    assert not results[1].isError
+    (event,) = audit_events("state-read")
+    assert event["kinds"]["bgp"] == 1
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_session_lost_since_the_dry_run_refuses_the_commit(name, monkeypatch):
+    peer = PEER[name]
+    up, down = bgp_output(name, peer, True), bgp_output(name, peer, False)
+    session, calls, results = commit_after_state(name, monkeypatch, [up, down, down])
+    assert results[1].isError and "(state-changed)" in results[1].content[0].text
+    assert f"BGP session {peer} was up and is down now" in results[1].content[0].text
+    # The dry run was the one call of the commit tool: nothing was committed.
+    assert [tool for tool, _ in calls].count(calls[0][0]) == 1
+    assert not session.pending and not session.plans
+    assert audit_events("decision")[-1]["rule"] == "state-changed"
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_session_that_came_up_since_the_dry_run_does_not_stop_the_commit(name, monkeypatch):
+    peer = PEER[name]
+    up, down = bgp_output(name, peer, True), bgp_output(name, peer, False)
+    session, _, results = commit_after_state(name, monkeypatch, [down, up, up, up])
+    assert not results[1].isError and CASES[name]["prod"] in session.pending

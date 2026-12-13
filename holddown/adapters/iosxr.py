@@ -3,6 +3,7 @@
 import dataclasses
 import re
 
+from .. import effects as fx
 from . import cisco_route, expectations, iosxe, ospf_neighbors
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
@@ -94,6 +95,42 @@ def bgp_expect(diff):
     return expectations(touches), False
 
 
+def _place(sign, steps, value, finding):
+    names = [name for name, _ in steps]
+    area = iosxe._area(steps)
+    if (names[:2] == list(_IF) and len(steps) > 2 and steps[1][1] is not None
+            and not finding.startswith("lockout")):
+        below = names[2:]
+        role = (fx.WHOLE if below == ["interface-name"] else
+                fx.SHUT if below == ["shutdown"] else
+                fx.ADDRESS if finding == "interface.address" else fx.SETTING)
+        return fx.of_finding(sign, finding, role=role, interface=steps[1][1],
+                             keyword=below[0])
+    if finding == "bgp":
+        found = _neighbor(steps)
+        if found:
+            between, peer, below = found
+            if between:                 # a VRF: not in the topology
+                return [fx.Effect(fx.UNKNOWN, "bgp vrf")]
+            # The address families of a neighbour sit under it on IOS XR.
+            family = bool(below) and below[0][0] == "address-families"
+            if family:
+                below = below[2:] if len(below) > 2 else below
+            return iosxe.bgp_place(sign, finding, ("af",) if family else (), peer, below,
+                                   area)
+        if names[3:] in ([], ["as"], ["as-number"]):
+            return fx.of_finding(sign, finding, role=fx.WHOLE, group="")
+        return fx.of_finding(sign, finding, group="", keyword=names[3] if len(names) > 3 else "")
+    return fx.of_finding(sign, finding, area=area,
+                         keyword=names[1] if len(names) > 1 else "")
+
+
+def effects(diff, mgmt=None):
+    """What each line of the upstream's change list does to the network
+    (holddown.effects), once each."""
+    return iosxe.path_effects(diff, lambda line: findings(line, mgmt), _place)
+
+
 def config_problem(text):
     """IOS XR shows every setting in two model families. The dry run compares the unified
     (um) one, so a change has to be written in it."""
@@ -134,6 +171,7 @@ PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="iosxr",
     findings=findings,
+    effects=effects,
     bgp_command="show bgp summary",
     baseline=BASELINE,
     ping=ping,

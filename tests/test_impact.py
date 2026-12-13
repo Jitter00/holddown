@@ -152,3 +152,74 @@ def test_a_removed_shutdown_is_not_a_new_session():
     impact = im.analyse(SINGLE, [("ams1", junos.effects(diff))])
     assert impact.lines == ("ams1: BGP session with 10.0.1.2 is started again "
                             "(shutdown removed).",)
+
+
+@pytest.mark.parametrize("lab, router, diff", [
+    ("cml", "ios1", "+ router bgp 65001 / neighbor 10.0.1.2 shutdown"),
+    ("cml-iosxe", "xe1", "+ router bgp[65001] neighbor[10.0.2.2] shutdown"),
+    ("cml-iosxr", "xr1", "+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"),
+    ("ceos", "eos1", "+ network-instances network-instance[default] protocols "
+                     "protocol[oc-pol-types:BGP,BGP] bgp neighbors neighbor[10.0.4.2] "
+                     "config enabled = false"),
+    ("srlinux", "srl1", "insert / network-instance default protocols bgp neighbor 10.0.1.2 "
+                        "admin-state disable"),
+])
+def test_every_lab_platform_is_judged(lab, router, diff):
+    """A neighbour shut on each lab's one link: service impacting, not undetermined."""
+    from pathlib import Path
+
+    from holddown import policy as pol
+    from holddown import proxy
+
+    policy = pol.load(Path(__file__).parents[1] / "lab" / lab / "policy.yaml")
+    found = proxy.impact_of(policy, [(router, diff)])
+    assert found["verdict"] == im.SERVICE, found
+    assert "No redundant path" in found["lines"][0]
+
+
+# What is up now, read at the dry run.
+
+def test_a_session_that_is_already_down_does_not_go_down():
+    state = {"ams1": {"bgp": {"10.0.1.2": False}, "interfaces": {"ge-0/0/0": True}}}
+    impact = im.analyse(SINGLE, [("ams1", (E(fx.SESSION_DOWN, "10.0.1.2"),))], state)
+    assert impact.verdict == im.NONE
+    assert impact.lines[0] == ("BGP session ams1–lon1 is already down (not Established): "
+                               "this change does not take it down.")
+    assert impact.lines[1] == "Now on ams1: BGP already down: 10.0.1.2; interfaces up: ge-0/0/0."
+
+
+def test_a_redundant_path_that_is_down_is_no_path():
+    # The other way round, through par1, has its link from ams1 down.
+    state = {"ams1": {"interfaces": {"ge-0/0/0": True, "ge-0/0/1": False}}}
+    assert im.analyse(TRIANGLE, [("ams1", MD5)]).verdict == im.REDUNDANT
+    impact = im.analyse(TRIANGLE, [("ams1", MD5)], state)
+    assert impact.verdict == im.SERVICE and "No redundant path" in impact.lines[0]
+
+
+def test_a_link_that_is_already_down_loses_nothing_more():
+    state = {"ams1": {"interfaces": {"ge-0/0/0": False}}}
+    impact = im.analyse(SINGLE, [("ams1", (E(fx.LINK_DOWN, "ge-0/0/0"),))], state)
+    assert impact.verdict == im.NONE and "already down" in impact.lines[0]
+
+
+def test_eos_short_interface_names_are_found():
+    state = {"eos1": {"interfaces": {"Et1": False}}}
+    assert im.interface_up(state, "eos1", "Ethernet1") is False
+    assert im.interface_up(state, "eos1", "Ethernet2") is None
+
+
+def test_state_lines_say_what_could_not_be_read():
+    shown = {"ams1": {"bgp": None, "interfaces": {"ge-0/0/0": False, "ge-0/0/9": False}}}
+    # Only the router's ports in the topology are said: a router has many that carry nothing.
+    assert im.state_lines(shown, SINGLE) == [
+        "Now on ams1: interfaces down: ge-0/0/0; not read: BGP sessions."]
+
+
+def test_what_went_down_since_the_dry_run():
+    before = {"bgp": {"10.0.1.2": True, "10.0.9.9": False}, "interfaces": {"e1": True}}
+    assert im.state_changes(before, {"bgp": {"10.0.1.2": False, "10.0.9.9": True},
+                                     "interfaces": {"e1": True}}) == [
+        "BGP session 10.0.1.2 was up and is down now"]
+    assert im.state_changes(before, {"bgp": {}, "interfaces": None}) == [
+        "BGP session 10.0.1.2 was up and is gone now"]
+    assert im.state_changes(before, before) == []
