@@ -87,6 +87,8 @@ production:
 # to this file with your routers and no links; put in their sites, addresses and links.
 topology:
   file: topology.yaml
+  # source: inventory   # read it from the inventory's NetBox or Nautobot instead, each
+  #                     # time the inventory is read; the file then adds what it lacks
 
 # Standing checks: BGP sessions that have to be Established before any change on a router
 # is confirmed (a change file can set one aside for its own change), and what Holddown

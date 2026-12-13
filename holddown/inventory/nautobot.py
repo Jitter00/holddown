@@ -70,3 +70,54 @@ async def fetch(client, settings, environment):
                       if port.get("mgmt_only") and port.get("name"))
         facts[name] = Facts(label, tuple(mgmt))
     return facts
+
+
+TOPOLOGY_QUERY = (
+    "query ($limit: Int, $offset: Int) { devices(limit: $limit, offset: $offset) { name "
+    "location { name } interfaces { name mgmt_only vrf { name } "
+    "ip_addresses { address role { name } } "
+    "connected_interface { name device { name } } "
+    "cable_peer_circuit_termination { circuit { cid } } } } }")
+
+
+async def topology(client, settings, environment):
+    """The topology structure (holddown.topology.parse) from Nautobot: each device's
+    location as its site, the addresses of its interfaces, an interface's VRF, and its
+    links: the interface it is connected to, through a circuit where its cable ends on
+    one, named by the circuit's ID. Management interfaces are left out."""
+    from ..topology import Port, from_source
+    url, token = environment.get("NAUTOBOT_URL"), environment.get("NAUTOBOT_TOKEN")
+    if not url or not token:
+        raise RuntimeError("NAUTOBOT_URL and NAUTOBOT_TOKEN are not set (see env_file)")
+    verify = str(environment.get("NAUTOBOT_VERIFY_SSL", "true")).lower() not in (
+        "false", "0", "no")
+    devices = []
+    for page in range(MAX_PAGES):
+        rows = await asyncio.to_thread(_post, url, token, verify, {
+            "query": TOPOLOGY_QUERY, "variables": {"limit": PAGE, "offset": page * PAGE}})
+        devices += rows
+        if len(rows) < PAGE:
+            break
+    else:
+        raise RuntimeError(f"Nautobot: more than {MAX_PAGES * PAGE} devices")
+    sites, ports, links = {}, [], []
+    for device in devices:
+        name = device.get("name")
+        if not name:
+            continue
+        sites[name] = (device.get("location") or {}).get("name") or ""
+        for port in device.get("interfaces") or ():
+            if port.get("mgmt_only") or not port.get("name"):
+                continue
+            held = tuple((one["address"], "loopback" if str(
+                (one.get("role") or {}).get("name") or "").lower() == "loopback" else "")
+                for one in port.get("ip_addresses") or () if one.get("address"))
+            ports.append(Port(name, port["name"], held, (port.get("vrf") or {}).get("name")
+                              or ""))
+            far = port.get("connected_interface") or {}
+            there = (far.get("device") or {}).get("name")
+            if there and far.get("name"):
+                circuit = ((port.get("cable_peer_circuit_termination") or {}).get("circuit")
+                           or {}).get("cid") or ""
+                links.append((name, port["name"], there, far["name"], str(circuit)))
+    return from_source(sites, ports, links)

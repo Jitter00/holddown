@@ -813,7 +813,7 @@ def load(path=None):
     window = (raw.get("checks") or {}).get("seconds") or 0
     if isinstance(window, bool) or not isinstance(window, int) or window < 0:
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
-    return Policy(
+    policy = Policy(
         upstream=raw["upstream"],
         server=server,
         devices=labels,
@@ -842,7 +842,7 @@ def load(path=None):
         bgp_check=prod.get("bgp_check") is not False,
         events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
-        topology=topology.load(raw.get("topology"), path.parent),
+        topology=_topology(raw, path),
         notify=nt.load(raw.get("notify")),
         slack=sl.load(approvals.get("slack"), Path(path).parent),
         raw=raw,
@@ -861,6 +861,24 @@ def load(path=None):
         check_seconds=window,
         redact=redaction,
     )
+    settings = raw.get("topology")
+    if isinstance(settings, dict) and settings.get("source") == "inventory":
+        policy.inventory.wants_topology = True
+        policy.inventory.topology_extra = topology.read_file(settings, path.parent)
+        policy.inventory.topology = policy.topology
+    return policy
+
+
+def _topology(raw, path):
+    """The topology the policy names. With `source: inventory` it is read from the
+    policy's inventory, with what the file adds, each time the inventory is read."""
+    settings = raw.get("topology")
+    found = topology.load(settings, path.parent)
+    if isinstance(settings, dict) and settings.get("source") == "inventory":
+        if not raw.get("inventory"):
+            raise SystemExit("holddown: topology: `source: inventory` needs the policy's "
+                             "`inventory` section")
+    return found
 
 
 def _wait(seconds):

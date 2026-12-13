@@ -40,6 +40,12 @@ class Inventory:
     facts: dict = field(default_factory=dict)      # router name -> Facts
     fetched_at: float = 0.0
     error: str = ""               # why the last fetch failed, or ""
+    # The topology, where the policy's `topology` has `source: inventory`: read with the
+    # facts, with what its file adds (`topology_extra`). A failed read keeps the last one.
+    wants_topology: bool = False
+    topology_extra: dict = field(default_factory=dict)
+    topology: object = None
+    topology_error: str = ""
 
     @property
     def source(self):
@@ -84,7 +90,21 @@ class Inventory:
             self.facts = {name: Facts("production", known.mgmt)
                           for name, known in self.facts.items()}
             self.error = f"{type(error).__name__}: {error}"
+        if self.wants_topology:
+            await self.refresh_topology(client)
         return not self.error
+
+    async def refresh_topology(self, client):
+        """Read the links, sites and addresses again. On failure the topology last read
+        stays: an older topology says "not determined" where it lacks something, it does
+        not lift a rule."""
+        from .. import topology
+        try:
+            raw = await self.source.topology(client, self.settings, self.environment())
+            self.topology = topology.parse(topology.merge(raw, self.topology_extra))
+            self.topology_error = ""
+        except Exception as error:  # noqa: BLE001
+            self.topology_error = f"{type(error).__name__}: {error}"
 
     def environment(self):
         """The environment for the source's MCP server: ours, the policy's `env`, and the

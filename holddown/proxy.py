@@ -311,6 +311,14 @@ async def refresh_inventory(policy, source):
     else:
         st.audit("inventory-unavailable", source=inventory.settings.get("source"),
                  note=inventory.error)
+    if inventory.wants_topology:
+        if inventory.topology_error:
+            st.audit("topology-unavailable", source=inventory.settings.get("source"),
+                     note=inventory.topology_error)
+        else:
+            policy.topology = inventory.topology
+            st.audit("topology-loaded", source=inventory.settings.get("source"),
+                     routers=len(policy.topology.sites), links=len(policy.topology.links))
 
 
 def build(upstream, policy, session, source=None):
