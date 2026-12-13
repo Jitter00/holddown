@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.0](https://github.com/Jitter00/holddown/compare/v0.33.0...v0.34.0) (2026-12-13)
+
+
+### Features
+
+* impact analysis on the routers' IGP, BGP groups, routing changes and received routes ([#75](https://github.com/Jitter00/holddown/issues/75)) ([e8cf52a](https://github.com/Jitter00/holddown/commit/e8cf52a3a9b213069fb07a664a07c0800a10dfa4))
+
 ## [0.33.0](https://github.com/Jitter00/holddown/compare/v0.32.0...v0.33.0) (2026-12-13)
 
 
