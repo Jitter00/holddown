@@ -157,11 +157,12 @@ def igp_seen(topo, state):
     return tuple(found[key] for key in sorted(found, key=sorted))
 
 
-def idle_links(topo, state):
+def idle_links(topo, state, losing=()):
     """The links of the topology that carry nothing round anything else: on a router
     that runs an IGP neither end has an adjacency over it, and no Established BGP session
-    runs over it. A link with an end on a router whose IGP was not read, or that runs
-    none, carries what it always did."""
+    runs over it but those in `losing` ((link, vrf) of the direct sessions the change
+    takes down or resets, seen from either end). A link with an end on a router whose
+    IGP was not read, or that runs none, carries what it always did."""
     idle = []
     for link in topo.links:
         shown = [igp_adjacencies(state, end.device) for end in link.ends()]
@@ -171,7 +172,7 @@ def idle_links(topo, state):
                for end, seen in zip(link.ends(), shown, strict=True) for interface, _, up in seen):
             continue
         if any(up and (session := topo.session_for(end.device, *_address_vrf(peer)))
-               and session.link == link
+               and session.link == link and (link, session.vrf) not in losing
                for end in link.ends()
                for peer, up in ((((state or {}).get(end.device) or {}).get("bgp") or {})
                                 .items())):
@@ -183,6 +184,19 @@ def idle_links(topo, state):
 def _address_vrf(peer):
     address, _, vrf = str(peer).partition("@")
     return address, vrf
+
+
+def group_members(state, router, e):
+    """The neighbours a group effect takes with it, as the router showed them at the dry
+    run: [address]; None when not known. BGP as a whole is every session the router
+    showed in that VRF."""
+    shown = (state or {}).get(router) or {}
+    if not e.target:
+        if shown.get("bgp") is None:
+            return None
+        return sorted(address for address, vrf in map(_address_vrf, shown["bgp"])
+                      if vrf == e.vrf)
+    return ((shown.get("groups") or {}).get(fx.peer_key(e.target, e.vrf)))
 
 
 def _in_vrf(e):
@@ -258,9 +272,20 @@ def analyse(topo, changes, state=None):
                 whose = (f"in group {e.target}" if e.target else "of BGP") + _in_vrf(e)
                 verb = "go down" if e.kind == fx.GROUP_DOWN else "flap"
                 because = f" ({e.what} changed)" if e.what else ""
-                an.say(UNKNOWN, f"{router}: every BGP session {whose} will {verb}{because}; "
-                                f"which sessions those are is not in the topology, so the "
-                                f"impact is not determined.")
+                members = group_members(an.state, router, e)
+                if members is None:
+                    an.say(UNKNOWN, f"{router}: every BGP session {whose} will {verb}"
+                                    f"{because}; which sessions those are could not be "
+                                    f"read, so the impact is not determined.")
+                elif not members:
+                    an.say(NONE, f"{router}: every BGP session {whose} will {verb}"
+                                 f"{because}; it has none.")
+                else:
+                    an.say(NONE, f"{router}: every BGP session {whose} will {verb}"
+                                 f"{because}: {', '.join(members)}.")
+                    kind = fx.SESSION_DOWN if e.kind == fx.GROUP_DOWN else fx.SESSION_RESET
+                    sessions += [(router, fx.Effect(kind, peer, e.what, e.vrf))
+                                 for peer in members]
             elif e.kind == fx.GROUP_UP:
                 whose = (f"in group {e.target}" if e.target else "of BGP") + _in_vrf(e)
                 an.say(NONE, f"{router}: BGP sessions {whose} are started again "
@@ -289,6 +314,14 @@ def analyse(topo, changes, state=None):
     if removed:
         names = ", ".join(_link_text(topo, link) for link in removed)
         an.judge(removed, f"{names} will go down.")
+    if sessions and topo and state:
+        # Sessions that go down together: a link that is a path only by one of them is no
+        # path round another.
+        losing = {(session.link, session.vrf) for router, e in sessions
+                  if (session := topo.session_for(router, e.target, e.vrf))
+                  and session.link is not None}
+        an.idle = [link for link in idle_links(topo, state, losing)
+                   if link not in an.already and link not in removed]
     said = set()
     for router, e in sessions:
         session = topo.session_for(router, e.target, e.vrf) if topo else None

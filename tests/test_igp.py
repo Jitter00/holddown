@@ -157,3 +157,106 @@ def test_the_approver_sees_the_igp_and_not_ospf_twice():
     state = {"ams1": {"ospf": {"10.0.1.2": True}, "igp": {"ge-0/0/0.0 192.0.2.2": True}}}
     lines = im.state_lines(state)
     assert lines == ["Now on ams1: IGP up: ge-0/0/0.0 192.0.2.2."]
+
+
+# BGP groups: their members, read at the dry run, are judged one session at a time.
+
+JUNOS_GROUP = """Group Type: External                               Local AS: 65001
+  Name: EBGP            Index: 0                   Flags: <Export Eval>
+  Holdtime: 0
+  Total peers: 2        Established: 1
+  10.0.1.2+179
+  10.0.3.1
+  inet.0: 0/0/0/0
+"""
+IOS_GROUP = """BGP peer-group is CORE,  remote AS 65000
+  BGP version 4
+  Peer-group members:
+    10.0.12.2  10.0.13.2
+"""
+EOS_GROUP = """BGP peer-group is CORE
+  BGP version 4
+  Static peer-group members:
+    VRF default:
+      10.0.12.2, state: Established
+    VRF CUST:
+      10.9.9.2, state: Idle
+"""
+XR_BGP = """router bgp 65000
+ neighbor-group CORE
+  remote-as 65000
+ !
+ neighbor 10.0.12.2
+  use neighbor-group CORE
+ !
+ neighbor 10.0.12.9
+  use neighbor-group OTHER
+ !
+ vrf CUST
+  neighbor 10.9.9.2
+   use neighbor-group CORE
+  !
+ !
+!
+"""
+SRL_GROUPS = json.dumps({"network-instance": [
+    {"name": "default", "protocols": {"bgp": {"neighbor": [
+        {"peer-address": "10.0.1.2", "peer-group": "ebgp"},
+        {"peer-address": "10.0.1.6", "peer-group": "other"}]}}},
+    {"name": "CUST", "protocols": {"bgp": {"neighbor": [
+        {"peer-address": "10.9.9.2", "peer-group": "ebgp"}]}}}]})
+
+
+def test_group_members_from_each_platform():
+    from holddown.adapters import iosxr, junos
+    assert junos.group_members(JUNOS_GROUP, "EBGP") == ["10.0.1.2", "10.0.3.1"]
+    assert junos.group_members("error: group not found", "EBGP") is None
+    assert junos.BGP_GROUP[0]("EBGP", "CUST") == "show bgp group EBGP instance CUST"
+    assert adapters.group_members(IOS_GROUP, "CORE") == ["10.0.12.2", "10.0.13.2"]
+    assert adapters.group_members(EOS_GROUP, "CORE") == ["10.0.12.2"]
+    assert adapters.group_members(EOS_GROUP, "CORE", "CUST") == ["10.9.9.2"]
+    assert adapters.group_members("% No such peer-group", "CORE") is None
+    assert iosxr.group_members(XR_BGP, "CORE") == ["10.0.12.2"]
+    assert iosxr.group_members(XR_BGP, "CORE", "CUST") == ["10.9.9.2"]
+    assert srlinux.group_members(SRL_GROUPS, "ebgp") == ["10.0.1.2"]
+    assert srlinux.group_members(SRL_GROUPS, "ebgp", "CUST") == ["10.9.9.2"]
+
+
+def test_a_group_is_judged_by_its_members():
+    down = (E(fx.GROUP_DOWN, "EBGP"),)
+    assert im.analyse(TRIANGLE, [("ams1", down)]).verdict == im.UNKNOWN
+    state = {"ams1": {"groups": {"EBGP": ["10.0.1.2"]}}}
+    impact = im.analyse(TRIANGLE, [("ams1", down)], state)
+    assert impact.verdict == im.REDUNDANT
+    assert impact.lines[0] == "ams1: every BGP session in group EBGP will go down: 10.0.1.2."
+    # Without the IGP every link is a path: each session has the other round it.
+    state = {"ams1": {"groups": {"EBGP": ["10.0.1.2", "10.0.3.1"]}}}
+    assert im.analyse(TRIANGLE, [("ams1", down)], state).verdict == im.REDUNDANT
+    # With it, the two links are paths by these sessions alone, and both go.
+    state = {**BGP_ONLY, "ams1": {**BGP_ONLY["ams1"], **state["ams1"]}}
+    impact = im.analyse(TRIANGLE, [("ams1", down)], state)
+    assert impact.verdict == im.SERVICE
+
+
+# Every router runs an IGP, on ports outside the triangle: its links are paths by their
+# BGP sessions alone.
+BGP_ONLY = {
+    "ams1": {"igp": {"ge-0/0/5.0 x": True}, "bgp": {"10.0.1.2": True, "10.0.3.1": True}},
+    "lon1": {"igp": {"ge-0/0/5.0 x": True}, "bgp": {"10.0.1.1": True, "10.0.2.2": True}},
+    "par1": {"igp": {"ge-0/0/5.0 x": True}, "bgp": {"10.0.2.1": True, "10.0.3.2": True}},
+}
+
+
+def test_an_empty_group_takes_nothing_down():
+    state = {"ams1": {"groups": {"EBGP": []}}}
+    assert im.analyse(TRIANGLE, [("ams1", (E(fx.GROUP_DOWN, "EBGP"),))],
+                      state).verdict == im.NONE
+
+
+def test_bgp_as_a_whole_is_every_session_the_router_showed():
+    state = {**BGP_ONLY, "ams1": {**BGP_ONLY["ams1"], "bgp": {
+        "10.0.1.2": True, "10.0.3.1": True, "10.9.9.2@CUST": True}}}
+    impact = im.analyse(TRIANGLE, [("ams1", (E(fx.GROUP_RESET, "", "local-as"),))], state)
+    assert impact.verdict == im.SERVICE
+    assert impact.lines[0] == ("ams1: every BGP session of BGP will flap (local-as changed): "
+                               "10.0.1.2, 10.0.3.1.")

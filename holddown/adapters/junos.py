@@ -312,6 +312,21 @@ def ping(address, source=""):
 
 ROUTE = (lambda prefix: f"show route {prefix} exact active-path", route)
 
+def group_members(text, group, vrf=""):
+    """The neighbours of a group from `show bgp group NAME`: the lines that hold an
+    address alone, with its port where the session is up; None when the output is not a
+    group's."""
+    if "Group Type" not in text:
+        return None
+    return list(dict.fromkeys(
+        found.group(1) for found in re.finditer(r"^\s*([0-9A-Fa-f.:]+?)(?:\+\d+)?\s*$",
+                                                text, re.M)
+        if ADDRESS.match(found.group(1)) and any(c.isdigit() for c in found.group(1))))
+
+
+BGP_GROUP = (lambda group, vrf: f"show bgp group {group}"
+             + (f" instance {vrf}" if vrf else ""), group_members)
+
 IGP = (("show ospf neighbor", ospf_adjacencies), ("show isis adjacency", isis_adjacencies))
 
 BASELINE = {"interfaces": ("show interfaces terse", interfaces),
@@ -378,6 +393,7 @@ PLATFORM = Platform(
     bgp_expect=bgp_expect,
     baseline=BASELINE,
     igp=IGP,
+    bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
     findings=findings,

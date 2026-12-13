@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations
+from . import ADDRESS, Platform, Server, expectations, group_members
 from .ios import BASELINE, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
@@ -386,6 +386,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,

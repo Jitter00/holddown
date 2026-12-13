@@ -264,6 +264,25 @@ def igp(text):
     return states
 
 
+def group_members(text, group, vrf=""):
+    """The neighbours of a group in one network instance, from the state tree."""
+    instances = _state(text, "network-instance")
+    if instances is None:
+        return None
+    found = []
+    for instance in instances:
+        if instance.get("name") != (vrf or "default"):
+            continue
+        for neighbour in ((instance.get("protocols") or {}).get("bgp") or {}).get(
+                "neighbor") or ():
+            if neighbour.get("peer-group") == group and neighbour.get("peer-address"):
+                found.append(str(neighbour["peer-address"]))
+    return found
+
+
+BGP_GROUP = (lambda group, vrf: "info from state / network-instance * protocols bgp "
+             "neighbor * peer-group | as json", group_members)
+
 IGP = (("info from state / network-instance * protocols ospf instance * area * "
         "interface * neighbor * adjacency-state | as json", igp),
        ("info from state / network-instance * protocols isis instance * interface * "
@@ -361,6 +380,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     baseline=BASELINE,
     igp=IGP,
+    bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
     route_hops=False,

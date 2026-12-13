@@ -165,6 +165,29 @@ def ping(address, source=""):
     return f"ping {address} count 5 timeout 1" + (f" source {source}" if source else "")
 
 
+def group_members(text, group, vrf=""):
+    """The neighbours that use a neighbor-group, from `show running-config router bgp`:
+    [address] in this VRF, or None when the output is not a BGP configuration."""
+    if not re.search(r"^router bgp\b", text, re.M):
+        return None
+    found, here, neighbour = [], "", None
+    for line in text.splitlines():
+        indent, words = len(line) - len(line.lstrip()), line.split()
+        if not words:
+            continue
+        if indent == 1 and words[0] == "vrf" and len(words) == 2:
+            here, neighbour = words[1], None
+        elif indent == 1:
+            here = ""
+            neighbour = words[1] if words[0] == "neighbor" and len(words) == 2 else None
+        elif words[0] == "neighbor" and len(words) == 2:
+            neighbour = words[1]
+        elif words[:2] == ["use", "neighbor-group"] and words[2:] == [group] and neighbour:
+            if here == (vrf or ""):
+                found.append(neighbour)
+    return list(dict.fromkeys(found))
+
+
 IGP = (("show ospf neighbor", ospf_adjacencies), ("show isis adjacency", isis_adjacencies))
 
 BASELINE = {"interfaces": ("show ipv4 interface brief", interfaces),
@@ -180,6 +203,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show bgp vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    bgp_group=(lambda group, vrf: "show running-config router bgp", group_members),
     ping=ping,
     route=(lambda prefix: f"show route {prefix}", cisco_route),
     bgp_expect=bgp_expect,

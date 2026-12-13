@@ -1122,8 +1122,12 @@ Limits, so that nobody reads more into the words than is there:
   read wrong.
 - **An iBGP or multihop session that flaps is "impact not determined"** unless the change
   also cuts its two routers off: which routes it carries is not modelled.
-- **A whole BGP group is "impact not determined"**: the topology does not list a group's
-  sessions.
+- **A whole BGP group is judged by its members**, read from the router at the dry run
+  (`show bgp group NAME` on Junos, `show ip bgp peer-group NAME` on IOS, IOS XE and EOS,
+  `show running-config router bgp` on IOS XR, the state tree on SR Linux); BGP as a whole
+  by every session the router showed in that VRF. Sessions the change takes down together
+  are judged together: a link that is a path only by one of them is no path round another.
+  Where the members cannot be read, the group is "impact not determined".
 - **A router or link missing from the topology** is "impact not determined", not "no
   impact": keep the file up to date with the network.
 

@@ -111,6 +111,10 @@ class Platform:
     # parser giving {"interface neighbour": adjacent} (igp_key) or None when it cannot
     # read the output. Their results are merged.
     igp: tuple = ()
+    # The members of a BGP group, read at the dry run for a group the change touches as a
+    # whole: (command(group, vrf), parser(text, group, vrf)), the parser giving the
+    # neighbours' addresses, or None when it cannot read the output. None: not read.
+    bgp_group: tuple | None = None
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
@@ -304,6 +308,42 @@ def isis_adjacencies(text):
             neighbour = before[-1]
         states[igp_key(fields[at], neighbour)] = state
     return states
+
+
+# A BGP group's name goes into a show command: one word of these characters.
+GROUP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+
+def _addresses(words):
+    return [w.strip(",;") for w in words if ADDRESS.match(w.strip(",;")) and
+            any(c.isdigit() for c in w)]
+
+
+def group_members(text, group, vrf=""):
+    """The neighbours a router lists under "members" for a peer group (IOS, IOS XE,
+    `show ip bgp peer-group NAME`; EOS, the same, with a line per VRF): [address], or
+    None when the output is not a peer group's. On EOS only the members in this VRF."""
+    if "peer-group is" not in text:
+        return None
+    found, inside, here = [], False, "default"
+    for line in text.splitlines():
+        if "members" in line.lower():
+            inside = True
+            continue
+        if not inside:
+            continue
+        stripped = line.strip()
+        if stripped.upper().startswith("VRF ") and stripped.endswith(":"):
+            here = stripped[4:-1].strip()
+            continue
+        words = _addresses(stripped.split())
+        if not words:
+            if stripped:
+                inside = False
+            continue
+        if here == (vrf or "default"):
+            found += words
+    return list(dict.fromkeys(found))
 
 
 PREFIX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")

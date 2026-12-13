@@ -702,11 +702,13 @@ def build(upstream, policy, session, source=None):
                 seen[kind] = None
         return seen
 
-    async def state_now(router):
+    async def state_now(router, diff=None):
         """What a router shows now, for the impact analysis, the approver and the commit:
         {kind: states} for its BGP sessions, interfaces and OSPF neighbours, where the
         platform can read them; a kind that cannot be read is None. Nothing is refused
-        here: the commit reads what it needs again."""
+        here: the commit reads what it needs again. With the diff of a dry run, also what
+        the impact analysis needs to judge that change: the members of the BGP groups it
+        touches as a whole."""
         a, seen = policy.adapter_for(router), {}
         if a.bgp_command and a.bgp_states:
             seen["bgp"] = await bgp_sessions(router)
@@ -721,7 +723,34 @@ def build(upstream, policy, session, source=None):
                 seen[kind] = None
         if a.igp:
             seen["igp"] = await igp_now(router, a)
+        if diff is not None and a.effects:
+            found = a.effects(diff, policy.mgmt(router))
+            groups = await groups_now(router, a, found)
+            if groups:
+                seen["groups"] = groups
         return seen
+
+    async def groups_now(router, a, found):
+        """The members of each BGP group the change takes down or resets as a whole:
+        {group@vrf: [neighbour] or None}. A name that cannot go into a command is not read."""
+        groups = {}
+        for e in found:
+            if e.kind not in (fx.GROUP_DOWN, fx.GROUP_RESET) or not e.target:
+                continue
+            key = fx.peer_key(e.target, e.vrf)
+            if key in groups:
+                continue
+            groups[key] = None
+            if not (a.bgp_group and adapters.GROUP_NAME.match(e.target)
+                    and (not e.vrf or adapters.VRF_NAME.match(e.vrf))):
+                continue
+            command, parse = a.bgp_group
+            text = await shown(router, command(e.target, e.vrf))
+            try:
+                groups[key] = None if text is None else parse(text, e.target, e.vrf)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                groups[key] = None
+        return groups
 
     async def igp_now(router, a):
         """A router's IGP adjacencies, OSPF and IS-IS merged: {"interface neighbour":
@@ -1831,7 +1860,7 @@ def build(upstream, policy, session, source=None):
             router, digest = args.get(a.router, ""), verdict.change_hash
             if args.get(a.dry_run) and text.startswith(a.dry_run_ok):
                 diff = a.diff_of(text)
-                now = {router: await state_now(router)}
+                now = {router: await state_now(router, diff)}
                 st.audit("state-read", router=router, hash=digest[:8],
                          kinds={kind: None if states is None else len(states)
                                 for kind, states in now[router].items()})

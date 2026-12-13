@@ -4,7 +4,15 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from . import ADDRESS, expectations, iosxe, isis_adjacencies, ospf_adjacencies, ospf_neighbors
+from . import (
+    ADDRESS,
+    expectations,
+    group_members,
+    iosxe,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+)
 from .ios import KEYWORDS
 
 OPENCONFIG = "{http://openconfig.net/yang/"
@@ -273,6 +281,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
     igp=IGP,
+    bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
     # ping (cEOS 4.35: "privileged mode required").
     ping=None,
