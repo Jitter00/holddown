@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/Jitter00/holddown/compare/v0.35.0...v0.36.0) (2026-12-13)
+
+
+### Features
+
+* read NetBox directly through its REST API ([#79](https://github.com/Jitter00/holddown/issues/79)) ([3665dc1](https://github.com/Jitter00/holddown/commit/3665dc12c68a2def742e4c253c99dd878ff67ddc))
+
 ## [0.35.0](https://github.com/Jitter00/holddown/compare/v0.34.0...v0.35.0) (2026-12-13)
 
 
