@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/Jitter00/holddown/compare/v0.32.0...v0.33.0) (2026-12-13)
+
+
+### Features
+
+* BGP neighbours in a VRF on every platform ([#73](https://github.com/Jitter00/holddown/issues/73)) ([18b68e3](https://github.com/Jitter00/holddown/commit/18b68e319d4c2e97871c0d938faf2f9bb53b35ea))
+
 ## [0.32.0](https://github.com/Jitter00/holddown/compare/v0.31.0...v0.32.0) (2026-12-13)
 
 
