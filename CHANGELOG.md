@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/Jitter00/holddown/compare/v0.34.0...v0.35.0) (2026-12-13)
+
+
+### Features
+
+* policy rules on the impact analysis, and the topology from NetBox or Nautobot ([#77](https://github.com/Jitter00/holddown/issues/77)) ([0a99bc5](https://github.com/Jitter00/holddown/commit/0a99bc51f790861489ef3a03626fa4bf34261a69))
+
 ## [0.34.0](https://github.com/Jitter00/holddown/compare/v0.33.0...v0.34.0) (2026-12-13)
 
 
