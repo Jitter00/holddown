@@ -189,3 +189,29 @@ def test_the_other_session_going_too_is_no_other_path():
 def test_a_multihop_session_that_brings_nothing():
     impact = im.analyse(TRIANGLE, [("ams1", IBGP)], _received([], ["10.9.0.0/16"]))
     assert impact.verdict == im.NONE
+
+
+# Found on the labs on 2026-12-13.
+EOS_RECEIVED = """BGP routing table information for VRF default
+Route status codes: s - suppressed contributor, * - valid, > - active, E - ECMP head
+                    % - Pending best path selection
+          Network                Next Hop              Metric  AIGP       LocPref Weight  Path
+ * >      10.255.0.42/32         10.0.4.2              0       -          100     0       65002 i
+"""
+SRL_RECEIVED = """Status codes: u=used, *=valid, >=best, x=stale, b=backup, w=unused-weight-only
+|  Status             Network                     Path-id                Next Hop    |
+|   u*>      10.255.0.2/32               0                           10.0.1.2        |
+1 received BGP routes : 1 used 1 valid
+"""
+SRL_RUNNING = """set / routing-policy prefix-set LO0 prefix 10.255.0.1/32 mask-length-range exact
+set / routing-policy policy EXPORT-LO0 default-action policy-result reject
+set / routing-policy policy EXPORT-LO0 statement 10 match prefix prefix-set LO0
+set / network-instance default protocols bgp group EBGP export-policy [ EXPORT-LO0 ]
+"""
+
+
+def test_what_the_labs_print():
+    assert adapters.received_prefixes(EOS_RECEIVED) == ["10.255.0.42/32"]
+    assert adapters.received_prefixes(SRL_RECEIVED) == ["10.255.0.2/32"]
+    assert adapters.policy_uses(SRL_RUNNING, "EXPORT-LO0") == ["BGP"]
+    assert adapters.policy_uses(SRL_RUNNING, "LO0") == ["routes"]

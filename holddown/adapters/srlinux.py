@@ -285,8 +285,8 @@ BGP_GROUP = (lambda group, vrf: "info from state / network-instance * protocols 
 
 IGP = (("info from state / network-instance * protocols ospf instance * area * "
         "interface * neighbor * adjacency-state | as json", igp),
-       ("info from state / network-instance * protocols isis instance * interface * "
-        "adjacency * adjacency-state | as json", igp))
+       # The adjacency list's keys take no wildcard: the whole IS-IS tree is read.
+       ("info from state / network-instance * protocols isis | as json", igp))
 
 
 def ping(address, source=""):

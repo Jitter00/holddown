@@ -356,7 +356,7 @@ def group_members(text, group, vrf=""):
 
 
 # Where a policy, prefix list or route map is made: the line names it after one of these.
-_DEFINES = (r"(?:set\s+)?(?:policy-options\s+|routing-policy\s+(?:policy-definitions\s+)?|"
+_DEFINES = (r"(?:set\s+)?(?:/\s+)?(?:policy-options\s+|routing-policy\s+(?:policy-definitions\s+)?|"
             r"ip\s+|ipv6\s+)?(?:policy-statement|prefix-list|community|as-path|route-map|"
             r"route-policy|prefix-set|community-set|as-path-set|policy|policy-definition|"
             r"community-list)(?:\s+(?:standard|expanded))?")
@@ -394,7 +394,7 @@ def policy_uses(text, name):
     return sorted(uses)
 
 
-RECEIVED = re.compile(r"^[\s*>ibdhrsSx=?]*?(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\s")
+RECEIVED = re.compile(r"^[\s|*>ibdhrsSuwx=?]*?(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\s")
 MOST_RECEIVED = 2000
 
 
@@ -404,7 +404,8 @@ def received_prefixes(text):
     neighbor ADDR routes` on IOS XR, `received-routes` on SR Linux): every line that
     starts, after its status codes, with a prefix. None when the output is not a table
     (an error, or more than MOST_RECEIVED prefixes, which are not compared one by one)."""
-    if re.search(r"^\s*(?:%|error|Error)", text, re.M):
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if first.startswith(("%", "error", "Error")):
         return None
     found = list(dict.fromkeys(m.group(1) for line in text.splitlines()
                                if (m := RECEIVED.match(line))))
