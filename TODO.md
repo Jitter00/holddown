@@ -308,6 +308,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 - [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
+- [ ] A recorded demo of remediation: packet loss on a link fires an alert, an agent
+      proposes taking the link out of service, Holddown checks the evidence and asks for
+      approval in Slack, and traffic moves to the other path (`lab/srlinux-remediation/`).
 - [ ] Approvals in Slack (`holddown slack`) were run against a real workspace on
       2026-12-11, with the tokens held by keyveil: a request shown, approved with the
       button, committed on vSRX 20.4, and the agent told by
