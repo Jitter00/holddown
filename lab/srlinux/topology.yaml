@@ -1,0 +1,16 @@
+# The routers and the link between them, for the impact analysis (see "Impact analysis"
+# in the README). Every policy names a topology file.
+devices:
+  srl1:
+    site: lab
+    loopbacks: [10.255.0.1]
+    interfaces:
+      ethernet-1/1: [10.0.1.1/30]
+  srl2:
+    site: lab
+    loopbacks: [10.255.0.2]
+    interfaces:
+      ethernet-1/1: [10.0.1.2/30]
+links:
+  - a: srl1:ethernet-1/1
+    b: srl2:ethernet-1/1

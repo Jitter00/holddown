@@ -29,3 +29,7 @@ production:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs a human approval
+
+# The routers and links the impact analysis places a change on: required.
+topology:
+  file: topology.yaml

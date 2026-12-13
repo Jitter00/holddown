@@ -21,6 +21,7 @@ command line instead, for classic IOS and for routers without NETCONF.
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, the upstream Holddown guards here. It is a project of its own; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it

@@ -81,7 +81,7 @@ class Policy:
     events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
-    topology: object = None                    # holddown.topology.Topology, if configured
+    topology: object = None                    # holddown.topology.Topology
     notify: nt.Notifier | None = None          # where a person is told of a few events
     slack: sl.Config | None = None             # approvals given in Slack (holddown/slack.py)
     raw: dict = field(default_factory=dict, repr=False)

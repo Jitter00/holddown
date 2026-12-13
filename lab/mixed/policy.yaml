@@ -35,3 +35,7 @@ production:
 
 approvals:
   ttl_minutes: 15
+
+# The routers and links the impact analysis places a change on: required.
+topology:
+  file: topology.yaml

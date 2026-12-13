@@ -75,6 +75,12 @@ production:
   # plan_ttl_minutes: 60          # how long a dry run stays good for its commit
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
 
+# The routers and links a change is placed on, to say what it does to the network (see
+# "Impact analysis" in the README). Required: `holddown init` writes a topology.yaml next
+# to this file with your routers and no links; put in their sites, addresses and links.
+topology:
+  file: topology.yaml
+
 # Standing checks: BGP sessions that have to be Established before any change on a router
 # is confirmed (a change file can set one aside for its own change), and what Holddown
 # tries from the router itself: a ping, and a prefix in the routing table.
@@ -91,9 +97,9 @@ production:
 #   established:
 #     router-name: [192.0.2.1]
 #   reachable:                           # addresses that answer a ping from the router
-#     router-name: [192.0.2.1, {address: 198.51.100.1, source: 203.0.113.1}]
+#     router-name: [192.0.2.1, {{address: 198.51.100.1, source: 203.0.113.1}}]
 #   prefixes:                            # IPv4 prefixes in its routing table
-#     router-name: [0.0.0.0/0, {prefix: 198.51.100.0/24, next_hop: 192.0.2.1}]
+#     router-name: [0.0.0.0/0, {{prefix: 198.51.100.0/24, next_hop: 192.0.2.1}}]
 #   seconds: 60
 #   baseline: [interfaces, ospf, routes]
 #   routes_drop_percent: 10
@@ -152,6 +158,26 @@ approvals:
   #   channel: C0123ABCD
   #   approvers:
   #     U0123ABCD: alice
+"""
+
+TOPOLOGY = """\
+# The routers, their sites, loopbacks and interface addresses, and the links between them.
+# Holddown places a change's effects here: which link a BGP session runs over, and what
+# can still reach what with it gone. A router or link not listed is "impact not
+# determined". See "Impact analysis" in the README.
+#
+# devices:
+#   vsrx1:
+#     site: ams
+#     loopbacks: [192.0.2.1]
+#     interfaces:
+#       ge-0/0/0: [10.0.1.1/30]
+# links:
+#   - a: vsrx1:ge-0/0/0
+#     b: vsrx2:ge-0/0/0
+#     circuit: AMS-LON-01        # optional
+devices:
+{devices}links: []
 """
 
 # A dedicated approval key comes first: the private key if it is on this machine, else the
@@ -364,6 +390,12 @@ def cmd_init(args):
         command_tools=", ".join(a.tools["command"]), commit=a.tools["commit"],
         confirm=a.tools["confirm"], prefixes=", ".join(a.allow_prefixes)))
     print(f"wrote {path}")
+    topology = path.parent / "topology.yaml"
+    if not topology.exists():
+        routers = "".join(f"  {name}:\n    site: \"\"\n    loopbacks: []\n    interfaces: {{}}\n"
+                          for name in args.lab)
+        topology.write_text(TOPOLOGY.format(devices=routers or "  {}\n"))
+        print(f"wrote {topology}: list your routers, their addresses and the links between them")
     listed = [word for word in upstream if word.endswith("devices.json")]
     if listed and not args.upstream:
         print(f"it starts the upstream server with the device list {listed[0]}: put your "

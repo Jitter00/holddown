@@ -7,7 +7,8 @@ its platform, so each is judged by its own rules: see
 [Routers of more than one kind behind one server](../../README.md#routers-of-more-than-one-kind-behind-one-server).
 Not affiliated with Juniper or Cisco.
 
-There is no topology file here, because the two routers do not run in one emulator. It was
+There is no emulator topology file here, because the two routers do not run in one emulator
+(`topology.yaml` lists them for the impact analysis, with no link between them). It was
 tried on `vsrx1` of the Junos lab (a vSRX on KVM, Junos 20.4) and `xe1` of
 [`lab/cml-iosxe/`](../cml-iosxe/README.md) (a Catalyst 8000V in Cisco Modeling Labs, IOS XE
 17.13), both labelled production in `policy.yaml`.
@@ -16,6 +17,7 @@ tried on `vsrx1` of the Junos lab (a vSRX on KVM, Junos 20.4) and `xe1` of
 |---|---|
 | `devices.example.json` | the routers' addresses and login, to copy to `devices.json` |
 | `policy.yaml` | the Holddown policy: one server, a platform per router |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it

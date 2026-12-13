@@ -1,0 +1,16 @@
+# The routers and the link between them, for the impact analysis (see "Impact analysis"
+# in the README). Every policy names a topology file.
+devices:
+  xe1:
+    site: lab
+    loopbacks: [10.255.0.21]
+    interfaces:
+      GigabitEthernet2: [10.0.2.1/30]
+  xe2:
+    site: lab
+    loopbacks: [10.255.0.22]
+    interfaces:
+      GigabitEthernet2: [10.0.2.2/30]
+links:
+  - a: xe1:GigabitEthernet2
+    b: xe2:GigabitEthernet2

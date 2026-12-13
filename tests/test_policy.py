@@ -288,3 +288,23 @@ def test_every_platform_gives_only_known_findings():
     for module in (eos, ios, iosxe, iosxr, junos, junos_netconf, srlinux):
         rules = getattr(module, "FINDING_RULES", None) or module.FINDING_PATTERNS
         assert {name for name, _ in rules} <= set(adapters.FINDINGS), module.__name__
+
+
+def test_init_writes_a_policy_and_a_topology_that_load(tmp_path, monkeypatch):
+    from argparse import Namespace
+
+    from holddown import cli
+    monkeypatch.setenv("HOLDDOWN_POLICY", str(tmp_path / "holddown" / "policy.yaml"))
+    for adapter in ("junos", "iosxe"):
+        cli.cmd_init(Namespace(adapter=adapter, upstream=None, lab=["r2"], force=True))
+        policy = pol.load(tmp_path / "holddown" / "policy.yaml")
+        assert policy.topology.sites == {"r2": ""}
+
+
+def test_a_policy_without_a_topology_does_not_load(tmp_path):
+    raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+    del raw["topology"]
+    path = tmp_path / "policy.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(SystemExit, match="names no topology"):
+        pol.load(path)

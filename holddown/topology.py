@@ -1,7 +1,7 @@
 """Topology: the links between routers, so that Holddown can say what a change does to the
 network and not only which parts of a configuration it touches.
 
-A topology is read from a file the policy names (`topology: {file: topology.yaml}`); NetBox
+A topology is read from a file every policy names (`topology: {file: topology.yaml}`); NetBox
 and Nautobot come later and fill in the same model.
 
     devices:
@@ -208,9 +208,12 @@ def parse(raw):
 
 
 def load(settings, base=None):
-    """The topology a policy's `topology` section names, or None when it names none."""
+    """The topology a policy's `topology` section names. Every policy names one: without it
+    no change's impact on the network can be judged."""
     if not settings:
-        return None
+        raise SystemExit("holddown: the policy names no topology. Add `topology: {file: "
+                         "topology.yaml}` and list the routers and links there: without one "
+                         "Holddown cannot say what a change does to the network")
     if not isinstance(settings, dict) or not settings.get("file"):
         raise SystemExit("holddown: topology: `file:` names a topology YAML file")
     path = Path(settings["file"]).expanduser()

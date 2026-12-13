@@ -30,6 +30,8 @@ commands:
   allow_prefixes: [show]
   platforms:
     junos: {allow_prefixes: [show, ping]}
+topology:
+  file: topology.yaml
 production:
   deny_findings: [lockout]
   allow_findings: [description]

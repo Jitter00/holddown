@@ -10,7 +10,7 @@ and signed by the approver.
 The verdict is the worst of:
     NONE        nothing that forwards traffic changes
     REDUNDANT   something goes down or flaps, and there is another path round it
-    UNKNOWN     Holddown cannot tell (no topology, an unknown statement, routing policy)
+    UNKNOWN     Holddown cannot tell (not in the topology, an unknown statement, routing policy)
     SERVICE     something goes down or flaps with no other path: sites or routers are cut off
 Approximations, said here so that nobody reads more into the words: "another path" means
 another link in the topology, not that the IGP uses it, nor that routes for the same

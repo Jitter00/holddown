@@ -20,6 +20,7 @@ the CML server itself is on.
 | `holddown-ios-mcp` | a small MCP server for IOS over SSH that comes with Holddown (`holddown/servers/ios.py`), the upstream Holddown guards here |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it
