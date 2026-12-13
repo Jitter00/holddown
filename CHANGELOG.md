@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.31.0](https://github.com/Jitter00/holddown/compare/v0.30.0...v0.31.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* a policy without a `topology:` section no longer loads. Add `topology: {file: topology.yaml}` and list the routers and links there.
+
+### Features
+
+* every policy names a topology file ([#69](https://github.com/Jitter00/holddown/issues/69)) ([d6e4ceb](https://github.com/Jitter00/holddown/commit/d6e4cebd1996c58409fcd25b4a9fc756550825dd))
+
 ## [0.30.0](https://github.com/Jitter00/holddown/compare/v0.29.1...v0.30.0) (2026-12-13)
 
 
