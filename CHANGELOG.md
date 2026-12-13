@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/Jitter00/holddown/compare/v0.29.1...v0.30.0) (2026-12-13)
+
+
+### Features
+
+* impact analysis of a change on the network topology ([#66](https://github.com/Jitter00/holddown/issues/66)) ([1c172a8](https://github.com/Jitter00/holddown/commit/1c172a844f8a5057afc6c163b965f0b126a772c0))
+
 ## [0.29.1](https://github.com/Jitter00/holddown/compare/v0.29.0...v0.29.1) (2026-12-12)
 
 
