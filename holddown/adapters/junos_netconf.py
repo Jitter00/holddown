@@ -220,6 +220,7 @@ PLATFORM = dataclasses.replace(
     bgp_states=junos.bgp_states,
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,
+    igp=junos.IGP,
     ping=junos.ping,
     route=junos.ROUTE,
     # Over NETCONF the router drops most pipe stages without a word, so the server takes

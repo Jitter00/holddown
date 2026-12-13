@@ -2,7 +2,15 @@
 import re
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
+from . import (
+    ADDRESS,
+    Platform,
+    Server,
+    expectations,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+)
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
 # Lockout is everything that decides who can reach and log in to the router: the management
@@ -304,6 +312,8 @@ def ping(address, source=""):
 
 ROUTE = (lambda prefix: f"show route {prefix} exact active-path", route)
 
+IGP = (("show ospf neighbor", ospf_adjacencies), ("show isis adjacency", isis_adjacencies))
+
 BASELINE = {"interfaces": ("show interfaces terse", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
@@ -367,6 +377,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     baseline=BASELINE,
+    igp=IGP,
     ping=ping,
     route=ROUTE,
     findings=findings,

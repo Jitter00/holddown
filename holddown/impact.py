@@ -16,15 +16,21 @@ What is up now, read from the routers at the dry run, is taken into account: a s
 that is already down does not "go down", and a link that is already down is no path
 round anything. Where it could not be read, everything counts as up.
 A session in a VRF is placed on that VRF's interfaces and loopbacks in the topology.
-Approximations, said here so that nobody reads more into the words: "another path" means
-another link in the topology, whatever VRF it is in, not that the IGP uses it, nor that
-routes for the same destinations come in over it.
+"Another path" means a link the routers' IGP has an adjacency over (OSPF or IS-IS, read
+at the dry run), or one that carries an Established BGP session of its own; a link of
+the topology with neither carries nothing round anything else. Links the IGP has an
+adjacency over that the topology file does not list are added to it, named as seen by
+the IGP. On a router whose adjacencies could not be read, or that runs no IGP, every link
+in the topology counts, as it did before. Approximation, said here so that nobody reads
+more into the words: a path is a path whatever VRF it is in, and that routes for the
+same destinations come in over it is not checked.
 """
+import dataclasses
 import re
 from dataclasses import dataclass
 
 from . import effects as fx
-from .topology import _port
+from .topology import End, Link, _port
 
 NONE, REDUNDANT, UNKNOWN, SERVICE = "none", "redundant", "unknown", "service"
 RANK = (NONE, REDUNDANT, UNKNOWN, SERVICE)
@@ -65,13 +71,16 @@ def _pair(one, two):
 def _link_text(topo, link):
     a, b = topo.site(link.a.device), topo.site(link.b.device)
     ends = f"{link.a}–{link.b}"
-    return f"{link.circuit} ({ends})" if link.circuit else ends + (
+    text = f"{link.circuit} ({ends})" if link.circuit else ends + (
         f" ({_pair(a, b)})" if a != b else "")
+    return text + (" (seen by the IGP, not in the topology file)" if link.seen else "")
 
 
 def _lost(topo, links, already=()):
-    """Who loses whom with these links gone, besides the links already down: site pairs,
-    else the routers at the ends of a link that no longer reach each other."""
+    """Who loses whom with these links gone, besides the links already down (or that
+    carry nothing): site pairs, else the routers at the ends of a link that no longer
+    reach each other."""
+    already = [link for link in already if link not in links]
     pairs = [_pair(*pair) for pair in topo.cut_off(links, base=already)]
     if not pairs:
         gone = [*already, *links]
@@ -85,7 +94,9 @@ def _lost(topo, links, already=()):
 # What a router showed at the dry run: {router: {"bgp": {neighbour: Established},
 # "interfaces": {name: up}, "ospf": {neighbour: adjacent}}}, a kind None where it could
 # not be read.
-STATE_KINDS = {"bgp": "BGP sessions", "interfaces": "interfaces", "ospf": "OSPF neighbours"}
+# "igp" is {"interface neighbour": adjacent} (adapters.igp_key), OSPF and IS-IS together.
+STATE_KINDS = {"bgp": "BGP sessions", "interfaces": "interfaces", "ospf": "OSPF neighbours",
+               "igp": "IGP adjacencies"}
 
 
 def _short(name):
@@ -108,6 +119,72 @@ def session_up(state, device, address, vrf=""):
     return (((state or {}).get(device) or {}).get("bgp") or {}).get(fx.peer_key(address, vrf))
 
 
+def _same_port(one, two):
+    return _short(_port(one)) == _short(_port(two))
+
+
+def igp_adjacencies(state, device):
+    """[(interface, neighbour, adjacent)] a router showed at the dry run; None when its
+    IGP adjacencies were not read."""
+    shown = ((state or {}).get(device) or {}).get("igp")
+    if shown is None:
+        return None
+    return [(*key.split(" ", 1), up) for key, up in sorted(shown.items()) if " " in key]
+
+
+def _device_of(topo, neighbour):
+    """The router an IGP neighbour is, by its system ID (a host name) or its router ID
+    (a loopback in the topology); None when it is not in the topology."""
+    if neighbour in topo.sites:
+        return neighbour
+    return topo.loopbacks.get(("", neighbour))
+
+
+def igp_seen(topo, state):
+    """Links the routers' IGP has an adjacency over that the topology does not list:
+    (Link, ...) with seen=True. The far end's interface is the one its own router shows
+    the adjacency on, or "?" where that router's adjacencies were not read."""
+    found = {}
+    for device in topo.sites:
+        for interface, neighbour, up in igp_adjacencies(state, device) or ():
+            far = _device_of(topo, neighbour)
+            if not up or far is None or far == device or topo.links_on(device, interface):
+                continue
+            back = next((i for i, n, ok in igp_adjacencies(state, far) or ()
+                         if _device_of(topo, n) == device), "?")
+            key = frozenset(((device, _short(_port(interface))), (far, _short(_port(back)))))
+            found.setdefault(key, Link(End(device, interface), End(far, back), seen=True))
+    return tuple(found[key] for key in sorted(found, key=sorted))
+
+
+def idle_links(topo, state):
+    """The links of the topology that carry nothing round anything else: on a router
+    that runs an IGP neither end has an adjacency over it, and no Established BGP session
+    runs over it. A link with an end on a router whose IGP was not read, or that runs
+    none, carries what it always did."""
+    idle = []
+    for link in topo.links:
+        shown = [igp_adjacencies(state, end.device) for end in link.ends()]
+        if any(seen is None or not seen for seen in shown):
+            continue                    # not read, or no IGP on that router
+        if any(up and _same_port(interface, end.interface)
+               for end, seen in zip(link.ends(), shown, strict=True) for interface, _, up in seen):
+            continue
+        if any(up and (session := topo.session_for(end.device, *_address_vrf(peer)))
+               and session.link == link
+               for end in link.ends()
+               for peer, up in ((((state or {}).get(end.device) or {}).get("bgp") or {})
+                                .items())):
+            continue
+        idle.append(link)
+    return idle
+
+
+def _address_vrf(peer):
+    address, _, vrf = str(peer).partition("@")
+    return address, vrf
+
+
 def _in_vrf(e):
     return f" in vrf {e.vrf}" if e.vrf else ""
 
@@ -125,7 +202,15 @@ class _Analysis:
     def __init__(self, topo, state=None):
         self.topo, self.lines, self.verdict = topo, [], NONE
         self.state = state or {}
+        if topo and state:
+            seen = igp_seen(topo, state)
+            if seen:
+                self.topo = topo = dataclasses.replace(topo, links=topo.links + seen)
         self.already = down_links(topo, state)
+        # Links that are up but carry nothing round anything else count as gone, except
+        # where they are the links judged.
+        self.idle = ([link for link in idle_links(topo, state) if link not in self.already]
+                     if topo else [])
 
     def say(self, level, line):
         if line not in self.lines:      # two effects can read the same
@@ -138,7 +223,7 @@ class _Analysis:
         if links and all(link in self.already for link in links):
             self.say(NONE, f"{what} It is already down: nothing more is lost.")
             return
-        lost = _lost(self.topo, links, self.already)
+        lost = _lost(self.topo, links, [*self.already, *self.idle])
         if lost:
             self.say(SERVICE, f"{what} No redundant path: {', '.join(lost)} lose "
                               f"connectivity while it is down.")
@@ -151,6 +236,7 @@ def analyse(topo, changes, state=None):
     order, with effects None where the platform cannot read them. `state` is what the
     routers showed at the dry run (see STATE_KINDS); without it everything counts as up."""
     an = _Analysis(topo, state)
+    topo = an.topo                      # with the links the IGP shows that it does not list
     quiet, management, sessions, disrupted, removed = {}, {}, [], {}, []
     for router, found in changes:
         if found is None:
@@ -226,8 +312,28 @@ def analyse(topo, changes, state=None):
     if not an.lines:
         an.lines.append("No change found.")
     if state:
+        an.lines += igp_lines(an, state)
         an.lines += state_lines(state, topo)
     return Impact(an.verdict, tuple(an.lines))
+
+
+def igp_lines(an, state):
+    """What the analysis took from the IGP, for the approver: links it does not count as
+    a path, links it found, and routers where it could not tell."""
+    lines = []
+    if an.idle:
+        lines.append(f"Not a path round anything (no IGP adjacency or BGP session over "
+                     f"it): {', '.join(_link_text(an.topo, link) for link in an.idle)}.")
+    seen = [link for link in an.topo.links if link.seen] if an.topo else []
+    if seen:
+        lines.append(f"Counted as links: {', '.join(_link_text(an.topo, one) for one in seen)}.")
+    unread = [router for router, shown in state.items()
+              if "igp" in (shown or {}) and shown["igp"] is None]
+    if unread:
+        lines.append(f"IGP adjacencies not read on {', '.join(unread)}: every link of "
+                     f"{'that router' if len(unread) == 1 else 'those routers'} in the "
+                     f"topology counts as a path.")
+    return lines
 
 
 def state_lines(state, topo=None):
@@ -237,15 +343,15 @@ def state_lines(state, topo=None):
     lines = []
     for router, shown in state.items():
         said, unread = [], []
-        for kind in ("bgp", "ospf"):
-            if kind not in shown:
+        for kind in ("bgp", "ospf", "igp"):
+            if kind not in shown or (kind == "ospf" and shown.get("igp") is not None):
                 continue
             if shown[kind] is None:
                 unread.append(STATE_KINDS[kind])
                 continue
             up = sorted(name for name, ok in shown[kind].items() if ok)
             down = sorted(name for name, ok in shown[kind].items() if not ok)
-            name = "BGP" if kind == "bgp" else "OSPF"
+            name = {"bgp": "BGP", "ospf": "OSPF", "igp": "IGP"}[kind]
             if up:
                 said.append(f"{name} up: {', '.join(up)}")
             if down:
@@ -275,7 +381,7 @@ def state_changes(before, now):
     reason to ask again."""
     changed = []
     for kind, what in (("bgp", "BGP session"), ("ospf", "OSPF neighbour"),
-                       ("interfaces", "interface")):
+                       ("igp", "IGP adjacency"), ("interfaces", "interface")):
         was, is_now = (before or {}).get(kind), (now or {}).get(kind)
         if not was or is_now is None:
             continue
@@ -347,7 +453,7 @@ def _session(an, router, e, removed, session, both=False):
         an.judge([session.link], f"{name} over {_link_text(topo, session.link)} will "
                                  f"{verb}{because}.")
         return
-    if not topo.session_survives(session, [*removed, *an.already]):
+    if not topo.session_survives(session, [*removed, *an.already, *an.idle]):
         an.say(SERVICE, f"Multihop {name} ({e.target}) will {verb}{because}, and with the "
                         f"links above gone the two routers no longer reach each other.")
         return

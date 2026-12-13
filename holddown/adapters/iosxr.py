@@ -4,7 +4,7 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from . import cisco_route, expectations, iosxe, ospf_neighbors
+from . import cisco_route, expectations, iosxe, isis_adjacencies, ospf_adjacencies, ospf_neighbors
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 
@@ -165,6 +165,8 @@ def ping(address, source=""):
     return f"ping {address} count 5 timeout 1" + (f" source {source}" if source else "")
 
 
+IGP = (("show ospf neighbor", ospf_adjacencies), ("show isis adjacency", isis_adjacencies))
+
 BASELINE = {"interfaces": ("show ipv4 interface brief", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
@@ -177,6 +179,7 @@ PLATFORM = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_vrf_command=lambda vrf: f"show bgp vrf {vrf} summary",
     baseline=BASELINE,
+    igp=IGP,
     ping=ping,
     route=(lambda prefix: f"show route {prefix}", cisco_route),
     bgp_expect=bgp_expect,

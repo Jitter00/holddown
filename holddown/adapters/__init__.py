@@ -106,6 +106,11 @@ class Platform:
     # {OSPF neighbour: adjacent} or {routing table: active routes}, or None when the
     # output is not what it knows.
     baseline: dict = field(default_factory=dict)
+    # The IGP adjacencies the impact analysis walks, read at the dry run and again before
+    # the commit: (show command, parser) pairs, one per protocol (OSPF, IS-IS), each
+    # parser giving {"interface neighbour": adjacent} (igp_key) or None when it cannot
+    # read the output. Their results are merged.
+    igp: tuple = ()
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
@@ -235,6 +240,69 @@ def ospf_neighbors(text):
             continue
         peer = fields[-2] if V4.match(fields[-2]) else fields[0]
         states[peer] = any(f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
+    return states
+
+
+def igp_key(interface, neighbour):
+    """How one IGP adjacency is named in what a router shows: its interface and the
+    neighbour's router ID or system ID, one word each."""
+    return f"{interface} {neighbour}"
+
+
+def ospf_adjacencies(text):
+    """{"interface neighbour": adjacent} from the OSPF neighbour table of Junos, IOS,
+    IOS XE, IOS XR or EOS, the neighbour named by its router ID. Junos gives address,
+    interface, state, ID; the others ID first and the interface last."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or not V4.match(fields[0]):
+            continue
+        if V4.match(fields[3]) and not V4.match(fields[1]):      # Junos
+            interface, neighbour = fields[1], fields[3]
+        else:
+            interface, neighbour = fields[-1], fields[0]
+        states[igp_key(interface, neighbour)] = any(
+            f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
+    return states
+
+
+ISIS_STATE = {"up": True, "init": False, "initializing": False, "down": False,
+              "failed": False}
+# An interface's name in a neighbour table, told apart from a host name (`xr2`) by how
+# the vendors name their ports, long or short.
+INTERFACE_NAME = re.compile(
+    r"^(?:(?:ge|xe|et|mge|fe)-\d|ae\d|ethernet-\d|(?:Ethernet|Et|GigabitEthernet|Gi|"
+    r"TenGigE?|TenGigabitEthernet|Te|FastEthernet|Fa|HundredGigE?|Hu|FortyGigE?|Fo|"
+    r"TwentyFiveGigE?|Twe|Port-[Cc]hannel|Po|Bundle-Ether|BE|Vlan|Tunnel|Tu|Serial|Se|"
+    r"irb|reth)\d)[\w/.:-]*$")
+ISIS_LEVEL = re.compile(r"^L(?:1|2|1L2)$", re.I)
+
+
+def isis_adjacencies(text):
+    """{"interface neighbour": adjacent} from `show isis adjacency` (Junos, IOS XR) or
+    `show isis neighbors` (IOS, IOS XE, EOS), the neighbour named by its system ID (its
+    host name where the router knows it). A line has a state (Up, Init, Down) and an
+    interface; the system ID is the word just before the interface, or after it where
+    the interface comes first (Junos). A router without IS-IS has no such lines."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        state = next((ISIS_STATE[f.lower()] for f in fields if f.lower() in ISIS_STATE), None)
+        if state is None or len(fields) < 4:
+            continue
+        at = next((i for i, f in enumerate(fields)
+                   if INTERFACE_NAME.match(f) and not ISIS_LEVEL.match(f)), None)
+        if at is None:
+            continue
+        if at == 0:
+            neighbour = fields[1]
+        else:
+            before = [f for f in fields[:at] if not ISIS_LEVEL.match(f)]
+            if not before:
+                continue
+            neighbour = before[-1]
+        states[igp_key(fields[at], neighbour)] = state
     return states
 
 

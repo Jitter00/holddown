@@ -719,7 +719,24 @@ def build(upstream, policy, session, source=None):
                 seen[kind] = None if text is None else parse(text)
             except Exception:           # noqa: BLE001  output the parser does not know
                 seen[kind] = None
+        if a.igp:
+            seen["igp"] = await igp_now(router, a)
         return seen
+
+    async def igp_now(router, a):
+        """A router's IGP adjacencies, OSPF and IS-IS merged: {"interface neighbour":
+        adjacent}; None when no protocol's table could be read."""
+        merged, read = {}, False
+        for command, parse in a.igp:
+            text = await shown(router, command)
+            try:
+                found = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                found = None
+            if found is not None:
+                read = True
+                merged.update(found)
+        return merged if read else None
 
     async def state_problems(router, state, digest, **where):
         """What was up on a router at its dry run and is not now: [text]."""

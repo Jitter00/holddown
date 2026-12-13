@@ -1101,8 +1101,18 @@ shows, in `established`, in a change file and in `expected_down`, a neighbour in
 
 Limits, so that nobody reads more into the words than is there:
 
-- **"Another path" means another link in the topology file**, whatever VRF it is in, not
-  that the IGP uses it, nor that routes for the same destinations arrive over it.
+- **"Another path" means a link the IGP uses, or one with an Established BGP session of
+  its own.** Holddown reads each router's OSPF and IS-IS adjacencies at the dry run (`show
+  ospf neighbor` and `show isis adjacency` on Junos and IOS XR, `show ip ospf neighbor` and
+  `show isis neighbors` on IOS, IOS XE and EOS, the state tree on SR Linux). A link of the
+  topology that neither carries is not a path round anything, and the approver is told so;
+  a link the IGP has an adjacency over that the file does not list is counted, named as
+  "seen by the IGP". On a router that runs no IGP, or whose adjacencies could not be read,
+  every link in the file counts. A path is a path whatever VRF it is in, and that routes
+  for the same destinations arrive over it is not checked. An IGP neighbour is placed by
+  its system ID (a router's name in the topology) or its router ID (a loopback there).
+- **An IGP adjacency that was up at the dry run and is down before the commit** asks for
+  the approval again (`state-changed`), as a BGP session or an interface does.
 - **A neighbour in a VRF the topology does not give its router** is "impact not
   determined", and its session is not read (except on SR Linux, which shows them all): a
   change to it is not held to anything.

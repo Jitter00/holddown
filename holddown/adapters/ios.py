@@ -4,7 +4,16 @@ import ipaddress
 import re
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, cisco_route, expectations, ospf_neighbors
+from . import (
+    ADDRESS,
+    Platform,
+    Server,
+    cisco_route,
+    expectations,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+)
 
 
 def kw(word, least):
@@ -343,6 +352,8 @@ def route_command(prefix):
 
 ROUTE = (route_command, cisco_route)
 
+IGP = (("show ip ospf neighbor", ospf_adjacencies), ("show isis neighbors", isis_adjacencies))
+
 BASELINE = {"interfaces": ("show ip interface brief", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
@@ -396,6 +407,7 @@ PLATFORM = Platform(
     bgp_command="show ip bgp summary",
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
+    igp=IGP,
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,

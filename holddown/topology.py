@@ -67,6 +67,7 @@ class Link:
     a: End
     b: End
     circuit: str = ""
+    seen: bool = False            # found from the routers' IGP, not listed in the file
 
     def ends(self):
         return (self.a, self.b)

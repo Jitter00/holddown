@@ -4,7 +4,7 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from . import ADDRESS, expectations, iosxe, ospf_neighbors
+from . import ADDRESS, expectations, iosxe, isis_adjacencies, ospf_adjacencies, ospf_neighbors
 from .ios import KEYWORDS
 
 OPENCONFIG = "{http://openconfig.net/yang/"
@@ -245,6 +245,8 @@ def route(text, prefix):
     return list(dict.fromkeys(re.findall(r"via (\d{1,3}(?:\.\d{1,3}){3})", "\n".join(own))))
 
 
+IGP = (("show ip ospf neighbor", ospf_adjacencies), ("show isis neighbors", isis_adjacencies))
+
 BASELINE = {"interfaces": ("show interfaces description", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
@@ -270,6 +272,7 @@ PLATFORM = dataclasses.replace(
     bgp_command="show ip bgp summary",
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
+    igp=IGP,
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
     # ping (cEOS 4.35: "privileged mode required").
     ping=None,

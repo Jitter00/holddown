@@ -3,7 +3,7 @@ import json
 import re
 
 from .. import effects as fx
-from . import Platform, Server, expectations
+from . import Platform, Server, expectations, igp_key
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -238,6 +238,38 @@ def ospf(text):
     return states
 
 
+def igp(text):
+    """{"interface neighbour": adjacent} from the OSPF or IS-IS state tree: an OSPF
+    neighbour by its router ID, an IS-IS adjacency by its neighbour's system ID, each
+    under the interface it was found on. A router without the protocol answers with an
+    empty tree."""
+    if _state(text, "network-instance") is None:
+        return None
+    states = {}
+
+    def walk(node, interface=""):
+        if isinstance(node, dict):
+            interface = str(node.get("interface-name") or interface)
+            if "adjacency-state" in node:
+                neighbour = node.get("router-id") or node.get("neighbor-system-id")
+                if neighbour and interface:
+                    states[igp_key(interface, neighbour)] = str(
+                        node["adjacency-state"]).lower() in ("full", "two-way", "2-way", "up")
+            for child in node.values():
+                walk(child, interface)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child, interface)
+    walk(json.loads(text))
+    return states
+
+
+IGP = (("info from state / network-instance * protocols ospf instance * area * "
+        "interface * neighbor * adjacency-state | as json", igp),
+       ("info from state / network-instance * protocols isis instance * interface * "
+        "adjacency * adjacency-state | as json", igp))
+
+
 def ping(address, source=""):
     return (f"ping {address} network-instance default -c 5"
             + (f" -I {source}" if source else ""))
@@ -328,6 +360,7 @@ PLATFORM = Platform(
                  "session-state | as json"),
     bgp_states=bgp_states,
     baseline=BASELINE,
+    igp=IGP,
     ping=ping,
     route=ROUTE,
     route_hops=False,
