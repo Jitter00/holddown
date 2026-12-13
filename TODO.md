@@ -57,22 +57,6 @@ already listed further down, this names its section and the item stays there.
 
 ## Gaps in the proxy
 
-- [x] **Read the routers' state when a change is asked for, not only around its commit.**
-      Done 2026-12-13: read at the dry run, shown in the analysis, used by it, and the
-      commit refused (`state-changed`) when what was up is down. Run on the SR Linux lab.
-      Important. Today Holddown reads the BGP sessions and the baseline (interfaces, OSPF,
-      routes) just before the commit and again before the confirm, so the approver and
-      the impact analysis judge a change with no idea of what is up now. Read the same at
-      the dry run and keep it with the request:
-      - **The approver sees what is up now** that the change has to leave up (what "nothing
-        up before the commit is down after it" will hold the change to), and what is
-        already down.
-      - **The impact analysis uses it.** A session that is already down does not "go
-        down" (in the lab run of 2026-12-13 it said so); a redundant path counts only when
-        its link and its sessions are up now.
-      - **The commit compares.** When the state at the commit is not the state the
-        approver was shown (the other path went down in the meantime), the approval was
-        given for another network: ask again, and say what changed.
 - [ ] Change sets (`holddown_change_set`) were run against a stand-in server only: run one
       on two lab routers, with an approval, a session under `established`, a member that
       fails and a timer that runs out. Measure how long a commit takes on each platform:
@@ -194,8 +178,6 @@ already listed further down, this names its section and the item stays there.
 What a router did is still mostly what the upstream MCP server says it did. The witness
 (`holddown/witness.py`) reads the router's own diff of a commit, on Junos.
 
-- [x] Run the witness in the Junos lab. Done on 2026-12-12 on vSRX 20.4R3 with both
-      adapters, for an interface description and a BGP change; see the README.
 - [ ] Statements Junos completes at the commit (the `uid` of a new login) are in the
       witness's diff and not in the dry run's. Find the others, and leave them out of the
       line-by-line comparison. Not tried: a change that holds a secret, and a change set.
@@ -326,6 +308,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 - [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
+- [ ] A recorded demo of remediation: packet loss on a link fires an alert, an agent
+      proposes taking the link out of service, Holddown checks the evidence and asks for
+      approval in Slack, and traffic moves to the other path (`lab/srlinux-remediation/`).
 - [ ] Approvals in Slack (`holddown slack`) were run against a real workspace on
       2026-12-11, with the tokens held by keyveil: a request shown, approved with the
       button, committed on vSRX 20.4, and the agent told by
@@ -338,29 +323,47 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 ## Impact analysis
 
-- [x] Findings for the policy from the analysis: `no_redundant_path`, `impact_unknown`, and
-      `impact_undeclared` where the agent's `affected` does not name what Holddown found.
-      Done 2026-12-13, each with approve, four_eyes or deny. Not run on a lab yet.
-- [x] The topology from NetBox and Nautobot: interfaces, cables, circuit terminations, IP
-      addresses, sites. Done 2026-12-13: read against the sot VM's NetBox 4.7 and
-      Nautobot 2.4, with the five lab links cabled there (one through a circuit). NetBox
-      was read through its REST API with the same fields, not through netbox-mcp-server;
-      not run through the proxy on the bastion.
-- [x] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux). Dry-run on
-      every lab on 2026-12-13.
-- [x] The routers' own IGP neighbours next to the file, so that "another path" means one
-      the IGP uses. Done 2026-12-13: OSPF and IS-IS adjacencies by interface, links the
-      file does not list added. The IS-IS parsers were tested on captured output only: no
-      lab runs IS-IS.
-- [ ] Run the impact reads of 2026-12-13 end to end through a dry run on a lab with an
-      IGP (no lab runs OSPF or IS-IS yet): IGP links, a group shut, a static route
-      removed, a policy edited, an iBGP session reset. The show commands and parsers were
-      checked by hand on vSRX, cEOS and SR Linux; IOS, IOS XE and IOS XR only on captured
-      output.
+- [x] Run the impact reads end to end through a dry run on a lab with an IGP. Done
+      2026-12-13 through the real proxy on the cEOS lab (OSPF) and the SR Linux lab (IS-IS),
+      each with a third router on two links and iBGP between loopbacks: an IGP link shut,
+      made passive and taken out of the IGP, both links shut, a group shut (SR Linux) or
+      reset (EOS), a static route removed, a policy and a prefix list edited, an iBGP session
+      reset. Fixed on the way: SR Linux IS-IS adjacencies were never read (26.7 says `state`,
+      not `adjacency-state`); a link the IGP does not use still counted as another path,
+      because the far end is never read at a dry run; a policy's use was read from names in
+      the line (STATIC-OUT as "routes", a use in IBGP-OUT as "BGP"); the cEOS lab's login
+      could not read `show running-config` (needs `aaa authorization exec default local`).
+- [x] The same dry runs on IOS, IOS XE and IOS XR. Done 2026-12-13: each CML lab rebuilt
+      with a second link, OSPF and IS-IS on both, a static route, a route map or policy, and
+      a multihop eBGP session between the loopbacks (in place of iBGP: the two routers are
+      in different AS). Fixed on the way: IS-IS on IOS XR, IOS and IOS XE names interfaces
+      short (Gi0/0/0/0, Et0/1), so every link was counted twice and two links shut still
+      had "another path"; IOS XR read a route-policy applied under a neighbour as its
+      definition ("nothing uses it"), a neighbor-group shut as all of BGP, and a static
+      route not at all; IOS and IOS XE read the IGP under an interface (`ip router isis`,
+      `ip ospf cost`) as an address change; IOS XE read OSPF passive-interface as
+      undetermined, a static route's mask as its next hop, and a prefix-list as a policy
+      named "prefixes" that nothing uses.
+- [ ] A session reset says its routes are "withdrawn ... unless a less specific route
+      covers them" when the IGP carries the same prefix (eos3's loopback over OSPF): look
+      at the router's route for each prefix, as a static route removed does.
+- [ ] Small lines seen in the IGP lab runs: on EOS an interface made passive in OSPF gives
+      two lines (adjacency changes, and made passive); a static route removed gives a
+      "routing change (static)" line as well as its own. OpenConfig on EOS has no peer group
+      shutdown, so a group shut was run on SR Linux only.
 - [ ] A verdict for an iBGP session that carries a full table: compare counts (how many
       prefixes come in over this session alone) instead of the prefixes one by one, which
       stops at 2000 a neighbour.
-- [ ] A routing policy that something uses is still "impact not determined": work out
-      which received or sent prefixes it changes (Junos `test policy`).
-- [x] Use the state read at the request (first item of "Gaps in the proxy"): what is
-      already down, and whether a redundant path is up.
+- [x] A routing policy that something uses is still "impact not determined": work out
+      which received or sent prefixes it changes. Done 2026-12-13 as a bound: each BGP
+      neighbour the policy reaches (directly, through a group, or through a route map or
+      policy that refers to it), in which direction, and the prefixes received from or
+      sent to it that the change can touch; exact for a prefix list or set (those within
+      the changed entries), every prefix through it otherwise. Run on cEOS, SR Linux, IOS,
+      IOS XR and vSRX. Junos `test policy` was not used: it runs the committed policy,
+      not the candidate.
+- [ ] A changed policy's verdict is still "impact not determined": what it does to the
+      prefixes it reaches (refuses, accepts, changes attributes) is not worked out, and
+      the prefixes it refuses or holds back today are not read (received and advertised
+      routes are after policy). Junos `show route receive-protocol ... hidden` and IOS
+      soft-reconfiguration inbound would show the refused side.
