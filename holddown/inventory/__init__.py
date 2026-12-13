@@ -3,13 +3,12 @@
 The rules need two facts per router that are not in a change itself: whether the router is
 production, and which of its interfaces carry management access. Without an inventory both
 come from the policy file and from each adapter's own assumption. With one, Holddown asks
-the source of truth: NetBox through its MCP server, which Holddown starts next to the
-upstream, and Nautobot through its GraphQL API.
+the source of truth: NetBox through its REST API, or through its MCP server where the
+policy names a `command` to start it next to the upstream, and Nautobot through its
+GraphQL API.
 
     inventory:
       source: netbox
-      command: uvx
-      args: [netbox-mcp-server]
       env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=..., NETBOX_TOKEN=...
       refresh_minutes: 5
 
@@ -17,7 +16,8 @@ The agent never talks to the source. Give Holddown a read-only token: whoever ca
 the source of truth decides what Holddown treats as production.
 
 A source module supplies `async fetch(client, settings, environment) -> {router: Facts}`,
-where `client` is the MCP session to its server, or None for a source with DIRECT set.
+where `client` is the MCP session to its server, or None for a source asked directly: one
+with DIRECT set, or whose `direct(settings)` says so (NetBox without a `command`).
 """
 import os
 import time
@@ -62,6 +62,9 @@ class Inventory:
     @property
     def direct(self):
         """Whether the source is asked directly, with no MCP server in between."""
+        decides = getattr(self.source, "direct", None)
+        if callable(decides):
+            return bool(decides(self.settings))
         return bool(getattr(self.source, "DIRECT", False))
 
     def stale(self, now=None):
