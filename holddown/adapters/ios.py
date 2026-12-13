@@ -14,6 +14,7 @@ from . import (
     isis_adjacencies,
     ospf_adjacencies,
     ospf_neighbors,
+    received_prefixes,
 )
 
 
@@ -405,6 +406,13 @@ SERVER = Server(
     platforms={"ios": "ios"},
 )
 
+def received(address, vrf=""):
+    return (f"show ip bgp vpnv4 vrf {vrf} neighbors {address} routes" if vrf
+            else f"show ip bgp neighbors {address} routes")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     name="ios",
     dry_run_ok="Dry run: changes worked out",
@@ -412,6 +420,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    bgp_received=BGP_RECEIVED,
     running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,

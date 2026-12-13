@@ -1120,8 +1120,16 @@ Limits, so that nobody reads more into the words than is there:
   bare addresses, so a neighbour in a VRF is also seen there as if it were in the default.
   Where a VRF peer has the same address as a default one, the default's state may be
   read wrong.
-- **An iBGP or multihop session that flaps is "impact not determined"** unless the change
-  also cuts its two routers off: which routes it carries is not modelled.
+- **An iBGP or multihop session that flaps while its routers still reach each other** is
+  judged by the routes it brings. At the dry run Holddown reads the prefixes the router
+  has received from that neighbour and from each of its other Established neighbours in
+  the same VRF (`show route receive-protocol bgp` on Junos, `show ip bgp neighbors ADDR
+  routes` on IOS, IOS XE and EOS, `show bgp neighbor ADDR routes` on IOS XR,
+  `received-routes` on SR Linux); at most 16 neighbours and 2000 prefixes each. Every
+  prefix also sent by a session that stays up: "disruptive, with a redundant path". Some
+  sent over this one alone: "service impacting", with the prefixes named, though a less
+  specific route (a default) may still cover them. Where they cannot be read: "impact not
+  determined".
 - **A whole BGP group is judged by its members**, read from the router at the dry run
   (`show bgp group NAME` on Junos, `show ip bgp peer-group NAME` on IOS, IOS XE and EOS,
   `show running-config router bgp` on IOS XR, the state tree on SR Linux); BGP as a whole

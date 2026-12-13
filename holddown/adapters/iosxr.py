@@ -4,7 +4,15 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from . import cisco_route, expectations, iosxe, isis_adjacencies, ospf_adjacencies, ospf_neighbors
+from . import (
+    cisco_route,
+    expectations,
+    iosxe,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+    received_prefixes,
+)
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
 
@@ -194,6 +202,13 @@ BASELINE = {"interfaces": ("show ipv4 interface brief", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
 
+def received(address, vrf=""):
+    return (f"show bgp vrf {vrf} neighbor {address} routes" if vrf
+            else f"show bgp neighbor {address} routes")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="iosxr",
@@ -203,6 +218,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show bgp vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    bgp_received=BGP_RECEIVED,
     running="show running-config",
     bgp_group=(lambda group, vrf: "show running-config router bgp", group_members),
     ping=ping,

@@ -134,3 +134,58 @@ def test_a_static_route_added():
     assert impact.verdict == im.NONE and "AMS-LON-01" in impact.lines[0]
     elsewhere = (E(fx.STATIC, "10.9.0.0/16 172.16.0.1", "added"),)
     assert im.analyse(SINGLE, [("ams1", elsewhere)]).verdict == im.UNKNOWN
+
+
+# iBGP between ams1 and par1 by loopback: it stays up while a path between them does.
+IBGP = (E(fx.SESSION_RESET, "192.0.2.3", "authentication-key"),)
+JUNOS_RECEIVED = """
+inet.0: 12 destinations, 14 routes (12 active, 0 holddown, 0 hidden)
+  Prefix                  Nexthop              MED     Lclpref    AS path
+* 10.9.0.0/16             192.0.2.3                    100        I
+  10.10.0.0/16            192.0.2.3                    100        I
+"""
+IOS_RECEIVED = """BGP table version is 5, local router ID is 192.0.2.1
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.9.0.0/16      192.0.2.3                0    100      0 i
+ *>i 10.10.0.0/16     192.0.2.3                0    100      0 i
+
+Total number of prefixes 2
+"""
+
+
+def test_received_prefixes():
+    assert adapters.received_prefixes(JUNOS_RECEIVED) == ["10.9.0.0/16", "10.10.0.0/16"]
+    assert adapters.received_prefixes(IOS_RECEIVED) == ["10.9.0.0/16", "10.10.0.0/16"]
+    assert adapters.received_prefixes("% No such neighbor") is None
+    assert adapters.received_prefixes("Total number of prefixes 0\n") == []
+    assert junos.received("192.0.2.3", "CUST") == (
+        "show route receive-protocol bgp 192.0.2.3 table CUST.inet.0")
+
+
+def _received(own, other):
+    return {"ams1": {"received": {"192.0.2.3": own, "192.0.2.2": other}}}
+
+
+def test_a_multihop_flap_whose_routes_come_in_elsewhere():
+    assert im.analyse(TRIANGLE, [("ams1", IBGP)]).verdict == im.UNKNOWN
+    state = _received(["10.9.0.0/16"], ["10.9.0.0/16", "10.8.0.0/16"])
+    impact = im.analyse(TRIANGLE, [("ams1", IBGP)], state)
+    assert impact.verdict == im.REDUNDANT and "come in over other sessions" in impact.lines[0]
+
+
+def test_a_multihop_flap_whose_routes_come_in_over_it_alone():
+    state = _received(["10.9.0.0/16", "10.10.0.0/16"], ["10.9.0.0/16"])
+    impact = im.analyse(TRIANGLE, [("ams1", IBGP)], state)
+    assert impact.verdict == im.SERVICE and "1 of the 2 routes" in impact.lines[0]
+    assert "10.10.0.0/16" in impact.lines[0]
+
+
+def test_the_other_session_going_too_is_no_other_path():
+    both = (*IBGP, E(fx.SESSION_DOWN, "192.0.2.2"))
+    state = _received(["10.9.0.0/16"], ["10.9.0.0/16"])
+    assert im.analyse(TRIANGLE, [("ams1", both)], state).verdict == im.SERVICE
+
+
+def test_a_multihop_session_that_brings_nothing():
+    impact = im.analyse(TRIANGLE, [("ams1", IBGP)], _received([], ["10.9.0.0/16"]))
+    assert impact.verdict == im.NONE

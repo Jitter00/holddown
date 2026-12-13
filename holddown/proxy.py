@@ -185,6 +185,9 @@ def _set_gate(verdict, session, policy, timer):
     return dataclasses.replace(answer, change_set=change_set.hash)
 
 
+# The most BGP sessions whose received routes the dry run reads on one router.
+MOST_PEERS = 16
+
 def impact_of(policy, changes, state=None):
     """Holddown's impact analysis of [(router, diff)], from the routers' own diffs and
     what they showed at the dry run, in the form an approval record keeps and an approver
@@ -734,7 +737,51 @@ def build(upstream, policy, session, source=None):
             policies = await policies_now(router, a, found)
             if policies:
                 seen["policies"] = policies
+            received = await received_now(router, a, found, seen)
+            if received:
+                seen["received"] = received
         return seen
+
+    async def received_now(router, a, found, seen):
+        """The prefixes the router has from each BGP neighbour that matters to a multihop
+        session the change takes down or resets: that session's, and those of the
+        router's other Established sessions in its VRF, which may carry the same
+        prefixes. {neighbour key: [prefix] or None}; empty when no such session is in the
+        change, or the router has more than MOST_PEERS sessions up there."""
+        topo, bgp = policy.topology, seen.get("bgp")
+        if not (a.bgp_received and topo and bgp):
+            return {}
+        losing = set()
+        for e in found:
+            if e.kind in (fx.SESSION_DOWN, fx.SESSION_RESET):
+                peers = [e.target]
+            elif e.kind in (fx.GROUP_DOWN, fx.GROUP_RESET):
+                peers = impact.group_members(seen and {router: seen}, router, e) or []
+            else:
+                continue
+            for peer in peers:
+                session = topo.session_for(router, peer, e.vrf)
+                if session is not None and session.multihop:
+                    losing.add((peer, e.vrf))
+        if not losing:
+            return {}
+        vrfs = {vrf for _, vrf in losing}
+        others = {(address, vrf) for key, up in bgp.items() if up
+                  for address, vrf in [impact.address_vrf(key)] if vrf in vrfs}
+        wanted = sorted(losing | others)
+        if len(wanted) > MOST_PEERS:
+            return {}
+        command, parse = a.bgp_received
+        received = {}
+        for address, vrf in wanted:
+            if not adapters.ADDRESS.match(address) or (vrf and not adapters.VRF_NAME.match(vrf)):
+                continue
+            text = await shown(router, command(address, vrf))
+            try:
+                received[fx.peer_key(address, vrf)] = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                received[fx.peer_key(address, vrf)] = None
+        return received
 
     async def routes_now(router, a, found):
         """The next hops in use now for each prefix whose static route the change removes:

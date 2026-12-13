@@ -3,7 +3,7 @@ import json
 import re
 
 from .. import effects as fx
-from . import Platform, Server, expectations, igp_key
+from . import Platform, Server, expectations, igp_key, received_prefixes
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -368,6 +368,13 @@ SERVER = Server(
     platforms={"srlinux": "srlinux"},
 )
 
+def received(address, vrf=""):
+    return (f"show network-instance {vrf or 'default'} protocols bgp neighbor {address} "
+            f"received-routes ipv4")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     name="srlinux",
     dry_run_ok="Dry run: commit validate passed",
@@ -380,6 +387,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     baseline=BASELINE,
     igp=IGP,
+    bgp_received=BGP_RECEIVED,
     running="info flat from running /",
     bgp_group=BGP_GROUP,
     ping=ping,

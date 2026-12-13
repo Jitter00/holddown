@@ -12,6 +12,7 @@ from . import (
     isis_adjacencies,
     ospf_adjacencies,
     ospf_neighbors,
+    received_prefixes,
 )
 from .ios import KEYWORDS
 
@@ -266,6 +267,12 @@ def config_problem(text):
                              "an element of an OpenConfig model")
 
 
+def received(address, vrf=""):
+    return f"show ip bgp neighbors {address} routes" + (f" vrf {vrf}" if vrf else "")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="eos",
@@ -281,6 +288,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
     igp=IGP,
+    bgp_received=BGP_RECEIVED,
     running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no

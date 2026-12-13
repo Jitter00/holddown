@@ -10,6 +10,7 @@ from . import (
     isis_adjacencies,
     ospf_adjacencies,
     ospf_neighbors,
+    received_prefixes,
 )
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
@@ -388,6 +389,13 @@ SERVER = Server(
 # What the last commit changed: the configuration before it against the one it made.
 WITNESS = "show system rollback compare 1 0"
 
+def received(address, vrf=""):
+    return (f"show route receive-protocol bgp {address}"
+            + (f" table {vrf}.inet.0" if vrf else ""))
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     effects=effects,
     name="junos",
@@ -402,6 +410,7 @@ PLATFORM = Platform(
     bgp_expect=bgp_expect,
     baseline=BASELINE,
     igp=IGP,
+    bgp_received=BGP_RECEIVED,
     running="show configuration | display set",
     bgp_group=BGP_GROUP,
     ping=ping,

@@ -171,7 +171,7 @@ def idle_links(topo, state, losing=()):
         if any(up and _same_port(interface, end.interface)
                for end, seen in zip(link.ends(), shown, strict=True) for interface, _, up in seen):
             continue
-        if any(up and (session := topo.session_for(end.device, *_address_vrf(peer)))
+        if any(up and (session := topo.session_for(end.device, *address_vrf(peer)))
                and session.link == link and (link, session.vrf) not in losing
                for end in link.ends()
                for peer, up in ((((state or {}).get(end.device) or {}).get("bgp") or {})
@@ -181,7 +181,7 @@ def idle_links(topo, state, losing=()):
     return idle
 
 
-def _address_vrf(peer):
+def address_vrf(peer):
     address, _, vrf = str(peer).partition("@")
     return address, vrf
 
@@ -194,7 +194,7 @@ def group_members(state, router, e):
     if not e.target:
         if shown.get("bgp") is None:
             return None
-        return sorted(address for address, vrf in map(_address_vrf, shown["bgp"])
+        return sorted(address for address, vrf in map(address_vrf, shown["bgp"])
                       if vrf == e.vrf)
     return ((shown.get("groups") or {}).get(fx.peer_key(e.target, e.vrf)))
 
@@ -216,6 +216,7 @@ class _Analysis:
     def __init__(self, topo, state=None):
         self.topo, self.lines, self.verdict = topo, [], NONE
         self.state = state or {}
+        self.losing_peers = {}          # router -> neighbour keys the change takes down
         if topo and state:
             seen = igp_seen(topo, state)
             if seen:
@@ -326,6 +327,9 @@ def analyse(topo, changes, state=None):
                   and session.link is not None}
         an.idle = [link for link in idle_links(topo, state, losing)
                    if link not in an.already and link not in removed]
+    an.losing_peers = {}
+    for router, e in sessions:
+        an.losing_peers.setdefault(router, set()).add(fx.peer_key(e.target, e.vrf))
     said = set()
     for router, e in sessions:
         session = topo.session_for(router, e.target, e.vrf) if topo else None
@@ -583,6 +587,29 @@ def _policy(an, router, e, removed):
                         f"or changed, so the impact is not determined.")
 
 
+def _routes(an, router, e, what, own, received):
+    """Judge a session that goes down while its routers still reach each other by the
+    routes it brings: each needs another Established session that sends it too."""
+    losing = an.losing_peers.get(router, set())
+    others = [prefixes for key, prefixes in received.items()
+              if key not in losing and prefixes is not None
+              and address_vrf(key)[1] == e.vrf]
+    elsewhere = set().union(*others) if others else set()
+    alone = [prefix for prefix in own if prefix not in elsewhere]
+    if not own:
+        an.say(NONE, f"{what}: {router} learns no routes over it.")
+    elif not alone:
+        an.say(REDUNDANT, f"{what}: the {len(own)} routes {router} learns over it come in "
+                          f"over other sessions too.")
+    else:
+        shown = ", ".join(alone[:5]) + (f" and {len(alone) - 5} more" if len(alone) > 5
+                                        else "")
+        an.say(SERVICE, f"{what}: {len(alone)} of the {len(own)} routes {router} learns "
+                        f"over it come in over no other session ({shown}); they are "
+                        f"withdrawn while it is down, unless a less specific route covers "
+                        f"them.")
+
+
 def _session(an, router, e, removed, session, both=False):
     topo = an.topo
     verb = "go down" if e.kind == fx.SESSION_DOWN else "flap"
@@ -611,6 +638,12 @@ def _session(an, router, e, removed, session, both=False):
     if not topo.session_survives(session, [*removed, *an.already, *an.idle]):
         an.say(SERVICE, f"Multihop {name} ({e.target}) will {verb}{because}, and with the "
                         f"links above gone the two routers no longer reach each other.")
+        return
+    received = (an.state.get(router) or {}).get("received") or {}
+    own = received.get(fx.peer_key(e.target, e.vrf))
+    if own is not None:
+        _routes(an, router, e, f"Multihop {name} ({e.target}) will {verb}{because}", own,
+                received)
         return
     an.say(UNKNOWN, f"Multihop {name} ({e.target}) will {verb}{because}: routes learned "
                     f"over it are withdrawn until it is up again. Whether traffic has "

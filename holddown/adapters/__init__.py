@@ -119,6 +119,11 @@ class Platform:
     # line where the platform has one, read at the dry run to see where a routing
     # policy the change touches is used (policy_uses). Only what uses it is kept.
     running: str = ""
+    # The prefixes a router has received from one BGP neighbour: (command(address, vrf),
+    # parser), the parser giving [prefix] or None when it cannot read the output. Read at
+    # the dry run for the sessions a change takes down or resets, and for the router's
+    # other Established ones, to see which routes have another path.
+    bgp_received: tuple | None = None
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
@@ -387,6 +392,25 @@ def policy_uses(text, name):
                  "routes" if any(p in low for p in ("static", "route", "policy", "redistribute",
                                                     "import", "export")) else "other")
     return sorted(uses)
+
+
+RECEIVED = re.compile(r"^[\s*>ibdhrsSx=?]*?(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\s")
+MOST_RECEIVED = 2000
+
+
+def received_prefixes(text):
+    """[prefix] from a table of the routes a neighbour sent (`show route receive-protocol
+    bgp` on Junos, `show ip bgp neighbors ADDR routes` on IOS, IOS XE and EOS, `show bgp
+    neighbor ADDR routes` on IOS XR, `received-routes` on SR Linux): every line that
+    starts, after its status codes, with a prefix. None when the output is not a table
+    (an error, or more than MOST_RECEIVED prefixes, which are not compared one by one)."""
+    if re.search(r"^\s*(?:%|error|Error)", text, re.M):
+        return None
+    found = list(dict.fromkeys(m.group(1) for line in text.splitlines()
+                               if (m := RECEIVED.match(line))))
+    if not found and not re.search(r"Network|Prefix|prefix|inet\.0|Total", text):
+        return None
+    return found if len(found) <= MOST_RECEIVED else None
 
 
 PREFIX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")
