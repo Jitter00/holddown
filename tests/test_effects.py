@@ -72,7 +72,7 @@ def test_management_unknown_and_routing():
     assert junos.effects("[edit firewall]\n+  filter F { }\n") == (
         E(fx.MANAGEMENT, "firewall filter", "lockout.filter"), E(fx.UNKNOWN, "firewall filter"))
     assert junos.effects("[edit routing-options static]\n+    route 0.0.0.0/0 next-hop 10.0.2.2;\n"
-                         ) == (E(fx.ROUTING, "static", "static"),)
+                         ) == (E(fx.STATIC, "0.0.0.0/0 10.0.2.2", "added"),)
     assert junos.effects("[edit chassis]\n+   aggregated-devices;\n") == (
         E(fx.UNKNOWN, "chassis aggregated-devices"),)
     assert junos.effects("garbage\n") == (E(fx.UNKNOWN, "unparsed line"),)
@@ -136,7 +136,8 @@ PLATFORM_CASES = [
     (ios, "- interface Ethernet0/1 / ip address 10.0.1.1 255.255.255.252",
      E(fx.LINK_DISRUPTED, "Ethernet0/1", fx.ADDRESS_REMOVED)),
     (ios, "+ ntp server 192.0.2.10", E(fx.NONE, "time")),
-    (ios, "+ ip route 10.9.0.0 255.255.0.0 10.0.1.2", E(fx.ROUTING, "static", "route")),
+    (ios, "+ ip route 10.9.0.0 255.255.0.0 10.0.1.2",
+     E(fx.STATIC, "10.9.0.0/16 10.0.1.2", "added")),
     (ios, "- router bgp 65001", E(fx.GROUP_DOWN, "")),
     # IOS XE: paths in the native model.
     (iosxe, "+ router bgp[65001] neighbor[10.0.2.2] shutdown", E(fx.SESSION_DOWN, "10.0.2.2")),

@@ -728,7 +728,49 @@ def build(upstream, policy, session, source=None):
             groups = await groups_now(router, a, found)
             if groups:
                 seen["groups"] = groups
+            routes = await routes_now(router, a, found)
+            if routes:
+                seen["routes_for"] = routes
+            policies = await policies_now(router, a, found)
+            if policies:
+                seen["policies"] = policies
         return seen
+
+    async def routes_now(router, a, found):
+        """The next hops in use now for each prefix whose static route the change removes:
+        {prefix: [address], or False with no route, or None when not read}."""
+        routes = {}
+        for e in found:
+            if e.kind != fx.STATIC or e.what != "removed":
+                continue
+            prefix = e.target.partition(" ")[0]
+            if prefix in routes:
+                continue
+            routes[prefix] = None
+            if not (a.route and adapters.PREFIX.match(prefix) and a.route_hops):
+                continue
+            command, parse = a.route[:2]
+            text = await shown(router, command(prefix))
+            try:
+                routes[prefix] = None if text is None else parse(text, prefix)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                routes[prefix] = None
+        return routes
+
+    async def policies_now(router, a, found):
+        """What uses each routing policy the change touches: {name: [user] or None}. The
+        running configuration is read once and only the uses are kept."""
+        names = sorted({e.target for e in found if e.kind == fx.POLICY})
+        if not names:
+            return {}
+        text = await shown(router, a.running) if a.running else None
+        uses = {}
+        for name in names:
+            try:
+                uses[name] = None if text is None else adapters.policy_uses(text, name)
+            except Exception:           # noqa: BLE001
+                uses[name] = None
+        return uses
 
     async def groups_now(router, a, found):
         """The members of each BGP group the change takes down or resets as a whole:

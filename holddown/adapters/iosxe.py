@@ -203,7 +203,9 @@ def path_effects(diff, classify_line, place):
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
         sign, steps, value = parsed
-        found += place(sign, steps, value, classify_line(line)[0])
+        finding = classify_line(line)[0]
+        found += fx.placed(place(sign, steps, value, finding), sign, finding,
+                           line.strip()[1:])
     return fx.settle(found)
 
 
@@ -386,6 +388,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,

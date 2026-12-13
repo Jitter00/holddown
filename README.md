@@ -1128,6 +1128,17 @@ Limits, so that nobody reads more into the words than is there:
   by every session the router showed in that VRF. Sessions the change takes down together
   are judged together: a link that is a path only by one of them is no path round another.
   Where the members cannot be read, the group is "impact not determined".
+- **Static routes, the IGP and routing policy** are placed where the diff allows. A static
+  route added towards a next hop on a link of the topology has no impact; one removed has
+  none where the router was not using it (its route to the prefix, read at the dry run,
+  goes another way) and is "impact not determined" where it was. An interface taken out of
+  the IGP, made passive, or given other authentication, area or network type is judged as
+  that link going down; a metric changed is "disruptive, with a redundant path": traffic
+  moves, nothing is cut; the IGP removed as a whole takes every adjacency the router
+  showed. A routing policy, prefix list or route map that nothing in the running
+  configuration uses has no impact; one that something uses is "impact not determined",
+  with what uses it: what it lets through is not worked out. IGP settings that are not on
+  one interface (reference bandwidth, an area as a whole) stay "impact not determined".
 - **A router or link missing from the topology** is "impact not determined", not "no
   impact": keep the file up to date with the network.
 

@@ -115,6 +115,10 @@ class Platform:
     # whole: (command(group, vrf), parser(text, group, vrf)), the parser giving the
     # neighbours' addresses, or None when it cannot read the output. None: not read.
     bgp_group: tuple | None = None
+    # The show command for the running configuration, in a form with one statement a
+    # line where the platform has one, read at the dry run to see where a routing
+    # policy the change touches is used (policy_uses). Only what uses it is kept.
+    running: str = ""
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
@@ -344,6 +348,45 @@ def group_members(text, group, vrf=""):
         if here == (vrf or "default"):
             found += words
     return list(dict.fromkeys(found))
+
+
+# Where a policy, prefix list or route map is made: the line names it after one of these.
+_DEFINES = (r"(?:set\s+)?(?:policy-options\s+|routing-policy\s+(?:policy-definitions\s+)?|"
+            r"ip\s+|ipv6\s+)?(?:policy-statement|prefix-list|community|as-path|route-map|"
+            r"route-policy|prefix-set|community-set|as-path-set|policy|policy-definition|"
+            r"community-list)(?:\s+(?:standard|expanded))?")
+
+
+def policy_uses(text, name):
+    """What uses a routing policy, from the running configuration: a sorted list of
+    "BGP", "IGP", "a routing instance", "routes" and "other", one each; empty when only
+    its own definition names it. Indented lines under a definition (a route map's
+    body) count as part of it on IOS, IOS XE and EOS, but not on IOS XR, where a
+    route-policy names others inside it."""
+    word = re.compile(rf"(?<![\w.:-]){re.escape(name)}(?![\w.:-])")
+    defines = re.compile(rf"^\s*{_DEFINES}\s+{re.escape(name)}(?![\w.:-])")
+    uses, inside = set(), False
+    for line in text.splitlines():
+        if not line.strip() or line.strip() in ("!", "exit", "end-policy", "end-set"):
+            inside = False if not line.startswith((" ", "\t")) else inside
+            continue
+        top = not line.startswith((" ", "\t"))
+        if defines.match(line):
+            inside = top and line.lstrip().startswith(("route-map", "ip ", "ipv6 "))
+            continue
+        if top:
+            inside = False
+        elif inside:
+            continue
+        if not word.search(line):
+            continue
+        low = line.lower()
+        uses.add("BGP" if "bgp" in low or "neighbor" in low else
+                 "IGP" if any(p in low for p in ("ospf", "isis", "rip", "eigrp")) else
+                 "a routing instance" if "routing-instance" in low or "vrf" in low else
+                 "routes" if any(p in low for p in ("static", "route", "policy", "redistribute",
+                                                    "import", "export")) else "other")
+    return sorted(uses)
 
 
 PREFIX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")

@@ -209,6 +209,15 @@ def statement_effects(sign, statement, block, finding):
     as a whole. Also used by junos_netconf, whose change list is turned into statements."""
     if statement == "protocols" and block:
         return [fx.Effect(fx.GROUP_DOWN if sign == "-" else fx.ROUTING, "")]
+    if finding.startswith("routing"):
+        placed = fx.routing_effect(sign, finding, statement)
+        if block:
+            # A block is judged by what is inside it, except an interface of the IGP or
+            # the IGP itself, added or removed as a whole.
+            return ([placed] if placed and placed.kind == fx.IGP_LINK
+                    and placed.what in (fx.IGP_ADDED, fx.IGP_REMOVED) else [])
+        if placed:
+            return [placed]
     if finding == "bgp":
         effect = _bgp_effect(sign, statement, block)
     elif block:
@@ -393,6 +402,7 @@ PLATFORM = Platform(
     bgp_expect=bgp_expect,
     baseline=BASELINE,
     igp=IGP,
+    running="show configuration | display set",
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,

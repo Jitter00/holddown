@@ -281,6 +281,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
     igp=IGP,
+    running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
     # ping (cEOS 4.35: "privileged mode required").

@@ -297,7 +297,10 @@ def effects(diff, mgmt=None):
         if NEGATION.match(parts[-1]):
             sign, parts[-1] = ("-" if sign == "+" else "+"), NEGATION.sub("", parts[-1])
         parts = [NEGATION.sub("", part) for part in parts]
-        found += _line_effects(sign, parts, named)
+        line_found = _line_effects(sign, parts, named)
+        statement = " / ".join(parts)
+        finding = _classify(statement) or ""
+        found += fx.placed(line_found, sign, finding, statement)
     return fx.settle(found)
 
 
@@ -409,6 +412,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,

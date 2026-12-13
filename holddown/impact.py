@@ -251,7 +251,7 @@ def analyse(topo, changes, state=None):
     routers showed at the dry run (see STATE_KINDS); without it everything counts as up."""
     an = _Analysis(topo, state)
     topo = an.topo                      # with the links the IGP shows that it does not list
-    quiet, management, sessions, disrupted, removed = {}, {}, [], {}, []
+    quiet, management, sessions, disrupted, removed, routing = {}, {}, [], {}, [], []
     for router, found in changes:
         if found is None:
             an.say(UNKNOWN, f"{router}: Holddown cannot read what this platform's changes "
@@ -265,6 +265,8 @@ def analyse(topo, changes, state=None):
             elif e.kind == fx.UNKNOWN:
                 an.say(UNKNOWN, f"{router}: change under `{e.target}`: impact not "
                                 f"determined.")
+            elif e.kind in (fx.IGP_LINK, fx.STATIC, fx.POLICY):
+                routing.append((router, e))
             elif e.kind == fx.ROUTING:
                 an.say(UNKNOWN, f"{router}: routing change ({e.target}): forwarding paths "
                                 f"may change; impact not determined.")
@@ -314,6 +316,9 @@ def analyse(topo, changes, state=None):
     if removed:
         names = ", ".join(_link_text(topo, link) for link in removed)
         an.judge(removed, f"{names} will go down.")
+    for router, e in routing:
+        {fx.IGP_LINK: _igp, fx.STATIC: _static, fx.POLICY: _policy}[e.kind](
+            an, router, e, removed)
     if sessions and topo and state:
         # Sessions that go down together: a link that is a path only by one of them is no
         # path round another.
@@ -459,6 +464,107 @@ def _disrupted(an, router, interface, whats, disrupted, removed):
         return
     an.judge([link], f"{router}: {changed} changed on {_link_text(topo, link)}: may "
                      f"disrupt it.")
+
+
+def _igp(an, router, e, removed):
+    """The IGP on an interface, or all of it on a router, added, removed or changed."""
+    topo, what = an.topo, e.what
+    if what in (fx.IGP_ADDED, fx.IGP_ACTIVE):
+        where = f"on {e.target}" if e.target else ""
+        an.say(NONE, f"{router}: the IGP is {'started' if what == fx.IGP_ADDED else 'made active'}"
+                     f" {where}".rstrip() + ": adjacencies can come up; nothing is cut.")
+        return
+    if not e.target:
+        links = _igp_links_of(an, router)
+        if links is None:
+            an.say(UNKNOWN, f"{router}: the IGP is removed; its adjacencies could not be "
+                            f"read, so the impact is not determined.")
+        elif not links:
+            an.say(NONE, f"{router}: the IGP is removed; it had no adjacency over a link.")
+        else:
+            names = ", ".join(_link_text(topo, link) for link in links)
+            an.judge(links, f"{router}: the IGP is removed: its adjacencies over {names} "
+                            f"go down.")
+        return
+    links = topo.links_on(router, e.target) if topo else []
+    if not links:
+        an.say(UNKNOWN, f"{router}: IGP on {e.target} ({what}); the interface is "
+                        f"{_missing(topo)}, so the impact is not determined.")
+        return
+    link = links[0]
+    if link in removed:
+        return
+    text = _link_text(topo, link)
+    if what == fx.IGP_METRIC:
+        an.say(REDUNDANT, f"{router}: IGP metric on {text} changes: traffic may move to "
+                          f"other paths while the IGP converges; nothing is cut.")
+    elif what == fx.IGP_TIMERS:
+        an.judge([link], f"{router}: IGP timers on {text} change: the adjacency may flap.")
+    elif what == fx.IGP_PASSIVE:
+        an.judge([link], f"{router}: {e.target} is made passive: the IGP adjacency over "
+                         f"{text} goes down.")
+    elif what == fx.IGP_REMOVED:
+        an.judge([link], f"{router}: {e.target} is taken out of the IGP: the adjacency "
+                         f"over {text} goes down.")
+    else:
+        an.judge([link], f"{router}: IGP {what} on {text} changes: the adjacency stops "
+                         f"until both ends agree.")
+
+
+def _igp_links_of(an, router):
+    """The links a router has an IGP adjacency over, as it showed them; None when not
+    read."""
+    shown = igp_adjacencies(an.state, router)
+    if shown is None or not an.topo:
+        return None
+    links = []
+    for interface, _, up in shown:
+        for link in an.topo.links_on(router, interface):
+            if up and link not in links:
+                links.append(link)
+    return links
+
+
+def _static(an, router, e, removed):
+    """A static route added or removed, with its next hop where the change gives one."""
+    prefix, _, hop = e.target.partition(" ")
+    via = f" via {hop}" if hop else ""
+    if e.what == "added":
+        link = an.topo.link_to_neighbor(router, hop) if an.topo and hop else None
+        if link and link not in an.already and link not in removed:
+            an.say(NONE, f"{router}: static route {prefix}{via} added: traffic for it goes "
+                         f"over {_link_text(an.topo, link)}.")
+        else:
+            an.say(UNKNOWN, f"{router}: static route {prefix}{via} added: traffic for it "
+                            f"moves to a next hop not on a link in the topology, so the "
+                            f"impact is not determined.")
+        return
+    active = (((an.state.get(router) or {}).get("routes_for") or {}).get(prefix))
+    if active is False:
+        an.say(NONE, f"{router}: static route {prefix}{via} removed: the router had no "
+                     f"route for it.")
+    elif active and hop and hop not in active:
+        an.say(NONE, f"{router}: static route {prefix}{via} removed: it was not the route "
+                     f"in use (traffic goes via {', '.join(active)}).")
+    else:
+        an.say(UNKNOWN, f"{router}: static route {prefix}{via} removed: traffic for it "
+                        f"stops unless another route covers it, so the impact is not "
+                        f"determined.")
+
+
+def _policy(an, router, e, removed):
+    """A routing policy, prefix list or route map changed: no impact where nothing uses
+    it; where something does, what it lets through is not worked out."""
+    uses = ((an.state.get(router) or {}).get("policies") or {}).get(e.target)
+    if uses is None:
+        an.say(UNKNOWN, f"{router}: routing policy {e.target} changes; where it is used "
+                        f"could not be read, so the impact is not determined.")
+    elif not uses:
+        an.say(NONE, f"{router}: routing policy {e.target} changes; nothing uses it.")
+    else:
+        an.say(UNKNOWN, f"{router}: routing policy {e.target} changes; it is used by "
+                        f"{', '.join(uses)}: the routes it matches may be accepted, refused "
+                        f"or changed, so the impact is not determined.")
 
 
 def _session(an, router, e, removed, session, both=False):

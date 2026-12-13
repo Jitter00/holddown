@@ -165,8 +165,8 @@ def effects(diff, mgmt=None):
         if not path or verb not in ("insert", "delete", "set"):
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
-        found += _place("-" if verb == "delete" else "+", path,
-                        findings(line, mgmt)[0])
+        sign, finding = "-" if verb == "delete" else "+", findings(line, mgmt)[0]
+        found += fx.placed(_place(sign, path, finding), sign, finding, path)
     return fx.settle(found)
 
 
@@ -380,6 +380,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     baseline=BASELINE,
     igp=IGP,
+    running="info flat from running /",
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,

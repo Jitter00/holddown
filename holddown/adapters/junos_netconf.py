@@ -221,6 +221,7 @@ PLATFORM = dataclasses.replace(
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,
     igp=junos.IGP,
+    running="show configuration | display set",
     bgp_group=junos.BGP_GROUP,
     ping=junos.ping,
     route=junos.ROUTE,

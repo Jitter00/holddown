@@ -203,6 +203,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show bgp vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    running="show running-config",
     bgp_group=(lambda group, vrf: "show running-config router bgp", group_members),
     ping=ping,
     route=(lambda prefix: f"show route {prefix}", cisco_route),
