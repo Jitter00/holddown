@@ -3,7 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from holddown import effects as fx
 from holddown import policy as pol
+from holddown.adapters import iosxe
 from holddown.state import Plan, Session
 
 LAB = Path(__file__).parents[1] / "lab"
@@ -205,3 +207,20 @@ def test_only_a_router_that_answered_a_batch_was_checked():
     assert policy.answered(adapter, {**args, "router_names": ["xe1", "xe2"]}, forged) == ["xe1"]
     one = {"router_name": "xe1", "command": "show ip bgp summary"}
     assert policy.answered(adapter, one, "10.0.2.2 4 65002") == ["xe1"]
+
+
+# Seen on the IOS XE lab with an IGP, 2026-12-13.
+@pytest.mark.parametrize("line, effect", [
+    ("+ router router-ospf ospf process-id[1] passive-interface interface = GigabitEthernet2",
+     (fx.IGP_LINK, "GigabitEthernet2", "passive")),
+    ("- interface GigabitEthernet[2] ip router isis tag = 1",
+     (fx.IGP_LINK, "GigabitEthernet2", "removed")),
+    ("+ interface GigabitEthernet[2] ip router-ospf ospf cost = 100",
+     (fx.IGP_LINK, "GigabitEthernet2", "metric")),
+    ("- ip route ip-route-interface-forwarding-list[198.51.100.0,255.255.255.0] mask = 255.255.255.0",
+     (fx.STATIC, "198.51.100.0/24", "removed")),
+    ("+ ip prefix-list prefixes[STATIC-OUT] seq[20] ip = 192.0.2.0/24",
+     (fx.POLICY, "STATIC-OUT")),
+])
+def test_lab_lines_with_an_igp(line, effect):
+    assert iosxe.effects(line) == (fx.Effect(*effect),)

@@ -11,6 +11,7 @@ upstream:
 devices:
   srl1: production
   srl2: lab
+  srl3: production
 
 tools:
   hidden: []

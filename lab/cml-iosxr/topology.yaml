@@ -6,11 +6,15 @@ devices:
     loopbacks: [10.255.0.31]
     interfaces:
       GigabitEthernet0/0/0/0: [10.0.3.1/30]
+      GigabitEthernet0/0/0/1: [10.0.3.5/30]
   xr2:
     site: lab
     loopbacks: [10.255.0.32]
     interfaces:
       GigabitEthernet0/0/0/0: [10.0.3.2/30]
+      GigabitEthernet0/0/0/1: [10.0.3.6/30]
 links:
   - a: xr1:GigabitEthernet0/0/0/0
     b: xr2:GigabitEthernet0/0/0/0
+  - a: xr1:GigabitEthernet0/0/0/1
+    b: xr2:GigabitEthernet0/0/0/1

@@ -6,11 +6,15 @@ devices:
     loopbacks: [10.255.0.1]
     interfaces:
       Ethernet0/1: [10.0.1.1/30]
+      Ethernet0/2: [10.0.1.5/30]
   ios2:
     site: lab
     loopbacks: [10.255.0.2]
     interfaces:
       Ethernet0/1: [10.0.1.2/30]
+      Ethernet0/2: [10.0.1.6/30]
 links:
   - a: ios1:Ethernet0/1
     b: ios2:Ethernet0/1
+  - a: ios1:Ethernet0/2
+    b: ios2:Ethernet0/2

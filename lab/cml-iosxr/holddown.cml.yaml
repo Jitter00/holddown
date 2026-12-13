@@ -1,6 +1,6 @@
 lab:
   title: holddown-iosxr
-  description: Two IOS XRv 9000 routers with one eBGP session, for trying Holddown's IOS XR adapter.
+  description: Two IOS XRv 9000 routers on two links with OSPF and IS-IS, an eBGP session per link and one between loopbacks, for trying Holddown's IOS XR adapter.
   notes: ''
   version: 0.2.2
 nodes:
@@ -30,6 +30,65 @@ nodes:
      ipv4 address 10.0.3.1 255.255.255.252
      no shutdown
     !
+    interface GigabitEthernet0/0/0/1
+     description second link to xr2
+     ipv4 address 10.0.3.5 255.255.255.252
+     no shutdown
+    !
+    router static
+     address-family ipv4 unicast
+      198.51.100.0/24 Null0
+     !
+    !
+    router ospf 1
+     router-id 10.255.0.31
+     area 0
+      interface Loopback0
+       passive enable
+      !
+      interface GigabitEthernet0/0/0/0
+       network point-to-point
+      !
+      interface GigabitEthernet0/0/0/1
+       network point-to-point
+      !
+     !
+    !
+    router isis 1
+     is-type level-2-only
+     net 49.0001.0000.0000.0031.00
+     address-family ipv4 unicast
+      metric-style wide
+     !
+     interface Loopback0
+      passive
+      address-family ipv4 unicast
+      !
+     !
+     interface GigabitEthernet0/0/0/0
+      point-to-point
+      address-family ipv4 unicast
+      !
+     !
+     interface GigabitEthernet0/0/0/1
+      point-to-point
+      address-family ipv4 unicast
+      !
+     !
+    !
+    prefix-set STATIC-OUT
+      198.51.100.0/24
+    end-set
+    !
+    route-policy LOOP-OUT
+      if destination in STATIC-OUT then
+        set med 50
+        pass
+      else
+        pass
+      endif
+    end-policy
+    !
     route-policy PASS
       pass
     end-policy
@@ -38,6 +97,19 @@ nodes:
      bgp router-id 10.255.0.31
      address-family ipv4 unicast
       network 10.255.0.31/32
+      redistribute static
+     !
+     neighbor-group LOOP
+      remote-as 65002
+      ebgp-multihop 3
+      update-source Loopback0
+      address-family ipv4 unicast
+       route-policy PASS in
+       route-policy LOOP-OUT out
+      !
+     !
+     neighbor 10.255.0.32
+      use neighbor-group LOOP
      !
      neighbor 10.0.3.2
       remote-as 65002
@@ -75,6 +147,10 @@ nodes:
     label: GigabitEthernet0/0/0/0
     slot: 3
     type: physical
+  - id: i5
+    label: GigabitEthernet0/0/0/1
+    slot: 4
+    type: physical
 - id: n1
   label: xr2
   node_definition: iosxrv9000
@@ -101,6 +177,65 @@ nodes:
      ipv4 address 10.0.3.2 255.255.255.252
      no shutdown
     !
+    interface GigabitEthernet0/0/0/1
+     description second link to xr1
+     ipv4 address 10.0.3.6 255.255.255.252
+     no shutdown
+    !
+    router static
+     address-family ipv4 unicast
+      203.0.113.0/24 Null0
+     !
+    !
+    router ospf 1
+     router-id 10.255.0.32
+     area 0
+      interface Loopback0
+       passive enable
+      !
+      interface GigabitEthernet0/0/0/0
+       network point-to-point
+      !
+      interface GigabitEthernet0/0/0/1
+       network point-to-point
+      !
+     !
+    !
+    router isis 1
+     is-type level-2-only
+     net 49.0001.0000.0000.0032.00
+     address-family ipv4 unicast
+      metric-style wide
+     !
+     interface Loopback0
+      passive
+      address-family ipv4 unicast
+      !
+     !
+     interface GigabitEthernet0/0/0/0
+      point-to-point
+      address-family ipv4 unicast
+      !
+     !
+     interface GigabitEthernet0/0/0/1
+      point-to-point
+      address-family ipv4 unicast
+      !
+     !
+    !
+    prefix-set STATIC-OUT
+      203.0.113.0/24
+    end-set
+    !
+    route-policy LOOP-OUT
+      if destination in STATIC-OUT then
+        set med 50
+        pass
+      else
+        pass
+      endif
+    end-policy
+    !
     route-policy PASS
       pass
     end-policy
@@ -109,6 +244,19 @@ nodes:
      bgp router-id 10.255.0.32
      address-family ipv4 unicast
       network 10.255.0.32/32
+      redistribute static
+     !
+     neighbor-group LOOP
+      remote-as 65001
+      ebgp-multihop 3
+      update-source Loopback0
+      address-family ipv4 unicast
+       route-policy PASS in
+       route-policy LOOP-OUT out
+      !
+     !
+     neighbor 10.255.0.31
+      use neighbor-group LOOP
      !
      neighbor 10.0.3.1
       remote-as 65001
@@ -146,6 +294,10 @@ nodes:
     label: GigabitEthernet0/0/0/0
     slot: 3
     type: physical
+  - id: i5
+    label: GigabitEthernet0/0/0/1
+    slot: 4
+    type: physical
 - id: n2
   label: mgmt-switch
   node_definition: unmanaged_switch
@@ -182,6 +334,12 @@ links:
   n2: n1
   i2: i4
   label: xr1-xr2
+- id: l4
+  n1: n0
+  i1: i5
+  n2: n1
+  i2: i5
+  label: xr1-xr2-b
 - id: l1
   n1: n0
   i1: i1

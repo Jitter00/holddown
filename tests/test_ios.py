@@ -230,3 +230,19 @@ def test_the_server_reads_back_what_a_commit_changed(server):
 ])
 def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert IOS.bgp_expect(diff) == (expect, wide)
+
+
+@pytest.mark.parametrize("line, effect", [
+    # Seen on the IOS lab with an IGP, 2026-12-13: read as an address change before.
+    ("- interface Ethernet0/1 / ip router isis 1", ("Ethernet0/1", "removed")),
+    ("+ interface Ethernet0/1 / ip router isis 1", ("Ethernet0/1", "added")),
+    ("+ interface Ethernet0/1 / ip ospf 1 area 0", ("Ethernet0/1", "added")),
+    ("+ interface Ethernet0/1 / ip ospf cost 10", ("Ethernet0/1", "metric")),
+    ("+ interface Ethernet0/1 / ip ospf network point-to-point", ("Ethernet0/1", "adjacency")),
+    ("+ interface Ethernet0/1 / isis metric 20", ("Ethernet0/1", "metric")),
+])
+def test_the_igp_on_an_interface(line, effect):
+    from holddown import effects as fx
+    from holddown.adapters import ios
+    assert ios.effects(line) == (fx.Effect(fx.IGP_LINK, *effect),)
+    assert ios.findings(line) == ("routing.igp",) or "routing.igp" in ios.findings(line)

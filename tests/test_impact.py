@@ -157,6 +157,8 @@ def test_a_removed_shutdown_is_not_a_new_session():
 @pytest.mark.parametrize("lab, router, diff", [
     ("cml", "ios1", "+ router bgp 65001 / neighbor 10.0.1.2 shutdown"),
     ("cml-iosxe", "xe1", "+ router bgp[65001] neighbor[10.0.2.2] shutdown"),
+    # Two links between the two routers of each CML lab since 2026-12-13: the other one
+    # is a path.
     ("cml-iosxr", "xr1", "+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"),
     ("ceos", "eos1", "+ network-instances network-instance[default] protocols "
                      "protocol[oc-pol-types:BGP,BGP] bgp neighbors neighbor[10.0.4.2] "
@@ -165,7 +167,8 @@ def test_a_removed_shutdown_is_not_a_new_session():
                         "admin-state disable"),
 ])
 def test_every_lab_platform_is_judged(lab, router, diff):
-    """A neighbour shut on each lab's one link: service impacting, not undetermined."""
+    """A neighbour shut on each lab's link: judged, not undetermined; service impacting
+    where the lab has one link between the two routers."""
     from pathlib import Path
 
     from holddown import policy as pol
@@ -173,6 +176,9 @@ def test_every_lab_platform_is_judged(lab, router, diff):
 
     policy = pol.load(Path(__file__).parents[1] / "lab" / lab / "policy.yaml")
     found = proxy.impact_of(policy, [(router, diff)])
+    if lab.startswith("cml"):
+        assert found["verdict"] == im.REDUNDANT, found
+        return
     assert found["verdict"] == im.SERVICE, found
     assert "No redundant path" in found["lines"][0]
 

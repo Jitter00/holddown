@@ -1,0 +1,40 @@
+set / interface lo0 admin-state enable
+set / interface lo0 subinterface 0 ipv4 admin-state enable
+set / interface lo0 subinterface 0 ipv4 address 10.255.0.3/32
+set / network-instance default interface lo0.0
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 description "to srl1 (a)"
+set / interface ethernet-1/1 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 address 10.0.2.2/30
+set / network-instance default interface ethernet-1/1.0
+set / network-instance default protocols isis instance main interface ethernet-1/1.0 circuit-type point-to-point
+set / network-instance default protocols isis instance main interface ethernet-1/1.0 ipv4-unicast admin-state enable
+set / interface ethernet-1/2 admin-state enable
+set / interface ethernet-1/2 description "to srl1 (b)"
+set / interface ethernet-1/2 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/2 subinterface 0 ipv4 address 10.0.2.6/30
+set / network-instance default interface ethernet-1/2.0
+set / network-instance default protocols isis instance main interface ethernet-1/2.0 circuit-type point-to-point
+set / network-instance default protocols isis instance main interface ethernet-1/2.0 ipv4-unicast admin-state enable
+set / network-instance default protocols isis instance main admin-state enable
+set / network-instance default protocols isis instance main level-capability L2
+set / network-instance default protocols isis instance main net [ 49.0001.0000.0000.0003.00 ]
+set / network-instance default protocols isis instance main ipv4-unicast admin-state enable
+set / network-instance default protocols isis instance main interface lo0.0 passive true
+set / network-instance default protocols isis instance main interface lo0.0 ipv4-unicast admin-state enable
+set / network-instance default next-hop-groups group BLACKHOLE blackhole
+set / network-instance default static-routes route 203.0.113.0/24 next-hop-group BLACKHOLE
+set / routing-policy prefix-set OWN prefix 10.255.0.3/32 mask-length-range exact
+set / routing-policy prefix-set OWN prefix 203.0.113.0/24 mask-length-range exact
+set / routing-policy policy IBGP-OUT default-action policy-result reject
+set / routing-policy policy IBGP-OUT statement 10 match prefix prefix-set OWN
+set / routing-policy policy IBGP-OUT statement 10 action policy-result accept
+set / routing-policy policy IMPORT-ALL default-action policy-result accept
+set / network-instance default protocols bgp autonomous-system 65001
+set / network-instance default protocols bgp router-id 10.255.0.3
+set / network-instance default protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance default protocols bgp group IBGP peer-as 65001
+set / network-instance default protocols bgp group IBGP transport local-address 10.255.0.3
+set / network-instance default protocols bgp group IBGP export-policy [ IBGP-OUT ]
+set / network-instance default protocols bgp group IBGP import-policy [ IMPORT-ALL ]
+set / network-instance default protocols bgp neighbor 10.255.0.1 peer-group IBGP

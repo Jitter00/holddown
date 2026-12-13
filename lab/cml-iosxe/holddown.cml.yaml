@@ -1,6 +1,6 @@
 lab:
   title: holddown-iosxe
-  description: Two Catalyst 8000V routers with one eBGP session, for trying Holddown's IOS XE (NETCONF)
+  description: Two Catalyst 8000V routers on two links with OSPF and IS-IS, an eBGP session over one and one between loopbacks, for trying Holddown's IOS XE (NETCONF)
     adapter.
   notes: ''
   version: 0.2.2
@@ -29,12 +29,51 @@ nodes:
     !
     interface GigabitEthernet2
      ip address 10.0.2.1 255.255.255.252
+     ip ospf network point-to-point
+     ip router isis 1
+     isis network point-to-point
      no shutdown
+    !
+    interface GigabitEthernet3
+     description second link to xe2
+     ip address 10.0.2.5 255.255.255.252
+     ip ospf network point-to-point
+     ip router isis 1
+     isis network point-to-point
+     no shutdown
+    !
+    router ospf 1
+     router-id 10.255.0.21
+     passive-interface Loopback0
+     network 10.0.2.0 0.0.0.7 area 0
+     network 10.255.0.21 0.0.0.0 area 0
+    !
+    router isis 1
+     net 49.0001.0000.0000.0021.00
+     is-type level-2-only
+     metric-style wide
+     passive-interface Loopback0
+    !
+    ip route 198.51.100.0 255.255.255.0 Null0
+    !
+    ip prefix-list STATIC-OUT seq 10 permit 198.51.100.0/24
+    !
+    route-map LOOP-OUT permit 10
+     match ip address prefix-list STATIC-OUT
+     set metric 50
+    route-map LOOP-OUT permit 20
     !
     router bgp 65001
      bgp log-neighbor-changes
      network 10.255.0.21 mask 255.255.255.255
+     redistribute static
+     neighbor LOOP peer-group
+     neighbor LOOP remote-as 65002
+     neighbor LOOP ebgp-multihop 3
+     neighbor LOOP update-source Loopback0
+     neighbor LOOP route-map LOOP-OUT out
      neighbor 10.0.2.2 remote-as 65002
+     neighbor 10.255.0.22 peer-group LOOP
     !
     ip ssh version 2
     !
@@ -64,6 +103,10 @@ nodes:
   - id: i2
     label: GigabitEthernet2
     slot: 1
+    type: physical
+  - id: i3
+    label: GigabitEthernet3
+    slot: 2
     type: physical
 - id: n1
   label: xe2
@@ -89,12 +132,51 @@ nodes:
     !
     interface GigabitEthernet2
      ip address 10.0.2.2 255.255.255.252
+     ip ospf network point-to-point
+     ip router isis 1
+     isis network point-to-point
      no shutdown
+    !
+    interface GigabitEthernet3
+     description second link to xe1
+     ip address 10.0.2.6 255.255.255.252
+     ip ospf network point-to-point
+     ip router isis 1
+     isis network point-to-point
+     no shutdown
+    !
+    router ospf 1
+     router-id 10.255.0.22
+     passive-interface Loopback0
+     network 10.0.2.0 0.0.0.7 area 0
+     network 10.255.0.22 0.0.0.0 area 0
+    !
+    router isis 1
+     net 49.0001.0000.0000.0022.00
+     is-type level-2-only
+     metric-style wide
+     passive-interface Loopback0
+    !
+    ip route 203.0.113.0 255.255.255.0 Null0
+    !
+    ip prefix-list STATIC-OUT seq 10 permit 203.0.113.0/24
+    !
+    route-map LOOP-OUT permit 10
+     match ip address prefix-list STATIC-OUT
+     set metric 50
+    route-map LOOP-OUT permit 20
     !
     router bgp 65002
      bgp log-neighbor-changes
      network 10.255.0.22 mask 255.255.255.255
+     redistribute static
+     neighbor LOOP peer-group
+     neighbor LOOP remote-as 65001
+     neighbor LOOP ebgp-multihop 3
+     neighbor LOOP update-source Loopback0
+     neighbor LOOP route-map LOOP-OUT out
      neighbor 10.0.2.1 remote-as 65001
+     neighbor 10.255.0.21 peer-group LOOP
     !
     ip ssh version 2
     !
@@ -124,6 +206,10 @@ nodes:
   - id: i2
     label: GigabitEthernet2
     slot: 1
+    type: physical
+  - id: i3
+    label: GigabitEthernet3
+    slot: 2
     type: physical
 - id: n2
   label: mgmt-switch
@@ -161,6 +247,12 @@ links:
   n2: n1
   i2: i2
   label: xe1-xe2
+- id: l4
+  n1: n0
+  i1: i3
+  n2: n1
+  i2: i3
+  label: xe1-xe2-b
 - id: l1
   n1: n0
   i1: i1

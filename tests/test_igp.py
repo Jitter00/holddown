@@ -40,8 +40,10 @@ EOS_ISIS = """Instance  VRF      System Id   Type Interface    SNPA     State Ho
 """
 SRL_ISIS = json.dumps({"network-instance": [{"name": "default", "protocols": {"isis": {
     "instance": [{"name": "i1", "interface": [{"interface-name": "ethernet-1/1.0",
-                                              "adjacency": [{"neighbor-system-id": "srl2",
-                                                             "adjacency-state": "up"}]}]}]}}}]})
+                                              "adjacency": [{"neighbor-system-id": "0000.0000.0003",
+                                                             "adjacency-level": "L2",
+                                                             "neighbor-hostname": "srl3",
+                                                             "state": "up"}]}]}]}}}]})
 SRL_OSPF = json.dumps({"network-instance": [{"name": "default", "protocols": {"ospf": {
     "instance": [{"name": "main", "area": [{"area-id": "0.0.0.0", "interface": [
         {"interface-name": "ethernet-1/1.0", "neighbor": [
@@ -60,7 +62,7 @@ SRL_OSPF = json.dumps({"network-instance": [{"name": "default", "protocols": {"o
     (adapters.isis_adjacencies, IOS_ISIS, {"Gi2 r2": True}),
     (adapters.isis_adjacencies, EOS_ISIS, {"Ethernet1 eos2": True}),
     (adapters.isis_adjacencies, "% IS-IS not running\n", {}),
-    (srlinux.igp, SRL_ISIS, {"ethernet-1/1.0 srl2": True}),
+    (srlinux.igp, SRL_ISIS, {"ethernet-1/1.0 0000.0000.0003": True}),
     (srlinux.igp, SRL_OSPF, {"ethernet-1/1.0 10.255.0.2": True}),
     (srlinux.igp, "{\n}\n", {}),
     (srlinux.igp, "not json", None),
@@ -137,6 +139,25 @@ def test_an_igp_neighbour_by_host_name():
              "lon1": {"igp": {"ge-0/0/0.0 ams1": True}}}
     assert [(str(link.a), str(link.b)) for link in im.igp_seen(topo, state)] == [
         ("ams1:ge-0/0/0.0", "lon1:ge-0/0/0.0")]
+
+
+def test_a_far_end_not_read_but_seen_in_the_igp_runs_it():
+    """The SR Linux lab of 2026-12-13: a dry run reads srl1 only, and IS-IS names srl3
+    by its system ID. srl3 is a neighbour over one of the two links, so the other link,
+    with no adjacency, carries nothing."""
+    topo = tp.parse({
+        "devices": {"srl1": {"site": "a", "interfaces": {"ethernet-1/2": ["10.0.2.1/30"],
+                                                         "ethernet-1/3": ["10.0.2.5/30"]}},
+                    "srl3": {"site": "a", "interfaces": {"ethernet-1/1": ["10.0.2.2/30"],
+                                                         "ethernet-1/2": ["10.0.2.6/30"]}}},
+        "links": [{"a": "srl1:ethernet-1/2", "b": "srl3:ethernet-1/1"},
+                  {"a": "srl1:ethernet-1/3", "b": "srl3:ethernet-1/2"}]})
+    down = (E(fx.LINK_DOWN, "ethernet-1/2"),)
+    one = {"srl1": {"igp": {"ethernet-1/2.0 0000.0000.0003": True}}}
+    assert im.analyse(topo, [("srl1", down)], one).verdict == im.SERVICE
+    both = {"srl1": {"igp": {"ethernet-1/2.0 0000.0000.0003": True,
+                             "ethernet-1/3.0 0000.0000.0003": True}}}
+    assert im.analyse(topo, [("srl1", down)], both).verdict == im.REDUNDANT
 
 
 def test_adjacencies_not_read_are_said():

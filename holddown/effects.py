@@ -93,6 +93,8 @@ def _static(sign, text):
     """A static route from a changed line: its prefix, with the next hop where the line
     gives one. A mask after the address (IOS) is turned into a length."""
     flat = text.replace("[", " ").replace("]", " ")
+    # IOS XR keys a prefix by address and length: prefix[198.51.100.0,24].
+    flat = re.sub(rf"\b({_V4}),(\d{{1,2}})\b", r"\1/\2", flat)
     found = _PREFIX.search(flat)
     if not found:
         return None
@@ -109,6 +111,8 @@ def _static(sign, text):
     except ValueError:
         return None
     hop = re.search(rf"\b({_V4})\b", rest)
+    if hop and hop.group(1) in (str(net.network_address), str(net.netmask)):
+        hop = None                      # the route's own address or mask (IOS XR, IOS XE keys)
     target = f"{net} {hop.group(1)}" if hop else str(net)
     return Effect(STATIC, target, "added" if sign == "+" else "removed")
 
@@ -146,6 +150,8 @@ def _policy(text):
     for i, word in enumerate(words[:-1]):
         if word in POLICY_WORDS and not words[i + 1].startswith(("+", "-")):
             name = words[i + 1]
+            if name in ("prefixes", "seq") and i + 2 < len(words):
+                name = words[i + 2]     # IOS XE native: prefix-list prefixes[NAME]
             if name in POLICY_WORDS or name in ("standard", "expanded", "ip", "ipv6"):
                 continue
             if re.match(r"^[A-Za-z0-9_.:-]{1,64}$", name) and name not in (

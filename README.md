@@ -67,8 +67,9 @@ This repository's `.mcp.json` does the same for sessions started in this folder.
 Nothing here is needed to use Holddown with your own routers: the labs are examples to
 watch it work on, each with a topology file that builds the same routers for anybody.
 
-Two Nokia SR Linux routers in [containerlab](https://containerlab.dev), one labelled
-production (`srl1`) and one lab (`srl2`), with a BGP session between them. You need Docker,
+Three Nokia SR Linux routers in [containerlab](https://containerlab.dev): `srl1` (production)
+with an eBGP session to `srl2` (lab), and IS-IS on two links to `srl3` (production) with an iBGP
+session between their loopbacks. You need Docker,
 containerlab and [uv](https://docs.astral.sh/uv/); the router image is public.
 
     git clone https://github.com/Jitter00/holddown && cd holddown
@@ -1156,8 +1157,14 @@ Limits, so that nobody reads more into the words than is there:
   that link going down; a metric changed is "disruptive, with a redundant path": traffic
   moves, nothing is cut; the IGP removed as a whole takes every adjacency the router
   showed. A routing policy, prefix list or route map that nothing in the running
-  configuration uses has no impact; one that something uses is "impact not determined",
-  with what uses it: what it lets through is not worked out. IGP settings that are not on
+  configuration uses has no impact, nor has one the change brings in new. One that
+  something uses is "impact not determined", bounded: each BGP neighbour it reaches
+  (directly, through a peer group, or through a route map or policy that refers to it),
+  in which direction, and which of the prefixes received from or sent to that neighbour
+  it can touch: for a prefix list or prefix set, those within the entries the change
+  touches; for a policy's own terms, every prefix through it. The prefixes are read at
+  the dry run (counted first; not past 2000 a neighbour). What the policy then does to
+  them, and what it refuses today, are not worked out. IGP settings that are not on
   one interface (reference bandwidth, an area as a whole) stay "impact not determined".
 - **A router or link missing from the topology** is "impact not determined", not "no
   impact": keep the file up to date with the network. An interface missing from it is

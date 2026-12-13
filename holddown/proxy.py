@@ -19,7 +19,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from . import adapters, events, filters, impact, notify, redact, signing, slack, witness
+from . import adapters, events, filters, impact, notify, policy_use, redact, signing, slack, witness
 from . import effects as fx
 from . import policy as pol
 from . import state as st
@@ -736,6 +736,9 @@ def build(upstream, policy, session, source=None):
             policies = await policies_now(router, a, found)
             if policies:
                 seen["policies"] = policies
+                routes = await policy_routes_now(router, a, policies)
+                if routes:
+                    seen["policy_routes"] = routes
             received = await received_now(router, a, found, seen)
             if received:
                 seen.update(received)
@@ -841,12 +844,71 @@ def build(upstream, policy, session, source=None):
             return {}
         text = await shown(router, a.running) if a.running else None
         uses = {}
+        graph = None
+        if text is not None and a.policy_graph:
+            try:
+                graph = a.policy_graph(text)
+            except Exception:           # noqa: BLE001  configuration the parser does not know
+                graph = None
         for name in names:
             try:
-                uses[name] = None if text is None else adapters.policy_uses(text, name)
+                if text is None:
+                    uses[name] = None
+                elif graph is not None:
+                    uses[name] = policy_use.summary(graph, name, text)
+                else:
+                    uses[name] = adapters.policy_uses(text, name)
             except Exception:           # noqa: BLE001
                 uses[name] = None
         return uses
+
+    async def policy_routes_now(router, a, policies):
+        """The prefixes each BGP neighbour a changed policy is applied to passes through
+        it: received from it (import) or advertised to it (export). {direction:
+        {neighbour key: [prefix], None when not read, or a number when there are more
+        than MOST_RECEIVED}}. Counted first, so that a full table is never fetched."""
+        wanted = sorted({(use["direction"], use["peer"], use.get("vrf", ""))
+                         for one in policies.values() if isinstance(one, dict)
+                         for use in one.get("uses") or ()
+                         if use["kind"] == policy_use.BGP and use["peer"]
+                         and use["direction"] in (policy_use.IMPORT, policy_use.EXPORT)})
+        if not wanted:
+            return {}
+        routes = {policy_use.IMPORT: {}, policy_use.EXPORT: {}}
+        if len(wanted) > MOST_PEERS:
+            for direction, address, vrf in wanted:
+                routes[direction][fx.peer_key(address, vrf)] = None
+            return routes
+        imported = {vrf for direction, _, vrf in wanted if direction == policy_use.IMPORT}
+        counts = await counts_now(router, a, imported) if imported else {}
+        for direction, address, vrf in wanted:
+            key = fx.peer_key(address, vrf)
+            routes[direction][key] = None
+            if not adapters.ADDRESS.match(address) or (vrf and not adapters.VRF_NAME.match(vrf)):
+                continue
+            if direction == policy_use.IMPORT:
+                read, size = a.bgp_received, (counts or {}).get(key)
+            else:
+                read, size = a.bgp_advertised, None
+                if a.bgp_sent:
+                    command, parse = a.bgp_sent
+                    text = await shown(router, command(address, vrf))
+                    try:
+                        size = None if text is None else parse(text)
+                    except Exception:   # noqa: BLE001
+                        size = None
+            if not read or size is None:
+                continue
+            if size > adapters.MOST_RECEIVED:
+                routes[direction][key] = size
+                continue
+            command, parse = read
+            text = await shown(router, command(address, vrf))
+            try:
+                routes[direction][key] = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001
+                routes[direction][key] = None
+        return routes
 
     async def groups_now(router, a, found):
         """The members of each BGP group the change takes down or resets as a whole:

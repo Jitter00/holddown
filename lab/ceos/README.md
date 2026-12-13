@@ -1,17 +1,25 @@
 # Arista cEOS lab (NETCONF)
 
-Two Arista cEOS-lab switches in [containerlab](https://containerlab.dev), configured over
+Three Arista cEOS-lab switches in [containerlab](https://containerlab.dev), configured over
 NETCONF, with Holddown in front of them. Not affiliated with Arista.
 
-    eos1 (AS 65001, production)  Et1 ---- Et1  eos2 (AS 65002, lab)
-    10.0.4.1/30, Lo0 10.255.0.41               10.0.4.2/30, Lo0 10.255.0.42
+    eos2 (AS 65002, lab)  Et1 ---- Et1  eos1 (AS 65001, production)  Et2 ---- Et1  eos3 (AS 65001,
+    10.0.4.2/30                         10.0.4.1/30, 10.0.5.1/30,    Et3 ---- Et2  production)
+    Lo0 10.255.0.42                     10.0.5.5/30, Lo0 10.255.0.41               10.0.5.2/30, 10.0.5.6/30
+                                                                                   Lo0 10.255.0.43
 
-One eBGP session; each switch advertises its loopback. The policy labels `eos1` production and
-`eos2` lab. `Management0` of each switch is its management interface.
+An eBGP session between eos1 and eos2; each advertises its loopback. OSPF area 0 on the two
+links between eos1 and eos3, and an iBGP session between their loopbacks (peer group `IBGP`)
+that carries a static route from each side (eos1's through the route map `IBGP-OUT`). The two
+links give the impact analysis a redundant path the IGP really uses. The policy labels `eos1`
+and `eos3` production and `eos2` lab. `Management0` of each switch is its management
+interface. The login needs `aaa authorization exec default local` to start in privileged
+mode: without it `show running-config`, which Holddown reads to find where a routing policy
+is used, is refused.
 
 | File | What it is |
 |---|---|
-| `holddown.clab.yml`, `eos1.cfg`, `eos2.cfg` | the topology and the switches' startup configuration |
+| `holddown.clab.yml`, `eos1.cfg`, `eos2.cfg`, `eos3.cfg` | the topology and the switches' startup configuration |
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the Cisco and Junos NETCONF labs; `policy.yaml` runs it with `uvx`, at a pinned release |
 | `devices.json` | the switches' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
@@ -39,6 +47,8 @@ You need Docker, containerlab, [uv](https://docs.astral.sh/uv/) and Holddown its
            multivendor-netconf-mcp -f lab/ceos/devices.json --models eos1
        uvx --from "multivendor-netconf-mcp==0.4.3" \
            multivendor-netconf-mcp -f lab/ceos/devices.json --models eos2
+       uvx --from "multivendor-netconf-mcp==0.4.3" \
+           multivendor-netconf-mcp -f lab/ceos/devices.json --models eos3
 
 4. Start your agent with the lab's MCP configuration:
 

@@ -3,7 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from holddown import adapters
+from holddown import effects as fx
 from holddown import policy as pol
+from holddown.adapters import iosxr
 from holddown.state import Plan, Session
 
 LAB = Path(__file__).parents[1] / "lab"
@@ -160,3 +163,28 @@ def test_the_server_refuses_what_the_adapter_refuses():
 ])
 def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert XR.bgp_expect(diff) == (expect, wide)
+
+
+# Seen on the IOS XR lab with an IGP, 2026-12-13.
+
+def test_a_neighbor_group_is_a_group():
+    shut = "+ router bgp as[65001] neighbor-groups neighbor-group[LOOP] shutdown"
+    assert iosxr.effects(shut) == (fx.Effect(fx.GROUP_DOWN, "LOOP"),)
+    source = "+ router bgp as[65001] neighbor-groups neighbor-group[LOOP] update-source = Gi0/0/0/1"
+    assert iosxr.effects(source) == (fx.Effect(fx.GROUP_RESET, "LOOP", "update-source"),)
+    assert iosxr.bgp_expect(shut)[1] is True
+
+
+def test_a_static_route_by_its_key():
+    diff = ("- router static address-family ipv4 unicast prefixes prefix[198.51.100.0,24] "
+            "prefix-address = 198.51.100.0\n"
+            "- router static address-family ipv4 unicast prefixes prefix[198.51.100.0,24] "
+            "nexthop-interfaces nexthop-interface[Null0] interface-name = Null0\n")
+    assert iosxr.effects(diff) == (fx.Effect(fx.STATIC, "198.51.100.0/24", "removed"),)
+
+
+def test_a_route_policy_under_a_neighbour_is_a_use():
+    running = ("route-policy LOOP-OUT\n  pass\nend-policy\n!\nrouter bgp 65001\n"
+               " neighbor-group LOOP\n  address-family ipv4 unicast\n"
+               "   route-policy LOOP-OUT out\n")
+    assert adapters.policy_uses(running, "LOOP-OUT") != []

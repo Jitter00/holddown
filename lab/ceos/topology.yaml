@@ -6,11 +6,23 @@ devices:
     loopbacks: [10.255.0.41]
     interfaces:
       Ethernet1: [10.0.4.1/30]
+      Ethernet2: [10.0.5.1/30]
+      Ethernet3: [10.0.5.5/30]
   eos2:
     site: lab
     loopbacks: [10.255.0.42]
     interfaces:
       Ethernet1: [10.0.4.2/30]
+  eos3:
+    site: lab
+    loopbacks: [10.255.0.43]
+    interfaces:
+      Ethernet1: [10.0.5.2/30]
+      Ethernet2: [10.0.5.6/30]
 links:
   - a: eos1:Ethernet1
     b: eos2:Ethernet1
+  - a: eos1:Ethernet2
+    b: eos3:Ethernet1
+  - a: eos1:Ethernet3
+    b: eos3:Ethernet2

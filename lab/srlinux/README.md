@@ -1,17 +1,22 @@
 # SR Linux lab
 
-Two Nokia SR Linux routers in [containerlab](https://containerlab.dev), with Holddown in front
-of them. The image is public, so no vendor account is needed. Not affiliated with Nokia.
+Three Nokia SR Linux routers in [containerlab](https://containerlab.dev), with Holddown in
+front of them. The image is public, so no vendor account is needed. Not affiliated with Nokia.
 
-    srl1 (AS 65001, production)  e1-1 ---- e1-1  srl2 (AS 65002, lab)
-    10.0.1.1/30, lo0 10.255.0.1                 10.0.1.2/30, lo0 10.255.0.2
+    srl2 (AS 65002, lab)  e1-1 ---- e1-1  srl1 (AS 65001, production)  e1-2 ---- e1-1  srl3 (AS 65001,
+    10.0.1.2/30                           10.0.1.1/30, 10.0.2.1/30,    e1-3 ---- e1-2  production)
+    lo0 10.255.0.2                        10.0.2.5/30, lo0 10.255.0.1                  10.0.2.2/30, 10.0.2.6/30
+                                                                                       lo0 10.255.0.3
 
-One eBGP session; each router advertises its loopback. The policy labels `srl1` production and
-`srl2` lab.
+An eBGP session between srl1 and srl2; each advertises its loopback. IS-IS level 2 on the two
+links between srl1 and srl3, and an iBGP session between their loopbacks (group `IBGP`) that
+carries a static route from each side (srl1's through the policy `IBGP-OUT`). The two links
+give the impact analysis a redundant path the IGP really uses. The policy labels `srl1` and
+`srl3` production and `srl2` lab.
 
 | File | What it is |
 |---|---|
-| `holddown.clab.yml`, `srl1.cli`, `srl2.cli` | the topology and the routers' startup configuration |
+| `holddown.clab.yml`, `srl1.cli`, `srl2.cli`, `srl3.cli` | the topology and the routers' startup configuration |
 | `holddown-srlinux-mcp` | a small MCP server for SR Linux that comes with Holddown (`holddown/servers/srlinux.py`), the upstream Holddown guards here |
 | `devices.json` | the routers' addresses and the image's public default login |
 | `policy.yaml` | the Holddown policy for this lab |

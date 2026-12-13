@@ -124,6 +124,14 @@ class Platform:
     # the dry run for the sessions a change takes down or resets, and for the router's
     # other Established ones, to see which routes have another path.
     bgp_received: tuple | None = None
+    # Where the routing policies are used, from the running configuration: a parser
+    # giving a policy_use.Graph. None: a policy in use is judged as before, by kind only.
+    policy_graph: Callable[[str], object] | None = None
+    # The prefixes a router advertises to one BGP neighbour: (command(address, vrf),
+    # parser) as for bgp_received; and how many it sends, read first so that a full table
+    # is never fetched: (command(address, vrf), parser giving a number or None).
+    bgp_advertised: tuple | None = None
+    bgp_sent: tuple | None = None
     # How many prefixes each neighbour has sent, read before bgp_received so that a full
     # table is never fetched: (command(vrf), parser), vrf "" for the default, the parser
     # giving {neighbour: prefixes received} for the sessions that are up, or None.
@@ -373,7 +381,9 @@ def policy_uses(text, name):
     body) count as part of it on IOS, IOS XE and EOS, but not on IOS XR, where a
     route-policy names others inside it."""
     word = re.compile(rf"(?<![\w.:-]){re.escape(name)}(?![\w.:-])")
-    defines = re.compile(rf"^\s*{_DEFINES}\s+{re.escape(name)}(?![\w.:-])")
+    # A definition starts a line; an indented `route-policy X out` (IOS XR, under a
+    # neighbour) is a use.
+    defines = re.compile(rf"^{_DEFINES}\s+{re.escape(name)}(?![\w.:-])")
     uses, inside = set(), False
     for line in text.splitlines():
         if not line.strip() or line.strip() in ("!", "exit", "end-policy", "end-set"):
@@ -389,9 +399,14 @@ def policy_uses(text, name):
             continue
         if not word.search(line):
             continue
-        low = line.lower()
-        uses.add("BGP" if "bgp" in low or "neighbor" in low else
-                 "IGP" if any(p in low for p in ("ospf", "isis", "rip", "eigrp")) else
+        # What the line is, without the policy's own name in it (STATIC-OUT is not a
+        # static route).
+        low = word.sub("", line).lower()
+        # The protocols as words, so that another policy's name (IBGP-OUT) is not BGP.
+        words = re.split(r"[\s\[\]{}]+", low)
+        uses.add("BGP" if any(w == "bgp" or w.startswith("neighbor") for w in words) else
+                 "IGP" if any(w.startswith(("ospf", "isis", "rip", "eigrp")) for w in words)
+                 else
                  "a routing instance" if "routing-instance" in low or "vrf" in low else
                  "routes" if any(p in low for p in ("static", "route", "policy", "redistribute",
                                                     "import", "export")) else "other")
@@ -400,6 +415,15 @@ def policy_uses(text, name):
 
 RECEIVED = re.compile(r"^[\s|*>ibdhrsSuwx=?]*?(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\s")
 MOST_RECEIVED = 2000
+# IOS and IOS XE leave the length out where it is the address's class (198.51.100.0 for
+# 198.51.100.0/24): a row with status codes, a bare network and its next hop.
+CLASSFUL = re.compile(r"^\s*[*sdhrSmbfxactiLV>=]+\s+(\d{1,3}(?:\.\d{1,3}){3})\s+"
+                      r"\d{1,3}(?:\.\d{1,3}){3}\s")
+
+
+def _classful(address):
+    first = int(address.split(".")[0])
+    return f"{address}/{8 if first < 128 else 16 if first < 192 else 24}"
 
 
 def received_prefixes(text):
@@ -411,8 +435,10 @@ def received_prefixes(text):
     first = next((line.strip() for line in text.splitlines() if line.strip()), "")
     if first.startswith(("%", "error", "Error")):
         return None
-    found = list(dict.fromkeys(m.group(1) for line in text.splitlines()
-                               if (m := RECEIVED.match(line))))
+    found = list(dict.fromkeys(
+        m.group(1) if (m := RECEIVED.match(line)) else _classful(k.group(1))
+        for line in text.splitlines()
+        if RECEIVED.match(line) or (k := CLASSFUL.match(line))))
     if not found and not re.search(r"Network|Prefix|prefix|inet\.0|Total", text):
         return None
     return found if len(found) <= MOST_RECEIVED else None

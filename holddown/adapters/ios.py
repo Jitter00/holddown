@@ -4,6 +4,7 @@ import ipaddress
 import re
 
 from .. import effects as fx
+from .. import policy_use
 from . import (
     ADDRESS,
     Platform,
@@ -93,6 +94,10 @@ FINDING_PATTERNS = [
     ("bgp", re.compile(r"^router bgp\b", re.I)),
     ("routing.static", re.compile(r"^ipv?6? route\b", re.I)),
     ("routing.igp", re.compile(r"^router (?:ospf|ospfv3|eigrp|isis|rip)\b", re.I)),
+    # The IGP on one interface: `ip router isis 1`, `ip ospf 1 area 0`, `ip ospf cost 10`,
+    # `isis network point-to-point` under it.
+    ("routing.igp", re.compile(rf"{_IF}(?:ipv6 |ip )?(?:router )?(?:ospf|ospfv3|isis|eigrp|rip)\b",
+                               re.I)),
     ("routing.policy", re.compile(
         r"^(?:ipv?6? prefix-list|ip as-path|ip community-list|route-map)\b", re.I)),
     ("routing.mpls", re.compile(r"^mpls\b", re.I)),
@@ -236,6 +241,10 @@ def neighbor_role(keyword, in_family=False):
 IF_NAME = re.compile(rf"^{kw('interface', 3)} (\S+(?: ?\d\S*)?)$", re.I)
 
 
+IGP_ON_INTERFACE = re.compile(r"^(?:ipv6 |ip )?(?:router )?(ospf|ospfv3|isis|eigrp|rip)\b(.*)$",
+                              re.I)
+
+
 def _line_effects(sign, parts, named):
     """The effects of one line of the change list, its parts without `no` or `default`."""
     statement = " / ".join(parts)
@@ -243,6 +252,16 @@ def _line_effects(sign, parts, named):
                else _classify(statement) or "other")
     area = " ".join(parts[0].split()[:2])
     top = IF_NAME.match(parts[0])
+    igp = IGP_ON_INTERFACE.match(parts[1]) if top and len(parts) == 2 else None
+    if igp and finding != "lockout.mgmt":
+        name = top.group(1).replace(" ", "")
+        protocol, rest = igp.group(1).lower(), igp.group(2).split()
+        # A process number or tag, with an area after it or nothing: the interface joins
+        # or leaves the IGP. Anything else is a setting of it there.
+        joins = not rest or (len(rest) <= 1 and rest[0].isdigit()) or (
+            len(rest) >= 2 and rest[1].lower() == "area")
+        return [fx.routing_effect(sign, "routing.igp", f"{protocol} {name}" + (
+            "" if joins else " " + " ".join(rest)))]
     if top and len(parts) <= 2 and finding != "lockout.mgmt":
         name = top.group(1).replace(" ", "")
         if len(parts) == 1:
@@ -425,6 +444,24 @@ def received(address, vrf=""):
 
 BGP_RECEIVED = (received, received_prefixes)
 
+
+def advertised(address, vrf=""):
+    return (f"show ip bgp vpnv4 vrf {vrf} neighbors {address} advertised-routes" if vrf
+            else f"show ip bgp neighbors {address} advertised-routes")
+
+
+def sent_count(text):
+    """How many prefixes a neighbour is sent, from `show ip bgp neighbors ADDR`: the
+    first number of "Prefixes Current" (sent, then received); None without it."""
+    found = re.search(r"^\s*Prefixes Current:\s+(\d+)", text, re.M)
+    return int(found.group(1)) if found else None
+
+
+BGP_ADVERTISED = (advertised, received_prefixes)
+BGP_SENT = (lambda address, vrf="": (f"show ip bgp vpnv4 vrf {vrf} neighbors {address}"
+                                     if vrf else f"show ip bgp neighbors {address}"),
+            sent_count)
+
 PLATFORM = Platform(
     name="ios",
     dry_run_ok="Dry run: changes worked out",
@@ -433,6 +470,9 @@ PLATFORM = Platform(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=BGP_ADVERTISED,
+    bgp_sent=BGP_SENT,
+    policy_graph=policy_use.cisco_graph,
     running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,

@@ -80,6 +80,14 @@ def test_where_a_policy_is_used():
     assert adapters.policy_uses(IOS_RUNNING, "RM") == ["BGP"]
     assert adapters.policy_uses(IOS_RUNNING, "IDLE") == []
     assert adapters.policy_uses(IOS_RUNNING, "PL") == ["other"]
+    # The name is not read as what uses it (seen on the cEOS lab, 2026-12-13).
+    eos = ("ip prefix-list STATIC-OUT seq 10 permit 198.51.100.0/24\n"
+           "route-map IBGP-OUT permit 10\n"
+           "   match ip address prefix-list STATIC-OUT\n")
+    assert adapters.policy_uses(eos, "STATIC-OUT") == ["other"]
+    srl = ("set / routing-policy prefix-set STATIC prefix 198.51.100.0/24 mask-length-range exact\n"
+           "set / routing-policy policy IBGP-OUT statement 20 match prefix prefix-set STATIC\n")
+    assert adapters.policy_uses(srl, "STATIC") == ["routes"]
 
 
 def test_a_policy_nothing_uses_has_no_impact():
@@ -170,7 +178,22 @@ def test_a_multihop_flap_whose_routes_come_in_elsewhere():
     assert im.analyse(TRIANGLE, [("ams1", IBGP)]).verdict == im.UNKNOWN
     state = _received(["10.9.0.0/16"], ["10.9.0.0/16", "10.8.0.0/16"])
     impact = im.analyse(TRIANGLE, [("ams1", IBGP)], state)
-    assert impact.verdict == im.REDUNDANT and "come in over other sessions" in impact.lines[0]
+    assert impact.verdict == im.REDUNDANT
+    assert "the route ams1 learns over it comes in over other sessions" in impact.lines[0]
+    two = im.analyse(TRIANGLE, [("ams1", IBGP)], _received(
+        ["10.9.0.0/16", "10.8.0.0/16"], ["10.9.0.0/16", "10.8.0.0/16"]))
+    assert "the 2 routes ams1 learns over it come in over other sessions" in two.lines[0]
+
+
+def test_one_route_is_said_in_the_singular():
+    one = im.analyse(TRIANGLE, [("ams1", IBGP)], _received(["10.9.0.0/16"], []))
+    assert ("the route ams1 learns over it comes in over no other session (10.9.0.0/16); "
+            "it is withdrawn while it is down, unless a less specific route covers it."
+            in one.lines[0])
+    some = im.analyse(TRIANGLE, [("ams1", IBGP)], _received(
+        ["10.9.0.0/16", "10.8.0.0/16"], ["10.8.0.0/16"]))
+    assert "1 of the 2 routes ams1 learns over it comes in over no other session" \
+        in some.lines[0]
 
 
 def test_a_multihop_flap_whose_routes_come_in_over_it_alone():
@@ -250,3 +273,17 @@ def test_a_full_table_is_not_compared():
     assert impact.verdict == im.UNKNOWN
     assert ("1,012,345 routes come in over it; the other Established sessions send "
             "192.0.2.2 1,009,877. More than 2,000 routes") in impact.lines[0]
+
+
+def test_ios_networks_without_a_length_are_read_by_their_class():
+    """IOS on the lab, 2026-12-13: 198.51.100.0 is 198.51.100.0/24; a second path to the
+    same network has no network column."""
+    table = ("     Network          Next Hop            Metric LocPrf Weight Path\n"
+             " *>   10.255.0.1/32    0.0.0.0                  0         32768 i\n"
+             " *>   198.51.100.0     0.0.0.0                  0         32768 ?\n"
+             " *>   10.0.0.0         10.0.1.2                 0             0 65002 ?\n"
+             " *                     10.0.1.6                 0             0 65002 ?\n"
+             " *>   172.16.0.0       10.0.1.2                 0             0 65002 i\n"
+             "\nTotal number of prefixes 4 \n")
+    assert adapters.received_prefixes(table) == [
+        "10.255.0.1/32", "198.51.100.0/24", "10.0.0.0/8", "172.16.0.0/16"]
