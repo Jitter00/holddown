@@ -153,3 +153,40 @@ def test_a_policy_that_reads_its_topology_from_the_inventory(tmp_path):
     base.write_text(text + "\ninventory:\n  source: nautobot\n")
     policy = pol.load(base)
     assert policy.inventory.wants_topology and policy.topology.links == ()
+
+
+def test_netbox_read_directly(monkeypatch):
+    from holddown.inventory import netbox
+    rows = {"dcim/devices": [{"name": "ams1", "site": {"name": "ams"},
+                              "tags": [{"name": "env:lab"}]}],
+            "dcim/interfaces": [], "ipam/ip-addresses": []}
+    asked = []
+
+    def get(url, token, verify):
+        asked.append((url, token, verify))
+        path = url.split("/api/")[1].split("/?")[0]
+        return {"count": len(rows[path]), "next": None, "results": rows[path]}
+    monkeypatch.setattr(netbox, "_get", get)
+    inventory = inv.load({"source": "netbox", "env": {
+        "NETBOX_URL": "https://nb.example/", "NETBOX_TOKEN": "nbt_abc.def",
+        "NETBOX_VERIFY_SSL": "false"}})
+    inventory.wants_topology = True
+    assert inventory.direct
+    assert asyncio.run(inventory.refresh(None)) and inventory.topology_error == ""
+    assert inventory.label("ams1") == "lab" and inventory.topology.site("ams1") == "ams"
+    url, token, verify = asked[0]
+    assert url.startswith("https://nb.example/api/dcim/devices/?") and "fields=name%2Ctags" \
+        in url and token == "nbt_abc.def" and verify is False
+    assert "mgmt_only=true" in asked[1][0]
+
+
+def test_netbox_through_its_mcp_server_when_the_policy_names_one():
+    assert not inv.load({"source": "netbox", "command": "uvx"}).direct
+    assert inv.load({"source": "netbox"}).direct
+
+
+def test_netbox_direct_without_its_url_is_production():
+    inventory = inv.load({"source": "netbox"})
+    inventory.facts = {"xe1": inv.Facts("lab")}
+    assert not asyncio.run(inventory.refresh(None))
+    assert "NETBOX_URL" in inventory.error and inventory.label("xe1") == "production"

@@ -957,19 +957,28 @@ comes from the `devices` list of the policy file and the second is each adapter'
 (`fxp0`, `mgmt0`, the lab's `Ethernet0/0` or `GigabitEthernet1`, any `MgmtEth` port).
 
 With an `inventory` section in the policy, Holddown reads both from a source of truth instead.
-For NetBox it goes through NetBox's own MCP server, which it starts next to the upstream:
+NetBox is read directly, through its REST API:
+
+    inventory:
+      source: netbox
+      env_file: ~/.config/holddown/inventory.env    # NETBOX_URL=... and NETBOX_TOKEN=...
+      refresh_minutes: 5
+
+A token that starts with `nbt_` (a v2 token) is sent as `Bearer`, any other as `Token`;
+`NETBOX_VERIFY_SSL=false` accepts a self-signed certificate. To go through NetBox Labs'
+MCP server instead, name the command that starts it: Holddown starts it next to the
+upstream, and the same `env_file` serves it.
 
     inventory:
       source: netbox
       command: uvx
       args: [netbox-mcp-server]
-      env_file: ~/.config/holddown/inventory.env    # NETBOX_URL=... and NETBOX_TOKEN=...
-      refresh_minutes: 5
+      env_file: ~/.config/holddown/inventory.env
 
-| Source | MCP server | Environment | Management interfaces |
+| Source | Read through | Environment | Management interfaces |
 |---|---|---|---|
-| `netbox` | [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) | a tag on the device, `env:production` or `env:lab` (`environment_tag_prefix` changes the prefix) | interfaces with `mgmt_only` set |
-| `nautobot` | none: Nautobot's GraphQL API, asked directly | the same tag | the same flag |
+| `netbox` | its REST API, or [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) with a `command` | a tag on the device, `env:production` or `env:lab` (`environment_tag_prefix` changes the prefix) | interfaces with `mgmt_only` set |
+| `nautobot` | its GraphQL API | the same tag | the same flag |
 
 Nautobot's own MCP server speaks HTTP only and is installed from a private package index, so
 that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBOT_TOKEN`:
