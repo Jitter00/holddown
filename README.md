@@ -991,6 +991,76 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
   to the source of truth decides what Holddown treats as production, so the agent must not
   be able to.
 
+## Impact analysis: what a change does to the network
+
+Every approval request carries a **Holddown impact analysis**: a verdict and a few lines on
+what the change does to the network, worked out by Holddown and not taken from the agent.
+For example:
+
+    Holddown impact analysis: Service impacting: no redundant path.
+      BGP session vsrx1–vsrx2 over AMS-LON-01 (vsrx1:ge-0/0/0–vsrx2:ge-0/0/0) will flap
+      (authentication-key changed on both ends). No redundant path: ams–lon lose
+      connectivity while it is down.
+
+The verdict is the worst of: **No forwarding path impact**, **Disruptive, with a redundant
+path**, **Impact not determined**, **Service impacting: no redundant path**. Below it,
+**Configuration touched** lists the parts of the configuration the diff changes.
+
+How it is worked out:
+
+1. **The router's own diff is read for its effects**: a BGP session or group goes down,
+   comes up or flaps (a change to its key, peer AS, type, address family...; import and
+   export policy apply without a reset), a link goes down or is readdressed, routing
+   changes, management access changes, or nothing that forwards traffic changes (NTP,
+   SNMP, syslog, names, descriptions). Only the Junos platforms read effects so far; a change
+   on any other is "impact not determined".
+2. **The effects are placed on a topology**: a directly connected session on the link its
+   neighbour's subnet is on, an iBGP or multihop session on the router whose loopback is
+   its neighbour.
+3. **What is lost is judged by what still connects**: with the link gone, can the two
+   sites (or, within one site, the two routers) still reach each other? A readdressed link
+   whose far end is not readdressed in the same change set stops carrying traffic.
+
+The analysis is computed once, in the proxy, from the diff before secrets are taken out,
+stored with the request and **signed with the approval**: an approval counts only for the
+analysis the approver was shown. It is deterministic, and holds only keywords from the
+configuration, never values.
+
+The topology is a file named in the policy (a relative path is read next to the policy):
+
+    topology:
+      file: topology.yaml
+
+and the file lists the routers, their sites, loopbacks and interface addresses, and the
+links between them:
+
+    devices:
+      vsrx1:
+        site: ams
+        loopbacks: [192.0.2.1]
+        interfaces:
+          ge-0/0/0: [10.0.1.1/30]
+      vsrx2:
+        site: lon
+        loopbacks: [192.0.2.2]
+        interfaces:
+          ge-0/0/0: [10.0.1.2/30]
+    links:
+      - a: vsrx1:ge-0/0/0
+        b: vsrx2:ge-0/0/0
+        circuit: AMS-LON-01        # optional
+
+Limits, so that nobody reads more into the words than is there:
+
+- **"Another path" means another link in the topology file**, not that the IGP uses it,
+  nor that routes for the same destinations arrive over it.
+- **An iBGP or multihop session that flaps is "impact not determined"** unless the change
+  also cuts its two routers off: which routes it carries is not modelled.
+- **A whole BGP group is "impact not determined"**: the topology does not list a group's
+  sessions.
+- **Without a topology**, sessions and links are "impact not determined"; changes with no
+  forwarding effect are still said to have none.
+
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same

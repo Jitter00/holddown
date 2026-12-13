@@ -1,6 +1,7 @@
 """Junos, through Juniper's junos-mcp-server."""
 import re
 
+from .. import effects as fx
 from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
@@ -102,10 +103,22 @@ def _statements(diff):
             stack.append(name)
 
 
+def _finding(statement, named):
+    """The finding of one statement."""
+    if any(pattern.search(statement) for pattern in named):
+        return "lockout.mgmt"
+    return next((name for name, pattern in FINDING_PATTERNS if pattern.search(statement)),
+                "other")
+
+
+def _named(mgmt):
+    return [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
+
+
 def findings(diff, mgmt=None):
     """Classify every changed statement of a Junos `show | compare` diff. `mgmt` names
     further management interfaces, besides fxp0."""
-    named = [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
+    named = _named(mgmt)
     found = set()
     for sign, statement, block in _statements(diff):
         if sign is None:
@@ -113,16 +126,97 @@ def findings(diff, mgmt=None):
             continue
         if block:
             continue                    # judged by the statements inside it
-        if any(pattern.search(statement) for pattern in named):
-            found.add("lockout.mgmt")
-            continue
-        for name, pattern in FINDING_PATTERNS:
-            if pattern.search(statement):
-                found.add(name)
-                break
-        else:
-            found.add("other")
+        found.add(_finding(statement, named))
     return tuple(sorted(found))
+
+
+# Under a BGP neighbour, group or BGP itself: what Junos applies without starting the
+# session again. Anything else there (authentication-key, peer-as, type, local-address,
+# family, hold-time, multihop...) resets it.
+BGP_POLICY = ("import", "export")
+BGP_QUIET = ("description", "traceoptions")
+BGP_AT = re.compile(r"^protocols bgp(?: group (\S+))?(?: neighbor (\S+))?(?: (\S+))?")
+INTERFACE_AT = re.compile(r"^interfaces (\S+)(?: unit (\d+))?(?: (\S+))?")
+
+
+def _bgp_effect(sign, statement, block):
+    group, neighbor, keyword = BGP_AT.match(statement).groups()
+    if neighbor:
+        if keyword is None:
+            return fx.Effect(fx.SESSION_DOWN if sign == "-" else fx.SESSION_UP, neighbor)
+        target, down, up, reset = neighbor, fx.SESSION_DOWN, fx.SESSION_UP, fx.SESSION_RESET
+    else:
+        if keyword is None:             # a group, or BGP as a whole
+            return fx.Effect(fx.GROUP_DOWN, group or "") if sign == "-" else None
+        target, down, up, reset = group or "", fx.GROUP_DOWN, fx.GROUP_UP, fx.GROUP_RESET
+    if block:
+        return None                     # judged by the statements inside it
+    if keyword == "shutdown":
+        return fx.Effect(down, target) if sign == "+" else fx.Effect(up, target, "shutdown")
+    if keyword in BGP_QUIET:
+        return fx.Effect(fx.NONE, "bgp", keyword)
+    if keyword in BGP_POLICY:
+        return fx.Effect(fx.ROUTING, f"bgp {target}".strip(), keyword)
+    return fx.Effect(reset, target, keyword)
+
+
+def _interface_effect(sign, statement, block, finding):
+    port, unit, keyword = INTERFACE_AT.match(statement).groups()
+    target = f"{port}.{unit}" if unit is not None and keyword != "unit" else port
+    if keyword is None or (keyword == "unit" and block):
+        if keyword == "unit":
+            target = f"{port}.{statement.split()[3]}"
+        return fx.Effect(fx.LINK_DOWN if sign == "-" else fx.LINK_UP, target)
+    if block:
+        return None
+    if finding == "description":
+        return fx.Effect(fx.NONE, "interface", "description")
+    if keyword == "disable":
+        return fx.Effect(fx.LINK_DOWN if sign == "+" else fx.LINK_UP, target)
+    if finding == "interface.address":
+        return fx.Effect(fx.LINK_DISRUPTED, target,
+                         fx.ADDRESS_ADDED if sign == "+" else fx.ADDRESS_REMOVED)
+    return fx.Effect(fx.LINK_DISRUPTED, target, keyword)
+
+
+def statement_effects(sign, statement, block, finding):
+    """What one changed statement does, given its finding: a list of Effects. A block is
+    judged by the statements inside it, except where it is a session, group or interface
+    as a whole. Also used by junos_netconf, whose change list is turned into statements."""
+    if statement == "protocols" and block:
+        return [fx.Effect(fx.GROUP_DOWN if sign == "-" else fx.ROUTING, "")]
+    if finding == "bgp":
+        effect = _bgp_effect(sign, statement, block)
+    elif block:
+        effect = (_interface_effect(sign, statement, block, finding)
+                  if finding != "lockout.mgmt" and INTERFACE_AT.match(statement) else None)
+    elif finding.startswith("lockout"):
+        area = " ".join(statement.split()[:2])
+        if finding == "lockout.filter":         # a filter can also stop transit traffic
+            return [fx.Effect(fx.MANAGEMENT, area, finding), fx.Effect(fx.UNKNOWN, area)]
+        effect = fx.Effect(fx.MANAGEMENT, area, finding)
+    elif finding == "description" or finding.startswith("interface"):
+        effect = _interface_effect(sign, statement, block, finding)
+    elif finding.startswith("routing"):
+        effect = fx.Effect(fx.ROUTING, finding.partition(".")[2] or "routing-options",
+                           statement.split()[1] if " " in statement else "")
+    elif finding in fx.QUIET:
+        effect = fx.Effect(fx.NONE, finding.partition(".")[2] or finding)
+    else:
+        effect = fx.Effect(fx.UNKNOWN, " ".join(statement.split()[:2]))
+    return [effect] if effect else []
+
+
+def effects(diff, mgmt=None):
+    """What each changed statement of a Junos `show | compare` diff does to the network
+    (holddown.effects), once each."""
+    named, found = _named(mgmt), []
+    for sign, statement, block in _statements(diff):
+        if sign is None:
+            found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
+        else:
+            found += statement_effects(sign, statement, block, _finding(statement, named))
+    return fx.settle(found)
 
 
 NEIGHBOR = re.compile(r"^protocols bgp (?:group \S+ )?neighbor (\S+)(?: (.*))?$")
@@ -244,6 +338,7 @@ SERVER = Server(
 WITNESS = "show system rollback compare 1 0"
 
 PLATFORM = Platform(
+    effects=effects,
     name="junos",
     comment="commit_comment",
     dry_run_ok="Dry run: commit check passed",

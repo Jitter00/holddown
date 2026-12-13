@@ -300,3 +300,16 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] `deploy/install-bastion.sh` does not set up the Slack service: a user of its own in
       `holddown-approvers`, a systemd unit, and files for its key and tokens that the
       `holddown` user cannot read.
+
+## Impact analysis
+
+- [ ] Findings for the policy from the analysis: `no_redundant_path`, `impact_unknown`, and
+      `impact_undeclared` where the agent's `affected` does not name what Holddown found.
+- [ ] The topology from NetBox and Nautobot: interfaces, cables, circuit terminations, IP
+      addresses, sites.
+- [ ] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux).
+- [ ] The routers' own IGP neighbours next to the file, so that "another path" means one
+      the IGP uses.
+- [ ] The sessions' state as read before a commit: a session that is already down
+      "goes down" today (seen in the lab run of 2026-12-13); say instead that forwarding
+      does not change.

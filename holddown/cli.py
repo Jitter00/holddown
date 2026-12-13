@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import adapters, signing
+from . import impact as im
 from . import policy as pol
 from . import state as st
 
@@ -282,9 +283,13 @@ def fields(record):
               "it and is not after:",
               [f"- {line}" for router, its in by_router.items()
                for line in pol.expected_text(its, router)])
+    analysis = record.get("impact")
+    if analysis:
+        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
+              analysis.get("lines") or ())
     touched = _touched(record.get("diff", ""))
     if touched:
-        field("Holddown review of change scope", "", touched)
+        field("Configuration touched", "", touched)
     if record.get("reason"):
         field("Agent reason", "", [record["reason"]])
     elif not request:
@@ -422,7 +427,8 @@ def _resolve(args, status):
                           record["diff"], alone, record.get("reason", ""),
                           record.get("evidence") or (), record.get("validator", ""),
                           record.get("summary", ""), record.get("affected") or (),
-                          record.get("expected_down") or None)
+                          record.get("expected_down") or None,
+                          impact=record.get("impact") or None)
     signature = signing.sign(key, msg)
     signer = signing.verify(signers, msg, signature)
     if signer is None:
