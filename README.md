@@ -2,11 +2,6 @@
 
 A change firewall between AI agents and network devices.
 
-> **Status: proof of concept.** Do not rely on it for a production network yet. Whoever puts
-> it in front of a production network is responsible for validating it there first, with
-> their own tests. See [Limits](#limits) and [TODO.md](TODO.md). Not affiliated with Juniper
-> Networks, Nokia, Cisco or Arista.
-
 To use it with your own routers, go to [Install](#install). To see it work in a few minutes
 first, with no vendor account, go to [Try it in a lab](#try-it-in-a-lab).
 
@@ -1347,6 +1342,11 @@ In a container, run the script in the image or mount its results: the keys, `kno
 the MCP configuration.
 
 ## Limits
+
+**Status: proof of concept.** Do not rely on it for a production network yet. Whoever puts it
+in front of a production network is responsible for validating it there first, with their own
+tests. Open work is in [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia, Cisco
+or Arista.
 
 - **Advisory on a single machine.** The agent's shell can still reach the routers, the device
   credentials and the policy file. See the reference deployment above.
