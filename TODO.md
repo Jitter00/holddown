@@ -154,7 +154,11 @@ already listed further down, this names its section and the item stays there.
       Decide whether it should always need one too.
 - [ ] `expected_down` with routers a change is not on: the far end of a link is read
       only when it is a member of the set.
-- [ ] BGP neighbours in a VRF, and address families besides IPv4 unicast on Cisco.
+- [ ] Address families besides IPv4 unicast on Cisco.
+- [ ] BGP neighbours in a VRF (2026-12-13) were tested against stand-ins only. Run them
+      on each platform: the per-VRF show commands, the IOS XE change-list path under
+      `address-family with-vrf`, and the EOS network-instance key. On Junos, read the
+      default `show bgp summary` without the routing instances' peers.
 - [ ] Make the timer part of what the approver signs.
 - [ ] Undo a commit that differs at once, not at the end of its timer. Needs a way to roll
       back through each upstream; junos-mcp-server has none.

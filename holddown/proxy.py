@@ -20,6 +20,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from . import adapters, events, filters, impact, notify, redact, signing, slack, witness
+from . import effects as fx
 from . import policy as pol
 from . import state as st
 
@@ -652,11 +653,38 @@ def build(upstream, policy, session, source=None):
             return ""
         return problem
 
+    def read_vrfs(router, a):
+        """The VRFs whose BGP sessions are read on a router, one command each: those the
+        topology gives it, where the platform reads them one at a time."""
+        if not (a.bgp_vrf_command and policy.topology):
+            return []
+        return policy.topology.vrfs(router)
+
     async def bgp_sessions(router):
-        """{neighbour: Established} on a router, read with the adapter's own command; None
-        when that cannot be done."""
-        text = await shown(router, policy.adapter_for(router).bgp_command)
-        return None if text is None else policy.adapter_for(router).bgp_states(text)
+        """{neighbour: Established} on a router, read with the adapter's own command, and
+        for each VRF of the router in the topology with its VRF command (neighbours named
+        address@VRF); None when any of that cannot be done."""
+        a = policy.adapter_for(router)
+        text = await shown(router, a.bgp_command)
+        states = None if text is None else a.bgp_states(text)
+        for vrf in read_vrfs(router, a):
+            if states is None:
+                break
+            text = await shown(router, a.bgp_vrf_command(vrf))
+            found = None if text is None else a.bgp_states(text)
+            if found is None:
+                return None
+            states.update({fx.peer_key(peer, vrf): up for peer, up in found.items()})
+        return states
+
+    def held_expect(router, a, expect):
+        """What a change means for the BGP neighbours of a router, without those in a VRF
+        whose sessions are not read: nothing can be held of those."""
+        if not a.bgp_vrf_command:
+            return expect
+        read = set(read_vrfs(router, a))
+        return {peer: want for peer, want in expect.items()
+                if "@" not in peer or peer.partition("@")[2] in read}
 
     def baseline_kinds(router):
         return [kind for kind in held_kinds(router) if kind != "bgp"]
@@ -1360,10 +1388,11 @@ def build(upstream, policy, session, source=None):
             a = kinds.get(entry.get(s.router)) if isinstance(entry, dict) else None
             peer = entry.get("neighbor") if isinstance(entry, dict) else None
             if (a is None or set(entry) != {s.router, "neighbor"} or not isinstance(peer, str)
-                    or not adapters.ADDRESS.match(peer)):
+                    or not adapters.is_peer(peer)):
                 refuse(name, "bad-argument",
                        f"`established` is a list of entries with {s.router}, a router of "
-                       f"the set, and `neighbor`, the address of a BGP neighbour.", routers)
+                       f"the set, and `neighbor`, the address of a BGP neighbour (address@VRF "
+                       f"in a VRF).", routers)
             if not (a.bgp_command and a.bgp_states):
                 refuse(name, "bad-argument",
                        f"Holddown cannot read the BGP sessions of {entry[s.router]}, so it "
@@ -1836,6 +1865,7 @@ def build(upstream, policy, session, source=None):
                              if key and key in args}
                     expect, wide = (a.bgp_expect(plan.diff) if watched and plan
                                     else ({}, False))
+                    expect = held_expect(router, a, expect)
                     member_of = session.sets.get(verdict.change_set)
                     window = (member_of.check if member_of else 0) or policy.check_seconds
                     seconds = a.timer_seconds * int(timer)

@@ -211,9 +211,17 @@ def _area(steps):
     return " ".join(name for name, _ in steps[:2])
 
 
-def bgp_place(sign, finding, between, peer, below, area):
-    """The effects of a line under a BGP neighbour, on the Cisco platforms."""
+def vrf_in(steps):
+    """The VRF a path is in: the key of its `vrf` step (`address-family with-vrf ipv4[unicast]
+    vrf[CUST]` on IOS XE, `vrfs vrf[CUST]` on IOS XR), or "" for the default."""
+    return next((key for name, key in steps if name == "vrf" and key is not None), "")
+
+
+def bgp_place(sign, finding, between, peer, below, area, vrf=""):
+    """The effects of a line under a BGP neighbour, on the Cisco platforms. `between` is
+    what stands between `router bgp` and the neighbour: an address family or a VRF."""
     keyword = below[0][0] if below else ""
+    vrf = vrf or vrf_in(between)
     role = neighbor_role(keyword, in_family=bool(between))
     if keyword == "remote-as":
         # In the models a neighbour is made and removed with its key (id, neighbor-address):
@@ -221,8 +229,9 @@ def bgp_place(sign, finding, between, peer, below, area):
         role = fx.SETTING
     if not ADDRESS.match(peer):             # a peer group
         return fx.of_finding(sign, finding, role=fx.SETTING if role == fx.WHOLE else role,
-                             group=peer, keyword=keyword, area=area)
-    return fx.of_finding(sign, finding, role=role, neighbor=peer, keyword=keyword, area=area)
+                             group=peer, keyword=keyword, area=area, vrf=vrf)
+    return fx.of_finding(sign, finding, role=role, neighbor=peer, keyword=keyword, area=area,
+                         vrf=vrf)
 
 
 def _place(sign, steps, value, finding):
@@ -254,10 +263,12 @@ def effects(diff, mgmt=None):
 
 
 def neighbor_touches(diff, find):
-    """(neighbour, sign, kind) for the lines of a change list under a BGP neighbour.
-    `find` takes a line's steps and returns what stands between `router bgp` and the
-    neighbour (a VRF, an address family), its address, and the steps below it; None for a
-    line that is not under a neighbour."""
+    """(neighbour, sign, kind, group) for the lines of a change list under a BGP neighbour:
+    the neighbour as fx.peer_key names it, and whether it is a peer group. `find` takes a
+    line's steps and returns what stands between `router bgp` and the neighbour (a VRF, an
+    address family), its address, and the steps below it; None for a line that is not
+    under a neighbour. In a VRF the neighbour is the session itself; in an address family
+    of the default VRF a line is one family of the session."""
     touches = []
     for line in diff.splitlines():
         parsed = parse_line(line)
@@ -265,13 +276,16 @@ def neighbor_touches(diff, find):
         if not found:
             continue
         between, peer, below = found
+        vrf = vrf_in(between)
         what = below[0][0] if below else ""
-        if between or not ADDRESS.match(peer):
-            kind = "any"                # one address family or VRF, or a peer group
+        group = not ADDRESS.match(peer)
+        if group or (between and not vrf):
+            kind = "any"                # one address family, or a peer group
         else:
             kind = ("shutdown" if what.startswith("shutdown") else
-                    "self" if what.startswith("remote-as") else "other")
-        touches.append((peer, parsed[0], kind))
+                    "self" if what.startswith("remote-as") or what in ("id", "") else
+                    "other")
+        touches.append((fx.peer_key(peer, vrf), parsed[0], kind, group))
     return touches
 
 
@@ -288,8 +302,8 @@ def _neighbor(steps):
 def bgp_expect(diff):
     touches = neighbor_touches(diff, _neighbor)
     # A peer group's lines take down sessions the change list does not name.
-    wide = any(not ADDRESS.match(peer) for peer, _, _ in touches)
-    return expectations(t for t in touches if ADDRESS.match(t[0])), wide
+    wide = any(group for *_, group in touches)
+    return expectations(t[:3] for t in touches if not t[3]), wide
 
 
 def xml_problem(text, accepted, wanted):
@@ -369,6 +383,7 @@ PLATFORM = Platform(
     findings=findings,
     effects=effects,
     bgp_command="show ip bgp summary",
+    bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     ping=ping,
     route=ROUTE,

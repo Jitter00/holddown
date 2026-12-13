@@ -133,6 +133,11 @@ def upstream_for(case, policy, calls):
             # The proxy's own look at the BGP sessions: one reply per look, the last repeated.
             looks = sum(1 for _, sent in calls if sent.get(a.command) == a.bgp_command)
             text = case["bgp"][min(looks, len(case["bgp"])) - 1]
+        elif (a.bgp_vrf_command and case.get("bgp_vrf")
+              and args.get(a.command) == a.bgp_vrf_command(case["vrf"])):
+            looks = sum(1 for _, sent in calls
+                        if sent.get(a.command) == a.bgp_vrf_command(case["vrf"]))
+            text = case["bgp_vrf"][min(looks, len(case["bgp_vrf"])) - 1]
         else:
             text = "some output"
         return [types.TextContent(type="text", text=text)]
@@ -547,22 +552,28 @@ RESTORE = {
 }
 
 
-def confirm_with_sessions(name, monkeypatch, diff, looks, config=None):
+def confirm_with_sessions(name, monkeypatch, diff, looks, config=None, vrf=None):
     """Commit a change whose dry run shows `diff` on a router where commits need no
     approval for it, then look and try to confirm twice. `looks` is what the proxy's BGP
     reads return, in order, from the one just before the commit: the dry run and the
-    commit's look at what the approver was shown read the first of them too."""
+    commit's look at what the approver was shown read the first of them too. `vrf` is
+    (topology, VRF name, looks) for the reads of one VRF's sessions."""
     case = CASES[name]
     head = case["dry_run_reply"].split("Changes:")[0]
     looks = [looks[0], looks[0], *looks]
     case = {**case, "config": config or case["config"], "bgp": looks,
             "dry_run_reply": head + "Changes:\n" + diff,
             "commit_reply": case["commit_reply"].split("Changes:")[0] + "Changes:\n" + diff}
+    if vrf:
+        topology, case["vrf"], vrf_looks = vrf
+        case["bgp_vrf"] = [vrf_looks[0], vrf_looks[0], *vrf_looks]
     real = pol.load
 
     def load(path=None):
         policy = real(path)
         policy.allow_findings = {"description", "bgp", "other"}
+        if vrf:
+            policy.topology = topology
         return policy
     monkeypatch.setattr(pol, "load", load)
 
@@ -612,6 +623,50 @@ def test_a_neighbour_the_change_shuts_down_has_to_be_down(monkeypatch):
     _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [up, up, down])
     assert "10.0.1.2 is still Established" in results[3].content[0].text
     assert not results[4].isError
+
+
+def _vrf_topology():
+    from holddown import topology as tp
+    return tp.parse({"devices": {
+        "vsrx1": {"interfaces": {"ge-0/0/0": ["10.0.1.1/30"], "ge-0/0/1": ["10.9.9.1/30"]},
+                  "vrfs": {"CUST": {"interfaces": ["ge-0/0/1"]}}},
+        "vsrx2": {"interfaces": {"ge-0/0/0": ["10.0.1.2/30"], "ge-0/0/1": ["10.9.9.2/30"]},
+                  "vrfs": {"CUST": {"interfaces": ["ge-0/0/1"]}}}},
+        "links": [{"a": "vsrx1:ge-0/0/0", "b": "vsrx2:ge-0/0/0"},
+                  {"a": "vsrx1:ge-0/0/1", "b": "vsrx2:ge-0/0/1"}]})
+
+
+VRF_SHUT = ("[edit routing-instances CUST protocols bgp group EXT neighbor 10.9.9.2]\n"
+            "+      shutdown;")
+
+
+def test_a_neighbour_in_a_vrf_is_read_in_its_vrf_and_held_to_the_change(monkeypatch):
+    default = bgp_output("junos", "10.0.1.2", True)
+    up, down = bgp_output("junos", "10.9.9.2", True), bgp_output("junos", "10.9.9.2", False)
+    _, calls, results = confirm_with_sessions(
+        "junos", monkeypatch, VRF_SHUT, [default, default, default],
+        vrf=(_vrf_topology(), "CUST", [up, up, down]))
+    assert "10.9.9.2@CUST is still Established" in results[3].content[0].text
+    assert not results[4].isError
+    assert any(sent.get("command") == "show bgp summary instance CUST" for _, sent in calls)
+
+
+def test_a_vrf_session_the_change_did_not_touch_may_not_be_lost(monkeypatch):
+    default = bgp_output("junos", "10.0.1.2", True)
+    up, down = bgp_output("junos", "10.9.9.2", True), bgp_output("junos", "10.9.9.2", False)
+    diff = CASES["junos"]["dry_run_reply"].split("Changes:\n")[1]
+    _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [default, default],
+                                          vrf=(_vrf_topology(), "CUST", [up, down]))
+    assert "10.9.9.2@CUST was Established before the change" in results[3].content[0].text
+
+
+def test_a_vrf_that_cannot_be_read_leaves_the_sessions_unread(monkeypatch):
+    default = bgp_output("junos", "10.0.1.2", True)
+    up = bgp_output("junos", "10.9.9.2", True)
+    diff = CASES["junos"]["dry_run_reply"].split("Changes:\n")[1]
+    _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [default, default],
+                                          vrf=(_vrf_topology(), "CUST", [up, "Error: no route"]))
+    assert "could not be read" in results[3].content[0].text
 
 
 def test_sessions_that_cannot_be_read_are_not_taken_for_good(monkeypatch):

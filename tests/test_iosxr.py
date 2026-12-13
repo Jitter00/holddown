@@ -156,7 +156,7 @@ def test_the_server_refuses_what_the_adapter_refuses():
     ('- router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown', {'10.0.3.2': 'up'}, False),
     ('- router bgp as[65001] neighbors neighbor[10.0.3.2] remote-as = 65002', {'10.0.3.2': 'down'}, False),
     ('+ router bgp as[65001] neighbors neighbor[10.0.3.2] address-families address-family[ipv4-unicast] route-policy in = X', {'10.0.3.2': 'up'}, False),
-    ('+ router bgp as[65001] vrfs vrf[A] neighbors neighbor[10.9.9.9] shutdown', {'10.9.9.9': 'any'}, False),
+    ('+ router bgp as[65001] vrfs vrf[A] neighbors neighbor[10.9.9.9] shutdown', {'10.9.9.9@A': 'down'}, False),
 ])
 def test_what_a_change_means_for_each_bgp_neighbour(diff, expect, wide):
     assert XR.bgp_expect(diff) == (expect, wide)

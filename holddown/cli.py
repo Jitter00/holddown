@@ -172,6 +172,9 @@ TOPOLOGY = """\
 #     loopbacks: [192.0.2.1]
 #     interfaces:
 #       ge-0/0/0: [10.0.1.1/30]
+#       ge-0/0/1: [10.0.9.1/30]
+#     vrfs:                      # optional: what is not in the default VRF
+#       CUST: {{interfaces: [ge-0/0/1], loopbacks: [10.255.9.1]}}
 # links:
 #   - a: vsrx1:ge-0/0/0
 #     b: vsrx2:ge-0/0/0

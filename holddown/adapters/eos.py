@@ -85,8 +85,9 @@ _BGP = (*_INSTANCE, "protocols", "protocol", "bgp")
 
 def bgp_expect(diff):
     """A neighbour is shut down with `config enabled = false`, and it is one by its
-    address and its AS. A neighbour in a VRF is not in `show ip bgp summary`, so nothing
-    is expected of it. A peer group's lines take down sessions the list does not name."""
+    address and its AS. A neighbour in a VRF is named with its VRF (fx.peer_key), as
+    `show ip bgp summary vrf <name>` is read. A peer group's lines take down sessions the
+    list does not name."""
     touches, wide = [], False
     for line in diff.splitlines():
         parsed = iosxe.parse_line(line)
@@ -101,7 +102,7 @@ def bgp_expect(diff):
         if names[5:7] != ("neighbors", "neighbor") or steps[6][1] is None:
             continue
         peer, below = steps[6][1], names[7:]
-        if steps[1][1] != "default" or not ADDRESS.match(peer):
+        if not ADDRESS.match(peer):
             kind = "any"
         elif below == ("config", "enabled"):
             # Taking `enabled = false` away switches the neighbour on again.
@@ -111,7 +112,7 @@ def bgp_expect(diff):
             kind = "self"
         else:
             kind = "any" if below == ("config", "description") else "other"
-        touches.append((peer, sign, kind))
+        touches.append((fx.peer_key(peer, steps[1][1]), sign, kind))
     return expectations(touches), wide
 
 
@@ -145,8 +146,7 @@ def _place(sign, steps, value, finding):
         return fx.of_finding(sign, finding, role=role, interface=name,
                              keyword=below[-1] if below else "")
     if finding == "bgp":
-        if steps[1][1] != "default":
-            return [fx.Effect(fx.UNKNOWN, "bgp vrf")]
+        vrf = steps[1][1] or ""          # the network instance: a VRF, or "default"
         below = names[5:]
         if below[:2] == ("neighbors", "neighbor") and steps[6][1] is not None:
             peer, rest = steps[6][1], below[2:]
@@ -154,21 +154,22 @@ def _place(sign, steps, value, finding):
                 return [fx.Effect(fx.UNKNOWN, "bgp neighbor")]
             if rest == ("config", "enabled"):
                 return fx.of_finding(_shut_sign(sign, value), finding, role=fx.SHUT,
-                                     neighbor=peer)
+                                     neighbor=peer, vrf=vrf)
             role = (fx.WHOLE if rest in BGP_KEY else
                     fx.QUIET_SETTING if rest in BGP_QUIET else
                     fx.POLICY if "apply-policy" in rest or "afi-safis" in rest else
                     fx.SETTING)
             return fx.of_finding(sign, finding, role=role, neighbor=peer,
-                                 keyword=rest[-1] if rest else "")
+                                 keyword=rest[-1] if rest else "", vrf=vrf)
         if below[:2] == ("peer-groups", "peer-group") and steps[6][1] is not None:
             rest = below[2:]
             role = (fx.QUIET_SETTING if rest in BGP_QUIET else
                     fx.POLICY if "apply-policy" in rest or "afi-safis" in rest else
                     fx.SETTING)
             return fx.of_finding(sign, finding, role=role, group=steps[6][1],
-                                 keyword=rest[-1] if rest else "")
-        return fx.of_finding(sign, finding, group="", keyword=below[-1] if below else "")
+                                 keyword=rest[-1] if rest else "", vrf=vrf)
+        return fx.of_finding(sign, finding, group="", keyword=below[-1] if below else "",
+                             vrf=vrf)
     return fx.of_finding(sign, finding, area=area,
                          keyword=names[1] if len(names) > 1 else "")
 
@@ -267,6 +268,7 @@ PLATFORM = dataclasses.replace(
     # the upstream's own restore came 40 seconds after a 15-second one.
     rollback_grace=45,
     bgp_command="show ip bgp summary",
+    bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
     # ping (cEOS 4.35: "privileged mode required").

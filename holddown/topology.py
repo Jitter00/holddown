@@ -19,15 +19,33 @@ and Nautobot come later and fill in the same model.
         b: vsrx2:ge-0/0/0
         circuit: AMS-LON-01        # optional: a provider's circuit id
 
+A device's VRFs (network instances, routing instances) say which of its interfaces and
+loopbacks are not in the default one; an interface not listed is in the default:
+
+      vsrx1:
+        interfaces:
+          ge-0/0/1: [10.0.9.1/30]
+        vrfs:
+          CUST: {interfaces: [ge-0/0/1], loopbacks: [10.255.9.1]}
+
+A BGP neighbour in a VRF is looked for on that VRF's interfaces and loopbacks only, so the
+same addresses may be used in two VRFs. A link is physical and carries every VRF: "another
+path" means another link, whatever VRF it is in.
+
 The graph is small enough to hold in memory: no graph database. Everything here is
 deterministic, so what an approver is shown can be tested and signed.
 """
 import ipaddress
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+# A VRF's name: it goes into the show command that reads the VRF's BGP sessions, so it is
+# one word of these characters.
+VRF_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 
 
 def _port(interface):
@@ -67,6 +85,7 @@ class Session:
     address: str
     peer: str                     # the router at the other end
     link: Link = None             # the one link a direct session runs over; None: multihop
+    vrf: str = ""                 # "" for the default
 
     @property
     def multihop(self):
@@ -78,7 +97,8 @@ class Topology:
     sites: dict = field(default_factory=dict)        # device -> site ("" when unknown)
     addresses: dict = field(default_factory=dict)    # device -> {interface: [ip_interface]}
     links: tuple = ()
-    loopbacks: dict = field(default_factory=dict)    # address -> device
+    loopbacks: dict = field(default_factory=dict)    # (vrf, address) -> device
+    vrf_of: dict = field(default_factory=dict)       # (device, port) -> vrf, default absent
 
     def site(self, device):
         return self.sites.get(device) or device
@@ -89,32 +109,45 @@ class Topology:
         return [link for link in self.links
                 for end in link.ends() if end.device == device and _port(end.interface) == port]
 
-    def interface_for(self, device, address):
-        """The interface of a device on whose subnet an address lies, or None."""
+    def vrfs(self, device):
+        """The VRFs a device has in the topology besides the default, sorted."""
+        return sorted({vrf for (name, _), vrf in self.vrf_of.items() if name == device}
+                      | {vrf for (vrf, _), name in self.loopbacks.items()
+                         if name == device and vrf})
+
+    def vrf(self, device, interface):
+        """The VRF an interface is in: "" for the default. A unit is in its own VRF when it
+        is listed, else in its port's."""
+        return self.vrf_of.get((device, interface), self.vrf_of.get((device, _port(interface)),
+                                                                    ""))
+
+    def interface_for(self, device, address, vrf=""):
+        """The interface of a device in this VRF on whose subnet an address lies, or None."""
         try:
             ip = ipaddress.ip_address(str(address).split("/")[0])
         except ValueError:
             return None
         for interface, nets in (self.addresses.get(device) or {}).items():
-            if any(ip in net.network for net in nets):
+            if self.vrf(device, interface) == vrf and any(ip in net.network for net in nets):
                 return interface
         return None
 
-    def link_to_neighbor(self, device, address):
-        """The link a BGP or other neighbor at this address is reached over, or None."""
-        interface = self.interface_for(device, address)
+    def link_to_neighbor(self, device, address, vrf=""):
+        """The link a BGP or other neighbor at this address in this VRF is reached over,
+        or None."""
+        interface = self.interface_for(device, address, vrf)
         links = self.links_on(device, interface) if interface else []
         return links[0] if links else None
 
-    def session_for(self, device, address):
-        """How a BGP session from a device to a peer address runs: a Session over one link
-        (direct), to a router by its loopback (multihop), or None when the peer is not in
-        the topology."""
-        link = self.link_to_neighbor(device, address)
+    def session_for(self, device, address, vrf=""):
+        """How a BGP session from a device to a peer address in a VRF runs: a Session over
+        one link (direct), to a router by its loopback in the same VRF (multihop), or None
+        when the peer is not in the topology."""
+        link = self.link_to_neighbor(device, address, vrf)
         if link:
-            return Session(device, str(address), link.other(device).device, link)
-        peer = self.loopbacks.get(str(address).split("/")[0])
-        return Session(device, str(address), peer) if peer else None
+            return Session(device, str(address), link.other(device).device, link, vrf)
+        peer = self.loopbacks.get((vrf, str(address).split("/")[0]))
+        return Session(device, str(address), peer, None, vrf) if peer else None
 
     def reaches(self, one, two, without=()):
         """Whether router one can reach router two with these links gone."""
@@ -172,7 +205,7 @@ def parse(raw):
     """A Topology from the YAML structure above; ValueError says what is wrong."""
     if not isinstance(raw, dict):
         raise ValueError("topology: a mapping with `devices` and `links`")
-    sites, addresses, loopbacks = {}, {}, {}
+    sites, addresses, loopbacks, vrf_of = {}, {}, {}, {}
     for name, said in (raw.get("devices") or {}).items():
         said = said or {}
         if not isinstance(said, dict):
@@ -185,15 +218,30 @@ def parse(raw):
             except ValueError as error:
                 raise ValueError(f"topology: devices: {name}: {interface}: {error}") from None
         addresses[str(name)] = nets
-        for listed in said.get("loopbacks") or ():
-            try:
-                address = str(ipaddress.ip_interface(str(listed)).ip)
-            except ValueError as error:
-                raise ValueError(f"topology: devices: {name}: loopbacks: {error}") from None
-            if loopbacks.get(address, name) != name:
-                raise ValueError(f"topology: loopback {address} on both "
-                                 f"{loopbacks[address]} and {name}")
-            loopbacks[address] = str(name)
+        _loopbacks(loopbacks, str(name), "", said.get("loopbacks"))
+        vrfs = said.get("vrfs") or {}
+        if not isinstance(vrfs, dict):
+            raise ValueError(f"topology: devices: {name}: vrfs: a mapping of VRF names")
+        for vrf, inside in vrfs.items():
+            vrf, inside = str(vrf), inside or {}
+            where = f"topology: devices: {name}: vrfs: {vrf}"
+            if not isinstance(inside, dict):
+                raise ValueError(f"{where}: a mapping with `interfaces` and `loopbacks`")
+            if vrf == "default":
+                raise ValueError(f"{where}: the default VRF holds what no VRF lists")
+            if not VRF_NAME.match(vrf):
+                raise ValueError(f"{where}: a VRF's name is one word of letters, digits, "
+                                 f"and _ . : -")
+            for interface in inside.get("interfaces") or ():
+                interface = str(interface)
+                if interface not in {*nets, *map(_port, nets)} and _port(interface) not in nets:
+                    raise ValueError(f"{where}: interface {interface} is not one of the "
+                                     f"device's interfaces")
+                if vrf_of.get((str(name), interface), vrf) != vrf:
+                    raise ValueError(f"{where}: interface {interface} is also in "
+                                     f"{vrf_of[(str(name), interface)]}")
+                vrf_of[(str(name), interface)] = vrf
+            _loopbacks(loopbacks, str(name), vrf, inside.get("loopbacks"))
     links = []
     for at, said in enumerate(raw.get("links") or ()):
         ends = []
@@ -206,7 +254,21 @@ def parse(raw):
                 raise ValueError(f"topology: links[{at}].{key}: unknown device '{device}'")
             ends.append(End(device, interface))
         links.append(Link(*ends, circuit=str(said.get("circuit") or "")))
-    return Topology(sites, addresses, tuple(links), loopbacks)
+    return Topology(sites, addresses, tuple(links), loopbacks, vrf_of)
+
+
+def _loopbacks(loopbacks, name, vrf, listed):
+    """Add a device's loopbacks in one VRF; one address on two devices in a VRF is refused."""
+    for one in listed or ():
+        try:
+            address = str(ipaddress.ip_interface(str(one)).ip)
+        except ValueError as error:
+            raise ValueError(f"topology: devices: {name}: loopbacks: {error}") from None
+        key = (vrf, address)
+        if loopbacks.get(key, name) != name:
+            raise ValueError(f"topology: loopback {address}{f' in vrf {vrf}' if vrf else ''} "
+                             f"on both {loopbacks[key]} and {name}")
+        loopbacks[key] = name
 
 
 def load(settings, base=None):

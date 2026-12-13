@@ -233,7 +233,8 @@ production, an unknown tool is refused.
   was Established has been lost. What the change means comes from the diff, read by a
   short list of patterns per vendor; a wrong reading refuses a good change, which then
   rolls back. Not covered: a group or the whole of BGP shut down or removed (then lost
-  sessions are not held against the change), neighbours in a VRF, address families other
+  sessions are not held against the change), neighbours in a VRF that the topology does
+  not give the router (SR Linux reads every network instance), address families other
   than the one the summary command shows, and every other protocol. An interface,
   OSPF or static route change is confirmed on the agent's look alone, unless it costs a
   BGP session.

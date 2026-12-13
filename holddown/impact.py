@@ -15,9 +15,10 @@ The verdict is the worst of:
 What is up now, read from the routers at the dry run, is taken into account: a session
 that is already down does not "go down", and a link that is already down is no path
 round anything. Where it could not be read, everything counts as up.
+A session in a VRF is placed on that VRF's interfaces and loopbacks in the topology.
 Approximations, said here so that nobody reads more into the words: "another path" means
-another link in the topology, not that the IGP uses it, nor that routes for the same
-destinations come in over it.
+another link in the topology, whatever VRF it is in, not that the IGP uses it, nor that
+routes for the same destinations come in over it.
 """
 import re
 from dataclasses import dataclass
@@ -102,9 +103,13 @@ def interface_up(state, device, interface):
     return None
 
 
-def session_up(state, device, address):
+def session_up(state, device, address, vrf=""):
     """Whether a BGP session was Established; None when not known."""
-    return (((state or {}).get(device) or {}).get("bgp") or {}).get(address)
+    return (((state or {}).get(device) or {}).get("bgp") or {}).get(fx.peer_key(address, vrf))
+
+
+def _in_vrf(e):
+    return f" in vrf {e.vrf}" if e.vrf else ""
 
 
 def down_links(topo, state):
@@ -164,21 +169,21 @@ def analyse(topo, changes, state=None):
                 an.say(UNKNOWN, f"{router}: routing change ({e.target}): forwarding paths "
                                 f"may change; impact not determined.")
             elif e.kind in (fx.GROUP_DOWN, fx.GROUP_RESET):
-                whose = f"in group {e.target}" if e.target else "of BGP"
+                whose = (f"in group {e.target}" if e.target else "of BGP") + _in_vrf(e)
                 verb = "go down" if e.kind == fx.GROUP_DOWN else "flap"
                 because = f" ({e.what} changed)" if e.what else ""
                 an.say(UNKNOWN, f"{router}: every BGP session {whose} will {verb}{because}; "
                                 f"which sessions those are is not in the topology, so the "
                                 f"impact is not determined.")
             elif e.kind == fx.GROUP_UP:
-                whose = f"in group {e.target}" if e.target else "of BGP"
+                whose = (f"in group {e.target}" if e.target else "of BGP") + _in_vrf(e)
                 an.say(NONE, f"{router}: BGP sessions {whose} are started again "
                              f"(shutdown removed).")
             elif e.kind == fx.SESSION_UP and e.what == "shutdown":
-                an.say(NONE, f"{router}: BGP session with {e.target} is started again "
-                             f"(shutdown removed).")
+                an.say(NONE, f"{router}: BGP session with {e.target}{_in_vrf(e)} is started "
+                             f"again (shutdown removed).")
             elif e.kind == fx.SESSION_UP:
-                an.say(NONE, f"{router}: new BGP session with {e.target}.")
+                an.say(NONE, f"{router}: new BGP session with {e.target}{_in_vrf(e)}.")
             elif e.kind == fx.LINK_UP:
                 an.say(NONE, f"{router}: {e.target} is enabled.")
             elif e.kind in (fx.SESSION_DOWN, fx.SESSION_RESET):
@@ -200,14 +205,14 @@ def analyse(topo, changes, state=None):
         an.judge(removed, f"{names} will go down.")
     said = set()
     for router, e in sessions:
-        session = topo.session_for(router, e.target) if topo else None
+        session = topo.session_for(router, e.target, e.vrf) if topo else None
         # Both ends of one session changed in one change set: said once.
-        key = session and (frozenset((router, session.peer)), session.link)
+        key = session and (frozenset((router, session.peer)), session.link, session.vrf)
         if key and key in said:
             continue
         both = bool(key) and any(
-            r == session.peer and (other := topo.session_for(r, o.target)) is not None
-            and other.peer == router and other.link == session.link
+            r == session.peer and (other := topo.session_for(r, o.target, o.vrf)) is not None
+            and other.peer == router and other.link == session.link and other.vrf == e.vrf
             for r, o in sessions)
         said.add(key)
         _session(an, router, e, removed, session, both)
@@ -322,16 +327,19 @@ def _session(an, router, e, removed, session, both=False):
     verb = "go down" if e.kind == fx.SESSION_DOWN else "flap"
     because = (f" ({e.what} changed{' on both ends' if both else ''})" if e.what
                else " (changed on both ends)" if both else "")
-    if session_up(an.state, router, e.target) is False:
+    vrf = f" (vrf {e.vrf})" if e.vrf else ""
+    if session_up(an.state, router, e.target, e.vrf) is False:
         peer = session.peer if session else e.target
-        an.say(NONE, f"BGP session {router}–{peer} is already down (not Established): "
+        an.say(NONE, f"BGP session {router}–{peer}{vrf} is already down (not Established): "
                      f"this change{because} does not take it down.")
         return
     if session is None:
-        an.say(UNKNOWN, f"{router}: BGP session with {e.target} will {verb}{because}; the "
-                        f"peer is {_missing(topo)}, so the impact is not determined.")
+        where = f"{_missing(topo)} in vrf {e.vrf}" if e.vrf and topo else _missing(topo)
+        an.say(UNKNOWN, f"{router}: BGP session with {e.target}{_in_vrf(e)} will "
+                        f"{verb}{because}; the peer is {where}, so the impact is not "
+                        f"determined.")
         return
-    name = f"BGP session {router}–{session.peer}"
+    name = f"BGP session {router}–{session.peer}{vrf}"
     if not session.multihop:
         if session.link in removed:
             an.say(NONE, f"{name} goes down with its link.")

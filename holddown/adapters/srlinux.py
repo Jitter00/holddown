@@ -76,7 +76,7 @@ def findings(diff, mgmt=None):
     return tuple(sorted(found))
 
 
-NEIGHBOR = re.compile(r"^network-instance \S+ protocols bgp neighbor (\S+)(?: (.*))?$")
+NEIGHBOR = re.compile(r"^network-instance (\S+) protocols bgp neighbor (\S+)(?: (.*))?$")
 # A network instance, BGP as a whole or a group, removed or disabled: sessions go down that
 # the diff does not name.
 WIDE = re.compile(r"^network-instance(?: \S+(?: protocols(?: bgp(?: group \S+)?)?)?)?"
@@ -90,13 +90,14 @@ def bgp_expect(diff):
         sign = "-" if verb == "delete" else "+"
         neighbor = NEIGHBOR.match(path)
         if neighbor:
-            rest = neighbor.group(2) or ""
+            instance, peer, rest = neighbor.groups()
+            peer, rest = fx.peer_key(peer, instance), rest or ""
             if rest.startswith("admin-state"):
                 # Enabled is the default: only an inserted "disable" shuts the session.
                 shut = sign == "+" and rest.endswith("disable")
-                touches.append((neighbor.group(1), "+" if shut else "-", "shutdown"))
+                touches.append((peer, "+" if shut else "-", "shutdown"))
             else:
-                touches.append((neighbor.group(1), sign, "other" if rest else "self"))
+                touches.append((peer, sign, "other" if rest else "self"))
             continue
         whole = WIDE.match(path)
         if whole and (sign == "-") != bool(whole.group("off")):
@@ -134,12 +135,11 @@ def _place(sign, path, finding):
     bgp = BGP_AT.match(path) if finding == "bgp" else None
     if bgp:
         instance, what, name, keyword, value = bgp.groups()
-        if instance != "default":
-            return [fx.Effect(fx.UNKNOWN, "bgp network-instance")]
         place = ({"neighbor": name} if what == "neighbor" else
                  {"group": name or ""})
+        place["vrf"] = instance         # "default", or a VRF
         if what is None and keyword is None:
-            return fx.of_finding(sign, finding, role=fx.WHOLE, group="")
+            return fx.of_finding(sign, finding, role=fx.WHOLE, group="", vrf=instance)
         if keyword is None:
             return fx.of_finding(sign, finding, role=fx.WHOLE, **place)
         if keyword == "admin-state":
@@ -171,7 +171,8 @@ def effects(diff, mgmt=None):
 
 
 def bgp_states(text):
-    """{neighbour: Established} from the state tree, as JSON."""
+    """{neighbour: Established} from the state tree, as JSON, in every network instance:
+    a neighbour outside the default one is named with it (fx.peer_key)."""
     try:
         instances = json.loads(text).get("network-instance") or []
     except (ValueError, AttributeError):
@@ -179,7 +180,8 @@ def bgp_states(text):
     states = {}
     for instance in instances:
         for neighbor in ((instance.get("protocols") or {}).get("bgp") or {}).get("neighbor", []):
-            states[neighbor["peer-address"]] = neighbor.get("session-state") == "established"
+            key = fx.peer_key(neighbor["peer-address"], instance.get("name") or "")
+            states[key] = neighbor.get("session-state") == "established"
     return states
 
 

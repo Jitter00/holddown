@@ -18,6 +18,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import import_module
 
+from ..topology import VRF_NAME
+
 # The older adapter names: (server, platform).
 ADAPTERS = {
     "junos": ("junos_mcp_server", "junos"),
@@ -87,6 +89,10 @@ class Platform:
     # it takes down sessions it does not name. No command: no such check.
     bgp_command: str = ""
     bgp_states: Callable[[str], dict | None] | None = None
+    # The show command for the BGP sessions of one VRF, read with bgp_states for each VRF
+    # the topology gives the router; its neighbours are named address@VRF
+    # (effects.peer_key). None where bgp_command shows every VRF already.
+    bgp_vrf_command: Callable[[str], str] | None = None
     bgp_expect: Callable[[str], tuple] | None = None
     # Keywords that make a show command write, clear or disturb something. Refused in full
     # and cut short.
@@ -205,6 +211,12 @@ class Adapter:
 
 
 ADDRESS = re.compile(r"^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)$")
+
+
+def is_peer(text):
+    """Whether this names a BGP neighbour: an address, or address@VRF (effects.peer_key)."""
+    address, at, vrf = str(text).partition("@")
+    return bool(ADDRESS.match(address)) and (not at or bool(VRF_NAME.match(vrf)))
 
 
 V4 = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")

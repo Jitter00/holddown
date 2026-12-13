@@ -34,7 +34,8 @@ FINDING_PATTERNS = [
         r"|ether-options 802\.3ad|unit \d+ (vlan-id|family ethernet-switching))\b)")),
     ("interface.physical", re.compile(
         r"^interfaces \S+ (mtu|speed|link-mode|gigether-options|ether-options)\b")),
-    ("bgp", re.compile(r"^protocols bgp\b")),
+    # BGP in a routing instance is BGP in a VRF; anything else there stays routing.instance.
+    ("bgp", re.compile(r"^(routing-instances \S+ )?protocols bgp\b")),
     ("routing.static", re.compile(r"^(routing-options (rib \S+ )?static|protocols static)\b")),
     ("routing.igp", re.compile(r"^protocols (ospf3?|isis|rip|ripng)\b")),
     ("routing.policy", re.compile(r"^policy-options\b")),
@@ -139,25 +140,40 @@ BGP_AT = re.compile(r"^protocols bgp(?: group (\S+))?(?: neighbor (\S+))?(?: (\S
 INTERFACE_AT = re.compile(r"^interfaces (\S+)(?: unit (\d+))?(?: (\S+))?")
 
 
+# A statement in a routing instance: `routing-instances CUST protocols bgp ...`, or
+# `routing-instances instance CUST ...` as junos_netconf writes one.
+INSTANCE_AT = re.compile(r"^routing-instances (?:instance )?(\S+) (protocols\b.*)$")
+
+
+def in_instance(statement):
+    """(routing instance, the statement as it would be outside it): "" for none."""
+    found = INSTANCE_AT.match(statement)
+    return found.groups() if found else ("", statement)
+
+
 def _bgp_effect(sign, statement, block):
+    vrf, statement = in_instance(statement)
     group, neighbor, keyword = BGP_AT.match(statement).groups()
     if neighbor:
         if keyword is None:
-            return fx.Effect(fx.SESSION_DOWN if sign == "-" else fx.SESSION_UP, neighbor)
+            return fx.Effect(fx.SESSION_DOWN if sign == "-" else fx.SESSION_UP, neighbor,
+                             vrf=vrf)
         target, down, up, reset = neighbor, fx.SESSION_DOWN, fx.SESSION_UP, fx.SESSION_RESET
     else:
         if keyword is None:             # a group, or BGP as a whole
-            return fx.Effect(fx.GROUP_DOWN, group or "") if sign == "-" else None
+            return fx.Effect(fx.GROUP_DOWN, group or "", vrf=vrf) if sign == "-" else None
         target, down, up, reset = group or "", fx.GROUP_DOWN, fx.GROUP_UP, fx.GROUP_RESET
     if block:
         return None                     # judged by the statements inside it
     if keyword == "shutdown":
-        return fx.Effect(down, target) if sign == "+" else fx.Effect(up, target, "shutdown")
+        return (fx.Effect(down, target, vrf=vrf) if sign == "+"
+                else fx.Effect(up, target, "shutdown", vrf))
     if keyword in BGP_QUIET:
         return fx.Effect(fx.NONE, "bgp", keyword)
     if keyword in BGP_POLICY:
-        return fx.Effect(fx.ROUTING, f"bgp {target}".strip(), keyword)
-    return fx.Effect(reset, target, keyword)
+        where = f"bgp {target}".strip() + (f" vrf {vrf}" if vrf else "")
+        return fx.Effect(fx.ROUTING, where, keyword)
+    return fx.Effect(reset, target, keyword, vrf)
 
 
 def _interface_effect(sign, statement, block, finding):
@@ -231,11 +247,12 @@ def bgp_expect(diff):
     for sign, statement, _ in _statements(diff):
         if sign is None:
             continue
+        vrf, statement = in_instance(statement)
         neighbor = NEIGHBOR.match(statement)
         if neighbor:
             rest = neighbor.group(2) or ""
             kind = "self" if not rest else "shutdown" if rest == "shutdown" else "other"
-            touches.append((neighbor.group(1), sign, kind))
+            touches.append((fx.peer_key(neighbor.group(1), vrf), sign, kind))
         elif WIDE.match(statement) and (sign == "-") != statement.endswith(" shutdown"):
             wide = True
     return expectations(touches), wide
@@ -346,6 +363,7 @@ PLATFORM = Platform(
     # lab vSRX.
     rollback_grace=75,
     bgp_command="show bgp summary",
+    bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=bgp_states,
     bgp_expect=bgp_expect,
     baseline=BASELINE,
