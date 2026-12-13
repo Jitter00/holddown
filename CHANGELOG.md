@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.0](https://github.com/Jitter00/holddown/compare/v0.36.0...v0.37.0) (2026-12-13)
+
+
+### Features
+
+* bound the impact of a used routing policy, and run the impact reads on IGP labs ([#82](https://github.com/Jitter00/holddown/issues/82)) ([9928249](https://github.com/Jitter00/holddown/commit/99282494d1f224029a8388323b3fd4cd53694d6b))
+
 ## [0.36.0](https://github.com/Jitter00/holddown/compare/v0.35.0...v0.36.0) (2026-12-13)
 
 
