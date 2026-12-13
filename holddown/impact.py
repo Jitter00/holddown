@@ -80,7 +80,8 @@ class _Analysis:
         self.topo, self.lines, self.verdict = topo, [], NONE
 
     def say(self, level, line):
-        self.lines.append(line)
+        if line not in self.lines:      # two effects can read the same
+            self.lines.append(line)
         if RANK.index(level) > RANK.index(self.verdict):
             self.verdict = level
 

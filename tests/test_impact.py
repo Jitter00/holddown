@@ -152,3 +152,26 @@ def test_a_removed_shutdown_is_not_a_new_session():
     impact = im.analyse(SINGLE, [("ams1", junos.effects(diff))])
     assert impact.lines == ("ams1: BGP session with 10.0.1.2 is started again "
                             "(shutdown removed).",)
+
+
+@pytest.mark.parametrize("lab, router, diff", [
+    ("cml", "ios1", "+ router bgp 65001 / neighbor 10.0.1.2 shutdown"),
+    ("cml-iosxe", "xe1", "+ router bgp[65001] neighbor[10.0.2.2] shutdown"),
+    ("cml-iosxr", "xr1", "+ router bgp as[65001] neighbors neighbor[10.0.3.2] shutdown"),
+    ("ceos", "eos1", "+ network-instances network-instance[default] protocols "
+                     "protocol[oc-pol-types:BGP,BGP] bgp neighbors neighbor[10.0.4.2] "
+                     "config enabled = false"),
+    ("srlinux", "srl1", "insert / network-instance default protocols bgp neighbor 10.0.1.2 "
+                        "admin-state disable"),
+])
+def test_every_lab_platform_is_judged(lab, router, diff):
+    """A neighbour shut on each lab's one link: service impacting, not undetermined."""
+    from pathlib import Path
+
+    from holddown import policy as pol
+    from holddown import proxy
+
+    policy = pol.load(Path(__file__).parents[1] / "lab" / lab / "policy.yaml")
+    found = proxy.impact_of(policy, [(router, diff)])
+    assert found["verdict"] == im.SERVICE, found
+    assert "No redundant path" in found["lines"][0]

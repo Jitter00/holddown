@@ -336,7 +336,8 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       `impact_undeclared` where the agent's `affected` does not name what Holddown found.
 - [ ] The topology from NetBox and Nautobot: interfaces, cables, circuit terminations, IP
       addresses, sites.
-- [ ] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux).
+- [x] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux). Dry-run on
+      every lab on 2026-12-13.
 - [ ] The routers' own IGP neighbours next to the file, so that "another path" means one
       the IGP uses.
 - [ ] Use the state read at the request (first item of "Gaps in the proxy"): what is

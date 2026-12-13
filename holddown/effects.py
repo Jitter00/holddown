@@ -55,6 +55,14 @@ def settle(effects):
     nothing; an UNKNOWN or MANAGEMENT effect is kept
     whatever else is found."""
     found = set(effects)
+    # The same session removed and made again (a remote-as replaced) starts again.
+    for kind_down, kind_up, kind_reset in ((SESSION_DOWN, SESSION_UP, SESSION_RESET),
+                                           (GROUP_DOWN, GROUP_UP, GROUP_RESET)):
+        for e in [e for e in found if e.kind == kind_down and not e.what]:
+            again = Effect(kind_up, e.target)
+            if again in found:
+                found -= {e, again}
+                found.add(Effect(kind_reset, e.target))
     down = {(e.kind.split(".")[0], e.target) for e in found
             if e.kind in (SESSION_DOWN, LINK_DOWN, GROUP_DOWN)}
     gone = {e for e in found
@@ -66,3 +74,57 @@ def settle(effects):
     gone |= {e for e in found if e.kind in (SESSION_RESET, GROUP_RESET)
              and (e.kind.split(".")[0], e.target) in up}
     return tuple(sorted(found - gone))
+
+
+# How a changed line stands to the thing it is under, for of_finding(): the thing as a
+# whole (a neighbour, a group, an interface), its shutdown (a "+" shuts it down), a
+# keyword that changes nothing that runs, an import or export policy, an address on an
+# interface, or any other setting.
+WHOLE, SHUT, QUIET_SETTING, POLICY, ADDRESS, SETTING = (
+    "whole", "shut", "quiet", "policy", "address", "setting")
+
+
+def of_finding(sign, finding, *, role=SETTING, interface=None, neighbor=None, group=None,
+               keyword="", area=""):
+    """The effects of one changed line, for a platform that has found its finding and
+    what it is under: an interface name, a BGP neighbour address, or a BGP group ("" for
+    BGP as a whole). The vendor-neutral part of reading a diff; `area` names what an
+    UNKNOWN or MANAGEMENT effect is about."""
+    if finding.startswith("lockout"):
+        if finding == "lockout.filter":         # a filter can also stop transit traffic
+            return [Effect(MANAGEMENT, area, finding), Effect(UNKNOWN, area)]
+        return [Effect(MANAGEMENT, area, finding)]
+    if finding == "bgp" and (neighbor is not None or group is not None):
+        if neighbor is not None:
+            target, down, up, reset = neighbor, SESSION_DOWN, SESSION_UP, SESSION_RESET
+        else:
+            target, down, up, reset = group, GROUP_DOWN, GROUP_UP, GROUP_RESET
+        if role == WHOLE:
+            if neighbor is None and sign == "+":
+                return []                       # a new group: its neighbours say what starts
+            return [Effect(down if sign == "-" else up, target)]
+        if role == SHUT:
+            return [Effect(down if sign == "+" else up, target, "" if sign == "+" else
+                           "shutdown")]
+        if role == QUIET_SETTING:
+            return [Effect(NONE, "bgp", keyword)]
+        if role == POLICY:
+            return [Effect(ROUTING, f"bgp {target}".strip(), keyword)]
+        return [Effect(reset, target, keyword)]
+    if interface is not None:
+        if finding == "description":
+            return [Effect(NONE, "interface", "description")]
+        if role == WHOLE or role == SHUT:
+            down = (sign == "-") if role == WHOLE else (sign == "+")
+            return [Effect(LINK_DOWN if down else LINK_UP, interface)]
+        if role == ADDRESS:
+            return [Effect(LINK_DISRUPTED, interface,
+                           ADDRESS_ADDED if sign == "+" else ADDRESS_REMOVED)]
+        return [Effect(LINK_DISRUPTED, interface, keyword)]
+    if finding.startswith("routing"):
+        return [Effect(ROUTING, finding.partition(".")[2] or "routing", keyword)]
+    if finding in QUIET:
+        return [Effect(NONE, finding.partition(".")[2] or finding)]
+    if finding == "description":
+        return [Effect(NONE, area or "description")]
+    return [Effect(UNKNOWN, area)]

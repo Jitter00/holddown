@@ -1014,8 +1014,11 @@ How it is worked out:
    comes up or flaps (a change to its key, peer AS, type, address family...; import and
    export policy apply without a reset), a link goes down or is readdressed, routing
    changes, management access changes, or nothing that forwards traffic changes (NTP,
-   SNMP, syslog, names, descriptions). Only the Junos platforms read effects so far; a change
-   on any other is "impact not determined".
+   SNMP, syslog, names, descriptions). Every platform reads effects: Junos, IOS, IOS XE,
+   IOS XR, EOS and SR Linux. Where a platform's diff shows a peer AS added without the
+   one it replaces (IOS, SR Linux), that reads as a session that flaps, never as a new
+   one. A neighbour in a VRF or a network instance other than the default is "impact not
+   determined": the topology has no VRFs.
 2. **The effects are placed on a topology**: a directly connected session on the link its
    neighbour's subnet is on, an iBGP or multihop session on the router whose loopback is
    its neighbour.

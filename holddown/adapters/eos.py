@@ -3,6 +3,7 @@
 import dataclasses
 import re
 
+from .. import effects as fx
 from . import ADDRESS, expectations, iosxe, ospf_neighbors
 from .ios import KEYWORDS
 
@@ -114,6 +115,70 @@ def bgp_expect(diff):
     return expectations(touches), wide
 
 
+# A neighbour's settings that change nothing that runs, or only routes.
+BGP_QUIET = (("config", "description"),)
+# The key of a neighbour: a new one comes with it, a removed one goes with it. A peer-as
+# changed on its own starts the session again.
+BGP_KEY = (("neighbor-address",), ("config", "neighbor-address"))
+
+
+def _shut_sign(sign, value):
+    """`enabled = false` set is a shutdown ("+"); taken away, or `true`, is a start ("-")."""
+    return "+" if sign == "+" and (value or "").lower() == "false" else "-"
+
+
+def _place(sign, steps, value, finding):
+    names = tuple(name for name, _ in steps)
+    area = iosxe._area(steps)
+    if (names[:2] == _IF and len(steps) > 2 and steps[1][1] is not None
+            and not finding.startswith("lockout")):
+        name, below = steps[1][1], names[2:]
+        if below[:2] == ("subinterfaces", "subinterface") and len(steps) > 3 \
+                and steps[3][1] is not None:
+            name, below = f"{name}.{steps[3][1]}", below[2:]
+        if below in (("name",), ("config", "name"), ("index",), ("config", "index")):
+            return fx.of_finding(sign, finding, role=fx.WHOLE, interface=name)
+        if below == ("config", "enabled"):
+            return fx.of_finding(_shut_sign(sign, value), finding, role=fx.SHUT,
+                                 interface=name)
+        role = fx.ADDRESS if finding == "interface.address" else fx.SETTING
+        return fx.of_finding(sign, finding, role=role, interface=name,
+                             keyword=below[-1] if below else "")
+    if finding == "bgp":
+        if steps[1][1] != "default":
+            return [fx.Effect(fx.UNKNOWN, "bgp vrf")]
+        below = names[5:]
+        if below[:2] == ("neighbors", "neighbor") and steps[6][1] is not None:
+            peer, rest = steps[6][1], below[2:]
+            if not ADDRESS.match(peer):
+                return [fx.Effect(fx.UNKNOWN, "bgp neighbor")]
+            if rest == ("config", "enabled"):
+                return fx.of_finding(_shut_sign(sign, value), finding, role=fx.SHUT,
+                                     neighbor=peer)
+            role = (fx.WHOLE if rest in BGP_KEY else
+                    fx.QUIET_SETTING if rest in BGP_QUIET else
+                    fx.POLICY if "apply-policy" in rest or "afi-safis" in rest else
+                    fx.SETTING)
+            return fx.of_finding(sign, finding, role=role, neighbor=peer,
+                                 keyword=rest[-1] if rest else "")
+        if below[:2] == ("peer-groups", "peer-group") and steps[6][1] is not None:
+            rest = below[2:]
+            role = (fx.QUIET_SETTING if rest in BGP_QUIET else
+                    fx.POLICY if "apply-policy" in rest or "afi-safis" in rest else
+                    fx.SETTING)
+            return fx.of_finding(sign, finding, role=role, group=steps[6][1],
+                                 keyword=rest[-1] if rest else "")
+        return fx.of_finding(sign, finding, group="", keyword=below[-1] if below else "")
+    return fx.of_finding(sign, finding, area=area,
+                         keyword=names[1] if len(names) > 1 else "")
+
+
+def effects(diff, mgmt=None):
+    """What each line of the upstream's change list does to the network
+    (holddown.effects), once each."""
+    return iosxe.path_effects(diff, lambda line: findings(line, mgmt), _place)
+
+
 def bgp_states(text):
     """{neighbour: Established} from `show ip bgp summary`:
         Neighbor V AS           MsgRcvd   MsgSent  InQ OutQ  Up/Down State   PfxRcd PfxAcc PfxAdv
@@ -195,6 +260,7 @@ PLATFORM = dataclasses.replace(
     name="eos",
     dry_run_ok="Dry run: accepted by",
     findings=findings,
+    effects=effects,
     # EOS has no confirmed commit over NETCONF: the upstream sets a job in the switch's own
     # scheduler that puts the configuration back, and does it itself where the switch did
     # not. On cEOS-lab 4.35.0F the switch was back 21 seconds after a 20-second timer, and

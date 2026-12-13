@@ -3,8 +3,9 @@
 import re
 import xml.etree.ElementTree as ET
 
+from .. import effects as fx
 from . import ADDRESS, Platform, Server, expectations
-from .ios import BASELINE, KEYWORDS, ROUTE, bgp_states, ping
+from .ios import BASELINE, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
@@ -189,6 +190,69 @@ def findings(diff, mgmt=None):
     return classify(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT), VALUE_RULES)
 
 
+def path_effects(diff, classify_line, place):
+    """The effects of a change list of paths, once each. `classify_line` gives the finding
+    of one line; `place` takes (sign, steps, value, finding) and returns the line's
+    effects."""
+    found = []
+    for line in diff.splitlines():
+        if not line.strip():
+            continue
+        parsed = parse_line(line)
+        if parsed is None:
+            found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
+            continue
+        sign, steps, value = parsed
+        found += place(sign, steps, value, classify_line(line)[0])
+    return fx.settle(found)
+
+
+def _area(steps):
+    return " ".join(name for name, _ in steps[:2])
+
+
+def bgp_place(sign, finding, between, peer, below, area):
+    """The effects of a line under a BGP neighbour, on the Cisco platforms."""
+    keyword = below[0][0] if below else ""
+    role = neighbor_role(keyword, in_family=bool(between))
+    if keyword == "remote-as":
+        # In the models a neighbour is made and removed with its key (id, neighbor-address):
+        # its remote-as changed, added or taken away on its own starts the session again.
+        role = fx.SETTING
+    if not ADDRESS.match(peer):             # a peer group
+        return fx.of_finding(sign, finding, role=fx.SETTING if role == fx.WHOLE else role,
+                             group=peer, keyword=keyword, area=area)
+    return fx.of_finding(sign, finding, role=role, neighbor=peer, keyword=keyword, area=area)
+
+
+def _place(sign, steps, value, finding):
+    names = [name for name, _ in steps]
+    area = _area(steps)
+    if (names[:1] == ["interface"] and len(steps) > 2 and steps[1][1] is not None
+            and not finding.startswith("lockout")):
+        name, below = steps[1][0] + steps[1][1], names[2:]
+        role = (fx.WHOLE if below == ["name"] else
+                fx.SHUT if below == ["shutdown"] else
+                fx.ADDRESS if finding == "interface.address" else fx.SETTING)
+        return fx.of_finding(sign, finding, role=role, interface=name, keyword=below[0])
+    if finding == "bgp":
+        found = _neighbor(steps)
+        if found:
+            return bgp_place(sign, finding, *found, area)
+        if names[2:] in ([], ["id"]):
+            return fx.of_finding(sign, finding, role=fx.WHOLE, group="")
+        return fx.of_finding(sign, finding, group="",
+                             keyword=names[2] if len(names) > 2 else "")
+    return fx.of_finding(sign, finding, area=area,
+                         keyword=names[1] if len(names) > 1 else "")
+
+
+def effects(diff, mgmt=None):
+    """What each line of the upstream's change list does to the network
+    (holddown.effects), once each."""
+    return path_effects(diff, lambda line: findings(line, mgmt), _place)
+
+
 def neighbor_touches(diff, find):
     """(neighbour, sign, kind) for the lines of a change list under a BGP neighbour.
     `find` takes a line's steps and returns what stands between `router bgp` and the
@@ -303,6 +367,7 @@ PLATFORM = Platform(
     name="iosxe",
     dry_run_ok="Dry run: validated by",
     findings=findings,
+    effects=effects,
     bgp_command="show ip bgp summary",
     baseline=BASELINE,
     ping=ping,

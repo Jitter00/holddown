@@ -2,6 +2,7 @@
 import json
 import re
 
+from .. import effects as fx
 from . import Platform, Server, expectations
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
@@ -101,6 +102,72 @@ def bgp_expect(diff):
         if whole and (sign == "-") != bool(whole.group("off")):
             wide = True
     return expectations(touches), wide
+
+
+IF_AT = re.compile(r"^interface (\S+)(?: subinterface (\d+))?(?: (\S+))?(?: (.*))?$")
+BGP_AT = re.compile(r"^network-instance (\S+) protocols bgp"
+                    r"(?: (neighbor|group) (\S+))?(?: (\S+))?(?: (.*))?$")
+BGP_QUIET = ("description",)
+BGP_POLICY = ("import-policy", "export-policy", "ipv4-unicast", "ipv6-unicast", "afi-safi")
+
+
+def _shut_sign(sign, value):
+    """`admin-state disable` inserted is a shutdown ("+"); enable, or disable deleted, is
+    a start ("-")."""
+    return "+" if sign == "+" and value.startswith("disable") else "-"
+
+
+def _place(sign, path, finding):
+    area = " ".join(path.split()[:2])
+    interface = IF_AT.match(path)
+    if interface and not finding.startswith("lockout"):
+        port, sub, keyword, value = interface.groups()
+        name = f"{port}.{sub}" if sub is not None and keyword is not None else port
+        if keyword is None:
+            return fx.of_finding(sign, finding, role=fx.WHOLE,
+                                 interface=f"{port}.{sub}" if sub is not None else port)
+        if keyword == "admin-state":
+            return fx.of_finding(_shut_sign(sign, value or ""), finding, role=fx.SHUT,
+                                 interface=name)
+        role = fx.ADDRESS if finding == "interface.address" else fx.SETTING
+        return fx.of_finding(sign, finding, role=role, interface=name, keyword=keyword)
+    bgp = BGP_AT.match(path) if finding == "bgp" else None
+    if bgp:
+        instance, what, name, keyword, value = bgp.groups()
+        if instance != "default":
+            return [fx.Effect(fx.UNKNOWN, "bgp network-instance")]
+        place = ({"neighbor": name} if what == "neighbor" else
+                 {"group": name or ""})
+        if what is None and keyword is None:
+            return fx.of_finding(sign, finding, role=fx.WHOLE, group="")
+        if keyword is None:
+            return fx.of_finding(sign, finding, role=fx.WHOLE, **place)
+        if keyword == "admin-state":
+            return fx.of_finding(_shut_sign(sign, value or ""), finding, role=fx.SHUT,
+                                 **place)
+        # `diff flat` shows a new neighbour as its leaves only (`peer-group EBGP`), the same
+        # as a changed one: a peer-as or peer-group is read as a reset, never as "new".
+        role = (fx.QUIET_SETTING if keyword in BGP_QUIET else
+                fx.POLICY if keyword in BGP_POLICY else fx.SETTING)
+        return fx.of_finding(sign, finding, role=role, keyword=keyword, **place)
+    return fx.of_finding(sign, finding, area=area,
+                         keyword=path.split()[1] if len(path.split()) > 1 else "")
+
+
+def effects(diff, mgmt=None):
+    """What each line of an SR Linux `diff flat` does to the network (holddown.effects),
+    once each."""
+    found = []
+    for line in diff.splitlines():
+        if not line.strip():
+            continue
+        verb, _, path = line.strip().partition(" / ")
+        if not path or verb not in ("insert", "delete", "set"):
+            found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
+            continue
+        found += _place("-" if verb == "delete" else "+", path,
+                        findings(line, mgmt)[0])
+    return fx.settle(found)
 
 
 def bgp_states(text):
@@ -252,6 +319,7 @@ PLATFORM = Platform(
     name="srlinux",
     dry_run_ok="Dry run: commit validate passed",
     findings=findings,
+    effects=effects,
     # > and >> write the output to a file on the router. A single quote is refused because
     # the router reads it as a quote and Holddown's reading of a command knows only ".
     bgp_command=("info from state / network-instance * protocols bgp neighbor * "
