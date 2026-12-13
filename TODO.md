@@ -57,7 +57,9 @@ already listed further down, this names its section and the item stays there.
 
 ## Gaps in the proxy
 
-- [ ] **Read the routers' state when a change is asked for, not only around its commit.**
+- [x] **Read the routers' state when a change is asked for, not only around its commit.**
+      Done 2026-12-13: read at the dry run, shown in the analysis, used by it, and the
+      commit refused (`state-changed`) when what was up is down. Run on the SR Linux lab.
       Important. Today Holddown reads the BGP sessions and the baseline (interfaces, OSPF,
       routes) just before the commit and again before the confirm, so the approver and
       the impact analysis judge a change with no idea of what is up now. Read the same at
@@ -340,5 +342,5 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       every lab on 2026-12-13.
 - [ ] The routers' own IGP neighbours next to the file, so that "another path" means one
       the IGP uses.
-- [ ] Use the state read at the request (first item of "Gaps in the proxy"): what is
+- [x] Use the state read at the request (first item of "Gaps in the proxy"): what is
       already down, and whether a redundant path is up.

@@ -359,8 +359,9 @@ def test_a_change_that_costs_nothing_is_confirmed(policy):
     order = [(name, args.get("command")) for name, args in lab.calls
              if name == COMMIT and not args.get("dry_run") or name == "execute_command"]
     kinds = ["show ip interface brief", "show ip ospf neighbor", "show ip route summary"]
-    assert [command for _, command in order[:3]] == kinds and order[4][0] == COMMIT
-    assert [command for command in lab.commands("xe1") if command in kinds][3:] == \
+    at = next(at for at, (name, _) in enumerate(order) if name == COMMIT)
+    assert [command for _, command in order[:at] if command in kinds][-3:] == kinds
+    assert [command for command in lab.commands("xe1") if command in kinds][-4:] == \
         [kinds[0], *kinds]             # the agent's own look, then Holddown's
     assert events("baseline-read")[0]["kinds"] == {"interfaces": 3, "ospf": 1, "routes": 1}
     assert events("baseline-checked")[0]["problems"] == []
@@ -430,7 +431,9 @@ def test_a_lab_router_and_a_policy_without_a_baseline_are_not_read(policy, tmp_p
     path.write_text(POLICY)
     lab = Lab()
     _, results = steps(pol.load(path), lab, [dry("xe1"), commit("xe1")])
-    assert not results[1][0] and "show ip interface brief" not in lab.commands("xe1")
+    # What is up is read at the dry run for the approver; no baseline is read to hold
+    # the change to.
+    assert not results[1][0] and not events("baseline-read")
 
 
 # What a change says it takes down.
@@ -569,7 +572,7 @@ def test_every_router_of_a_set_is_read_before_its_first_commit(policy):
                  if name == COMMIT and not args.get("dry_run"))
     read = [args["router_name"] for name, args in lab.calls[:first]
             if name == "execute_command" and args["command"] == "show ip interface brief"]
-    assert read == ["xe1", "xe2"]
+    assert read[-2:] == ["xe1", "xe2"]
     assert results[4][0] and "(state-not-reached)" in results[4][1]
     assert "xe2: interface GigabitEthernet2 was up before the change" in results[4][1]
     assert not lab.sent(CONFIRM)

@@ -1025,6 +1025,25 @@ How it is worked out:
 3. **What is lost is judged by what still connects**: with the link gone, can the two
    sites (or, within one site, the two routers) still reach each other? A readdressed link
    whose far end is not readdressed in the same change set stops carrying traffic.
+4. **What is up now counts.** At the dry run Holddown reads each router's BGP sessions,
+   interfaces and OSPF neighbours, with the same show commands as its other checks. A
+   session that is already down does not "go down" (the change is no impact on it), a
+   link that is already down loses nothing more, and a path round a change counts only
+   when its links are up now. The approver is shown what was read, as the last lines of
+   the analysis:
+
+       Now on srl1: BGP up: 10.0.1.2; interfaces up: ethernet-1/1.
+
+   Only the router's interfaces in the topology are listed. What cannot be read is said
+   ("not read: BGP sessions") and counts as up.
+5. **The commit is held to it.** Just before the commit Holddown reads the same again.
+   When something that was up at the dry run is down now (the other path went down in the
+   meantime), the change was judged, and approved, for another network: the commit is
+   refused (`state-changed`), with what changed, nothing is sent, and the change has to be
+   dry-run again, which asks the approver again. What came up since does not stop it. A
+   change set is compared for every member before its first commit, since a member's
+   commit may take down what the next one sees. The audit log keeps `state-read` and
+   `state-compared`.
 
 The analysis is computed once, in the proxy, from the diff before secrets are taken out,
 stored with the request and **signed with the approval**: an approval counts only for the

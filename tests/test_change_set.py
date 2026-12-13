@@ -516,7 +516,9 @@ def test_every_member_has_to_be_reached_before_the_first_confirm(policy):
     probes = [args for tool, args in routers.calls[:asked]
               if tool == "execute_command" and args["router_name"] == "xe2"
               and args["command"] == "show ip bgp summary"]
-    assert len(probes) == 1 + proxy.PROBES      # and once before its commit
+    # And once at its dry run, once to compare with what the approver was shown, and
+    # once before its commit.
+    assert len(probes) == 3 + proxy.PROBES
     assert not again[0] and routers.sent(CONFIRM) == ["xe1", "xe2"]
 
 

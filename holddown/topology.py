@@ -118,7 +118,7 @@ class Topology:
 
     def reaches(self, one, two, without=()):
         """Whether router one can reach router two with these links gone."""
-        return two in self._components(without, by=str).get(one, ())
+        return two in self._components(set(without), by=str).get(one, ())
 
     def session_survives(self, session, without):
         """Whether a session keeps a path with these links gone: a direct one needs its
@@ -154,10 +154,12 @@ class Topology:
                 group[member] = frozenset(members)
         return group
 
-    def cut_off(self, without):
+    def cut_off(self, without, base=()):
         """Pairs of sites that reach each other now and would not with these links gone,
-        sorted; empty when every lost link has another path round it."""
-        before, after = self._components(), self._components(set(without))
+        sorted; empty when every lost link has another path round it. `base` are links
+        that are down already: what they cut off is not counted."""
+        before = self._components(set(base))
+        after = self._components(set(base) | set(without))
         lost = set()
         for one, members in before.items():
             for two in members:
