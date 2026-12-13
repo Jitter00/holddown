@@ -57,6 +57,20 @@ already listed further down, this names its section and the item stays there.
 
 ## Gaps in the proxy
 
+- [ ] **Read the routers' state when a change is asked for, not only around its commit.**
+      Important. Today Holddown reads the BGP sessions and the baseline (interfaces, OSPF,
+      routes) just before the commit and again before the confirm, so the approver and
+      the impact analysis judge a change with no idea of what is up now. Read the same at
+      the dry run and keep it with the request:
+      - **The approver sees what is up now** that the change has to leave up (what "nothing
+        up before the commit is down after it" will hold the change to), and what is
+        already down.
+      - **The impact analysis uses it.** A session that is already down does not "go
+        down" (in the lab run of 2026-12-13 it said so); a redundant path counts only when
+        its link and its sessions are up now.
+      - **The commit compares.** When the state at the commit is not the state the
+        approver was shown (the other path went down in the meantime), the approval was
+        given for another network: ask again, and say what changed.
 - [ ] Change sets (`holddown_change_set`) were run against a stand-in server only: run one
       on two lab routers, with an approval, a session under `established`, a member that
       fails and a timer that runs out. Measure how long a commit takes on each platform:
@@ -238,6 +252,21 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] Test signing through a forwarded ssh-agent; only key files have been used.
 - [ ] A way to approve without a shell on the bastion: an approval page on a separate listener,
       or a chat or ticket integration.
+- [ ] Show the approver every check a change is held to before its confirm, saying who set
+      each. Today "before the confirm" (`ChangeSet.text`) lists only what the agent or a
+      change file named, and only for a change set; a change on one router shows "Takes
+      down" alone. Checked and not shown: the policy's standing sessions, pings and
+      prefixes; what the diff means for each neighbour it touches (`bgp_expect`); that
+      nothing up before the commit is down after it; the baseline (interfaces, OSPF,
+      routes). The list then reads as if it were all: in the lab on 2026-12-13 the agent's
+      four sessions only repeated what the policy and the diff required anyway.
+      Decided 2026-12-13: what the agent, a change file and the diff add is listed in full;
+      the policy's part is one line of summary (for example "and the policy's standing
+      checks: 2 BGP sessions; baseline of interfaces, OSPF neighbours, routes"). What is
+      added to the message is shown and not signed: the policy's checks cannot be changed
+      by the agent, and the diff they come from is signed already. Needs the state read at
+      the request (see "Gaps in the proxy") to name what "nothing up before is down after"
+      covers.
 
 ## Containment and detection
 
@@ -310,6 +339,5 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux).
 - [ ] The routers' own IGP neighbours next to the file, so that "another path" means one
       the IGP uses.
-- [ ] The sessions' state as read before a commit: a session that is already down
-      "goes down" today (seen in the lab run of 2026-12-13); say instead that forwarding
-      does not change.
+- [ ] Use the state read at the request (first item of "Gaps in the proxy"): what is
+      already down, and whether a redundant path is up.
