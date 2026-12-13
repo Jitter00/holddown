@@ -348,5 +348,12 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       the IGP uses. Done 2026-12-13: OSPF and IS-IS adjacencies by interface, links the
       file does not list added. The IS-IS parsers were tested on captured output only: no
       lab runs IS-IS.
+- [ ] Run the impact reads of 2026-12-13 end to end through a dry run on a lab with an
+      IGP (no lab runs OSPF or IS-IS yet): IGP links, a group shut, a static route
+      removed, a policy edited, an iBGP session reset. The show commands and parsers were
+      checked by hand on vSRX, cEOS and SR Linux; IOS, IOS XE and IOS XR only on captured
+      output.
+- [ ] A routing policy that something uses is still "impact not determined": work out
+      which received or sent prefixes it changes (Junos `test policy`).
 - [x] Use the state read at the request (first item of "Gaps in the proxy"): what is
       already down, and whether a redundant path is up.
