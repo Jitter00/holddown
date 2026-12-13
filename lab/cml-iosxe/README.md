@@ -5,9 +5,13 @@ configured over NETCONF, with Holddown in front of them. Each router takes 4 GB 
 Not affiliated with Cisco.
 
     xe1 (AS 65001, production)  Gi2 ---- Gi2  xe2 (AS 65002, lab)
-    10.0.2.1/30, Lo0 10.255.0.21              10.0.2.2/30, Lo0 10.255.0.22
+    10.0.2.1/30, 10.0.2.5/30    Gi3 ---- Gi3  10.0.2.2/30, 10.0.2.6/30
+    Lo0 10.255.0.21                           Lo0 10.255.0.22
 
-One eBGP session; each router advertises its loopback. The policy labels `xe1` production and
+OSPF area 0 and IS-IS level 2 on both links. An eBGP session over the first link, and a
+multihop eBGP session between the loopbacks (peer group `LOOP`), which reach each other over
+the IGP on either link. Each router advertises its loopback and a static route; the loopback
+session sends it through the route map `LOOP-OUT`, which matches the prefix list `STATIC-OUT`. The policy labels `xe1` production and
 `xe2` lab. `GigabitEthernet1` of each router is its management interface, bridged to the
 network the CML server itself is on.
 

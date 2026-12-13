@@ -1,4 +1,5 @@
 {
   "srl1": {"host": "172.31.99.11", "username": "admin", "password": "NokiaSrl1!"},
-  "srl2": {"host": "172.31.99.12", "username": "admin", "password": "NokiaSrl1!"}
+  "srl2": {"host": "172.31.99.12", "username": "admin", "password": "NokiaSrl1!"},
+  "srl3": {"host": "172.31.99.13", "username": "admin", "password": "NokiaSrl1!"}
 }

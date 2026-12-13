@@ -1438,7 +1438,35 @@ def impact_record(policy, changes, state=None):
     for router, diff in changes:
         a = policy.adapter_for(router)
         found.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
-    return impact.analyse(policy.topology, found, state).record()
+    return impact.analyse(policy.topology, found, policy_ranges(policy, changes, state)).record()
+
+
+def policy_ranges(policy, changes, state):
+    """The state, with the prefixes within which each changed prefix list or set can
+    change what matches (policy_use.changed_ranges) added to what the dry run read about
+    it, from the lines of the diff that touch it."""
+    import copy
+
+    from . import effects as fx
+    from . import policy_use
+    if not state:
+        return state
+    state = copy.deepcopy(state)
+    for router, diff in changes:
+        read = ((state.get(router) or {}).get("policies")) or {}
+        a = policy.adapter_for(router)
+        if not (a.effects and any(isinstance(one, dict) for one in read.values())):
+            continue
+        lines = [(line, a.effects(line, policy.mgmt(router)))
+                 for line in diff.splitlines() if line.strip()]
+        for name, one in read.items():
+            if not isinstance(one, dict):
+                continue
+            mine = [line for line, found in lines
+                    if any(e.kind == fx.POLICY and e.target == name for e in found)]
+            one["ranges"] = policy_use.changed_ranges(mine, one.get("kind"),
+                                                       one.get("entries") or ())
+    return state
 
 
 def set_impact(policy, change_set):

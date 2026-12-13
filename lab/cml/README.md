@@ -5,12 +5,16 @@ with Holddown in front of them. It uses 2 nodes, so it fits the 5-node limit of 
 Not affiliated with Cisco.
 
     ios1 (AS 65001, production)  Et0/1 ---- Et0/1  ios2 (AS 65002, lab)
-    10.0.1.1/30, Lo0 10.255.0.1                   10.0.1.2/30, Lo0 10.255.0.2
+    10.0.1.1/30, 10.0.1.5/30     Et0/2 ---- Et0/2  10.0.1.2/30, 10.0.1.6/30
+    Lo0 10.255.0.1                                 Lo0 10.255.0.2
 
 This is the `ios` adapter, which drives the command line. For IOS XE with NETCONF, where the
 router validates a change before it is committed, see [`../cml-iosxe`](../cml-iosxe/README.md).
 
-One eBGP session; each router advertises its loopback. The policy labels `ios1` production and
+OSPF area 0 and IS-IS level 2 on both links. An eBGP session over the first link, and a
+multihop eBGP session between the loopbacks (peer group `LOOP`), which reach each other over
+the IGP on either link. Each router advertises its loopback and a static route; the loopback
+session sends it through the route map `LOOP-OUT`, which matches the prefix list `STATIC-OUT`. The policy labels `ios1` production and
 `ios2` lab. `Ethernet0/0` of each router is its management interface, bridged to the network
 the CML server itself is on.
 

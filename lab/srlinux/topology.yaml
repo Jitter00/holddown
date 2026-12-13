@@ -6,11 +6,23 @@ devices:
     loopbacks: [10.255.0.1]
     interfaces:
       ethernet-1/1: [10.0.1.1/30]
+      ethernet-1/2: [10.0.2.1/30]
+      ethernet-1/3: [10.0.2.5/30]
   srl2:
     site: lab
     loopbacks: [10.255.0.2]
     interfaces:
       ethernet-1/1: [10.0.1.2/30]
+  srl3:
+    site: lab
+    loopbacks: [10.255.0.3]
+    interfaces:
+      ethernet-1/1: [10.0.2.2/30]
+      ethernet-1/2: [10.0.2.6/30]
 links:
   - a: srl1:ethernet-1/1
     b: srl2:ethernet-1/1
+  - a: srl1:ethernet-1/2
+    b: srl3:ethernet-1/1
+  - a: srl1:ethernet-1/3
+    b: srl3:ethernet-1/2

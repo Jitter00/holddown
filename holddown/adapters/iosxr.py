@@ -4,6 +4,7 @@ import dataclasses
 import re
 
 from .. import effects as fx
+from .. import policy_use
 from . import (
     cisco_route,
     expectations,
@@ -102,7 +103,9 @@ def bgp_expect(diff):
     """A neighbour in a VRF is named with its VRF (fx.peer_key), as `show bgp vrf all
     summary` is read."""
     touches = iosxe.neighbor_touches(diff, _neighbor)
-    return expectations(t[:3] for t in touches), False
+    # A neighbor-group's lines take down sessions the list does not name.
+    wide = any(" neighbor-groups neighbor-group[" in line for line in diff.splitlines())
+    return expectations(t[:3] for t in touches), wide
 
 
 def _place(sign, steps, value, finding):
@@ -129,6 +132,15 @@ def _place(sign, steps, value, finding):
         vrf, rest = "", names[3:]
         if rest[:2] == ["vrfs", "vrf"] and steps[4][1] is not None:
             vrf, rest = steps[4][1], rest[2:]
+        if rest[:2] == ["neighbor-groups", "neighbor-group"] and len(rest) > 2 \
+                and steps[len(names) - len(rest) + 1][1] is not None:
+            group, below = steps[len(names) - len(rest) + 1][1], rest[2:]
+            role = (fx.WHOLE if below == ["neighbor-group-name"] else
+                    fx.SHUT if below == ["shutdown"] else
+                    fx.QUIET_SETTING if below == ["description"] else
+                    fx.POLICY if "route-policy" in below else fx.SETTING)
+            return fx.of_finding(sign, finding, role=role, group=group,
+                                 keyword=below[-1], vrf=vrf)
         if rest in ([], ["as"], ["as-number"]):
             return fx.of_finding(sign, finding, role=fx.WHOLE, group="", vrf=vrf)
         return fx.of_finding(sign, finding, group="", keyword=rest[0] if rest else "", vrf=vrf)
@@ -210,6 +222,23 @@ def received(address, vrf=""):
 
 BGP_RECEIVED = (received, received_prefixes)
 
+
+def advertised(address, vrf=""):
+    return (f"show bgp vrf {vrf} neighbor {address} advertised-routes" if vrf
+            else f"show bgp neighbor {address} advertised-routes")
+
+
+def sent_count(text):
+    """How many prefixes a neighbour is sent, from `show bgp neighbor ADDR`: "Prefix
+    advertised N" (the sum over its address families); None without it."""
+    found = re.findall(r"^\s*Prefix advertised (\d+)", text, re.M)
+    return sum(map(int, found)) if found else None
+
+
+BGP_ADVERTISED = (advertised, received_prefixes)
+BGP_SENT = (lambda address, vrf="": (f"show bgp vrf {vrf} neighbor {address}" if vrf
+                                     else f"show bgp neighbor {address}"), sent_count)
+
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="iosxr",
@@ -222,6 +251,9 @@ PLATFORM = dataclasses.replace(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=BGP_ADVERTISED,
+    bgp_sent=BGP_SENT,
+    policy_graph=policy_use.iosxr_graph,
     running="show running-config",
     bgp_group=(lambda group, vrf: "show running-config router bgp", group_members),
     ping=ping,

@@ -30,8 +30,9 @@ import re
 from dataclasses import dataclass
 
 from . import effects as fx
+from . import policy_use
 from .adapters import MOST_RECEIVED
-from .topology import End, Link, _port
+from .topology import End, Link, _port, _short
 
 NONE, REDUNDANT, UNKNOWN, SERVICE = "none", "redundant", "unknown", "service"
 RANK = (NONE, REDUNDANT, UNKNOWN, SERVICE)
@@ -128,11 +129,6 @@ STATE_KINDS = {"bgp": "BGP sessions", "interfaces": "interfaces", "ospf": "OSPF 
                "igp": "IGP adjacencies"}
 
 
-def _short(name):
-    """EOS shows interfaces by their short names: Ethernet1 is Et1."""
-    return re.sub(r"^([A-Za-z]{2})[A-Za-z-]*(?=\d)", r"\1", name)
-
-
 def interface_up(state, device, interface):
     """Whether an interface was up, from what its router showed; None when not known.
     Its own name first, then its port, then the short form of either."""
@@ -190,15 +186,28 @@ def idle_links(topo, state, losing=()):
     """The links of the topology that carry nothing round anything else: on a router
     that runs an IGP neither end has an adjacency over it, and no Established BGP session
     runs over it but those in `losing` ((link, vrf) of the direct sessions the change
-    takes down or resets, seen from either end). A link with an end on a router whose
-    IGP was not read, or that runs none, carries what it always did."""
+    takes down or resets, seen from either end). A dry run reads only the router it
+    changes: a far end that was not read runs the IGP when a router that was read has an
+    adjacency up to it, and an adjacency needs both ends, so the end that was read is
+    enough. A link with an end on a router that runs no IGP, or that was not read and
+    is not seen in the IGP, carries what it always did."""
+    seen_in_igp = set()
+    for device in topo.sites:
+        for interface, neighbour, up in igp_adjacencies(state, device) or ():
+            if up:                      # by its name, or by the link it is seen over
+                seen_in_igp.add(_device_of(topo, neighbour))
+                seen_in_igp.update(end.device for link in topo.links_on(device, interface)
+                                   for end in link.ends())
     idle = []
     for link in topo.links:
-        shown = [igp_adjacencies(state, end.device) for end in link.ends()]
-        if any(seen is None or not seen for seen in shown):
-            continue                    # not read, or no IGP on that router
+        shown = [(end, igp_adjacencies(state, end.device)) for end in link.ends()]
+        if any(seen == [] or (seen is None and end.device not in seen_in_igp)
+               for end, seen in shown):
+            continue                    # no IGP on that router, or not known to run one
+        if all(seen is None for _, seen in shown):
+            continue
         if any(up and _same_port(interface, end.interface)
-               for end, seen in zip(link.ends(), shown, strict=True) for interface, _, up in seen):
+               for end, seen in shown for interface, _, up in seen or ()):
             continue
         if any(up and (session := topo.session_for(end.device, *address_vrf(peer)))
                and session.link == link and (link, session.vrf) not in losing
@@ -603,19 +612,99 @@ def _static(an, router, e, removed):
                         f"determined.")
 
 
+_KIND_WORDS = {"prefix-list": "prefix list", "prefix-set": "prefix set",
+               "route-filter-list": "route filter list", "route-map": "route map"}
+_USED_BY = {"redistribute": "redistribution", "igp": "the IGP",
+            "other": "other parts of the configuration"}
+
+
+def _listed(prefixes):
+    return ", ".join(prefixes[:5]) + (f" and {len(prefixes) - 5} more"
+                                     if len(prefixes) > 5 else "")
+
+
+def _through(use):
+    said = [f"group {use['group']}"] if use.get("group") else []
+    if use.get("via"):
+        said.append(f"through {', '.join(use['via'])}")
+    if use.get("vrf"):
+        said.append(f"vrf {use['vrf']}")
+    return f" ({'; '.join(said)})" if said else ""
+
+
+def _policy_use_line(routes, use, ranges):
+    """What one BGP use of a changed policy carries, and how much of it the change can
+    touch."""
+    importing = use["direction"] == "import"
+    where = (f"import from {use['peer']}" if importing else f"export to {use['peer']}")
+    where += _through(use)
+    key = fx.peer_key(use["peer"], use.get("vrf", ""))
+    shown = ((routes or {}).get(use["direction"]) or {}).get(key)
+    verb = "received there" if importing else "sent there"
+    if isinstance(shown, int) and not isinstance(shown, bool):
+        return f"{where}: {shown} prefixes {verb}, too many to read"
+    if shown is None:
+        return f"{where}: the prefixes {verb} were not read"
+    if not shown:
+        return f"{where}: no prefixes {verb}"
+    if ranges is None:
+        return (f"{where}: the {'prefix' if len(shown) == 1 else f'{len(shown)} prefixes'} "
+                f"{verb} {'passes' if len(shown) == 1 else 'pass'} through it "
+                f"({_listed(shown)})")
+    hit = [prefix for prefix in shown if policy_use.within(prefix, ranges)]
+    if not hit:
+        return (f"{where}: none of the {len(shown)} prefixes {verb} falls within the "
+                f"changed entries" if len(shown) > 1 else
+                f"{where}: the prefix {verb} ({shown[0]}) is not within the changed entries")
+    return (f"{where}: {len(hit)} of the {len(shown)} prefixes {verb} "
+            f"{'falls' if len(hit) == 1 else 'fall'} within the changed entries "
+            f"({_listed(hit)})")
+
+
 def _policy(an, router, e, removed):
     """A routing policy, prefix list or route map changed: no impact where nothing uses
-    it; where something does, what it lets through is not worked out."""
-    uses = ((an.state.get(router) or {}).get("policies") or {}).get(e.target)
-    if uses is None:
+    it. Where something does: each BGP neighbour it is applied to, in which direction,
+    and which of the prefixes received from or sent to that neighbour it can touch (for
+    a prefix list or set, those within the entries the change touches; for a policy's
+    own statements, every prefix that passes through it). What it will do to them is
+    not worked out, nor what it starts to let through, so the impact stays undetermined."""
+    shown = (an.state.get(router) or {})
+    read = (shown.get("policies") or {}).get(e.target)
+    if read is None:
         an.say(UNKNOWN, f"{router}: routing policy {e.target} changes; where it is used "
                         f"could not be read, so the impact is not determined.")
-    elif not uses:
-        an.say(NONE, f"{router}: routing policy {e.target} changes; nothing uses it.")
-    else:
-        an.say(UNKNOWN, f"{router}: routing policy {e.target} changes; it is used by "
-                        f"{', '.join(uses)}: the routes it matches may be accepted, refused "
-                        f"or changed, so the impact is not determined.")
+        return
+    if isinstance(read, list):          # what a dry run kept before 2026-12-13
+        uses = read
+        if not uses:
+            an.say(NONE, f"{router}: routing policy {e.target} changes; nothing uses it.")
+        else:
+            an.say(UNKNOWN, f"{router}: routing policy {e.target} changes; it is used by "
+                            f"{', '.join(uses)}: the routes it matches may be accepted, "
+                            f"refused or changed, so the impact is not determined.")
+        return
+    name = f"{_KIND_WORDS.get(read.get('kind'), 'routing policy')} {e.target}"
+    uses, ranges = read.get("uses") or [], read.get("ranges")
+    if read.get("kind") == "new":
+        an.say(NONE, f"{router}: routing policy {e.target} is new; nothing uses it but "
+                     f"this change.")
+        return
+    if not uses:
+        an.say(NONE, f"{router}: {name} changes; nothing uses it.")
+        return
+    within = (f" (entries within {_listed(ranges)})" if ranges else
+              " (not placed on its entries: every prefix that passes through it counts)"
+              if read.get("kind") in policy_use.PREFIX_KINDS else "")
+    parts = [_policy_use_line(shown.get("policy_routes"), use, ranges)
+             for use in uses if use["kind"] == "bgp" and use["peer"]]
+    others = sorted({_USED_BY.get(use["kind"], _USED_BY["other"]) for use in uses
+                     if not (use["kind"] == "bgp" and use["peer"])})
+    if others:
+        parts.append(f"also used by {', '.join(others)}, which is not worked out")
+    an.say(UNKNOWN, f"{router}: {name} changes{within}. " + ". ".join(
+        part[0].upper() + part[1:] for part in parts) + ". The routes it matches may be "
+        "accepted, refused or changed, and what it refuses or holds back now is not read, "
+        "so the impact is not determined.")
 
 
 def _too_many(an, router, e, what, sizes):
@@ -644,15 +733,20 @@ def _routes(an, router, e, what, own, received):
     if not own:
         an.say(NONE, f"{what}: {router} learns no routes over it.")
     elif not alone:
-        an.say(REDUNDANT, f"{what}: the {len(own)} routes {router} learns over it come in "
-                          f"over other sessions too.")
+        routes = "route" if len(own) == 1 else f"{len(own)} routes"
+        verb = "comes" if len(own) == 1 else "come"
+        an.say(REDUNDANT, f"{what}: the {routes} {router} learns over it {verb} in over "
+                          f"other sessions too.")
     else:
         shown = ", ".join(alone[:5]) + (f" and {len(alone) - 5} more" if len(alone) > 5
                                         else "")
-        an.say(SERVICE, f"{what}: {len(alone)} of the {len(own)} routes {router} learns "
-                        f"over it come in over no other session ({shown}); they are "
-                        f"withdrawn while it is down, unless a less specific route covers "
-                        f"them.")
+        one = len(alone) == 1
+        of = ("the route" if len(own) == 1 else f"1 of the {len(own)} routes") if one else \
+            f"{len(alone)} of the {len(own)} routes"
+        an.say(SERVICE, f"{what}: {of} {router} learns over it "
+                        f"{'comes' if one else 'come'} in over no other session ({shown}); "
+                        f"{'it is' if one else 'they are'} withdrawn while it is down, unless "
+                        f"a less specific route covers {'it' if one else 'them'}.")
 
 
 def _session(an, router, e, removed, session, both=False):

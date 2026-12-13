@@ -5,9 +5,14 @@ configured over NETCONF, with Holddown in front of them. Each router is set to 1
 memory and 4 CPUs (the image's minimum is 10 GB and 2). Not affiliated with Cisco.
 
     xr1 (AS 65001, production)  Gi0/0/0/0 ---- Gi0/0/0/0  xr2 (AS 65002, lab)
-    10.0.3.1/30, Lo0 10.255.0.31                          10.0.3.2/30, Lo0 10.255.0.32
+    10.0.3.1/30, 10.0.3.5/30    Gi0/0/0/1 ---- Gi0/0/0/1  10.0.3.2/30, 10.0.3.6/30
+    Lo0 10.255.0.31                                       Lo0 10.255.0.32
 
-One eBGP session; each router advertises its loopback. The policy labels `xr1` production and
+OSPF area 0 and IS-IS level 2 on both links. An eBGP session over the first link, and a
+multihop eBGP session between the loopbacks (neighbor group `LOOP`), which reach each other
+over the IGP on either link. Each router advertises its loopback and a static route; the
+loopback session sends it through the route policy `LOOP-OUT`, which matches the prefix set
+`STATIC-OUT`. The policy labels `xr1` production and
 `xr2` lab. `MgmtEth0/RP0/CPU0/0` of each router is its management interface, bridged to the
 network the CML server itself is on.
 

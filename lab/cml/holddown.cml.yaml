@@ -1,6 +1,6 @@
 lab:
   title: holddown
-  description: Two IOL routers with one eBGP session, for trying Holddown's Cisco adapter.
+  description: Two IOL routers on two links with OSPF and IS-IS, an eBGP session over one and one between loopbacks, for trying Holddown's Cisco adapter.
   notes: ''
   version: 0.2.2
 nodes:
@@ -29,16 +29,55 @@ nodes:
       !
       interface Ethernet0/1
        ip address 10.0.1.1 255.255.255.252
+       ip ospf network point-to-point
+       ip router isis 1
+       isis network point-to-point
        no shutdown
       !
-      interface range Ethernet0/2 - 3
+      interface Ethernet0/2
+       description second link to ios2
+       ip address 10.0.1.5 255.255.255.252
+       ip ospf network point-to-point
+       ip router isis 1
+       isis network point-to-point
+       no shutdown
+      !
+      interface Ethernet0/3
        no ip address
        shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.1
+       passive-interface Loopback0
+       network 10.0.1.0 0.0.0.7 area 0
+       network 10.255.0.1 0.0.0.0 area 0
+      !
+      router isis 1
+       net 49.0001.0000.0000.0001.00
+       is-type level-2-only
+       metric-style wide
+       passive-interface Loopback0
+      !
+      ip route 198.51.100.0 255.255.255.0 Null0
+      !
+      ip prefix-list STATIC-OUT seq 10 permit 198.51.100.0/24
+      !
+      route-map LOOP-OUT permit 10
+       match ip address prefix-list STATIC-OUT
+       set metric 50
+      route-map LOOP-OUT permit 20
       !
       router bgp 65001
        bgp log-neighbor-changes
        network 10.255.0.1 mask 255.255.255.255
+       redistribute static
+       neighbor LOOP peer-group
+       neighbor LOOP remote-as 65002
+       neighbor LOOP ebgp-multihop 3
+       neighbor LOOP update-source Loopback0
+       neighbor LOOP route-map LOOP-OUT out
        neighbor 10.0.1.2 remote-as 65002
+       neighbor 10.255.0.2 peer-group LOOP
       !
       ip ssh version 2
       !
@@ -58,6 +97,7 @@ nodes:
       - {id: i0, label: Loopback0, type: loopback}
       - {id: i1, label: Ethernet0/0, slot: 0, type: physical}
       - {id: i2, label: Ethernet0/1, slot: 1, type: physical}
+      - {id: i3, label: Ethernet0/2, slot: 2, type: physical}
   - id: n1
     label: ios2
     node_definition: iol-xe
@@ -83,16 +123,55 @@ nodes:
       !
       interface Ethernet0/1
        ip address 10.0.1.2 255.255.255.252
+       ip ospf network point-to-point
+       ip router isis 1
+       isis network point-to-point
        no shutdown
       !
-      interface range Ethernet0/2 - 3
+      interface Ethernet0/2
+       description second link to ios1
+       ip address 10.0.1.6 255.255.255.252
+       ip ospf network point-to-point
+       ip router isis 1
+       isis network point-to-point
+       no shutdown
+      !
+      interface Ethernet0/3
        no ip address
        shutdown
+      !
+      router ospf 1
+       router-id 10.255.0.2
+       passive-interface Loopback0
+       network 10.0.1.0 0.0.0.7 area 0
+       network 10.255.0.2 0.0.0.0 area 0
+      !
+      router isis 1
+       net 49.0001.0000.0000.0002.00
+       is-type level-2-only
+       metric-style wide
+       passive-interface Loopback0
+      !
+      ip route 203.0.113.0 255.255.255.0 Null0
+      !
+      ip prefix-list STATIC-OUT seq 10 permit 203.0.113.0/24
+      !
+      route-map LOOP-OUT permit 10
+       match ip address prefix-list STATIC-OUT
+       set metric 50
+      route-map LOOP-OUT permit 20
       !
       router bgp 65002
        bgp log-neighbor-changes
        network 10.255.0.2 mask 255.255.255.255
+       redistribute static
+       neighbor LOOP peer-group
+       neighbor LOOP remote-as 65001
+       neighbor LOOP ebgp-multihop 3
+       neighbor LOOP update-source Loopback0
+       neighbor LOOP route-map LOOP-OUT out
        neighbor 10.0.1.1 remote-as 65001
+       neighbor 10.255.0.1 peer-group LOOP
       !
       ip ssh version 2
       !
@@ -112,6 +191,7 @@ nodes:
       - {id: i0, label: Loopback0, type: loopback}
       - {id: i1, label: Ethernet0/0, slot: 0, type: physical}
       - {id: i2, label: Ethernet0/1, slot: 1, type: physical}
+      - {id: i3, label: Ethernet0/2, slot: 2, type: physical}
   - id: n2
     label: mgmt-switch
     node_definition: unmanaged_switch
@@ -131,6 +211,7 @@ nodes:
       - {id: i0, label: port, slot: 0, type: physical}
 links:
   - {id: l0, n1: n0, i1: i2, n2: n1, i2: i2, label: ios1-ios2}
+  - {id: l4, n1: n0, i1: i3, n2: n1, i2: i3, label: ios1-ios2-b}
   - {id: l1, n1: n0, i1: i1, n2: n2, i2: i0, label: ios1-mgmt}
   - {id: l2, n1: n1, i1: i1, n2: n2, i2: i1, label: ios2-mgmt}
   - {id: l3, n1: n2, i1: i2, n2: n3, i2: i0, label: mgmt-bridge}

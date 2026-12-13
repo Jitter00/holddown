@@ -4,6 +4,7 @@ import dataclasses
 import re
 
 from .. import effects as fx
+from .. import policy_use
 from . import (
     ADDRESS,
     expectations,
@@ -287,6 +288,25 @@ def received(address, vrf=""):
 
 BGP_RECEIVED = (received, received_prefixes)
 
+
+def advertised(address, vrf=""):
+    return (f"show ip bgp neighbors {address} advertised-routes"
+            + (f" vrf {vrf}" if vrf else ""))
+
+
+def sent_count(text):
+    """How many IPv4 prefixes a neighbour is sent, from `show ip bgp neighbors ADDR`:
+    the first number of "IPv4 Unicast" under "Prefix Statistics"; None without it."""
+    stats = text.split("Prefix Statistics:", 1)
+    found = re.search(r"^\s*IPv4 Unicast:\s+(\d+)\s+\d+", stats[1], re.M) \
+        if len(stats) > 1 else None
+    return int(found.group(1)) if found else None
+
+
+BGP_ADVERTISED = (advertised, received_prefixes)
+BGP_SENT = (lambda address, vrf="": f"show ip bgp neighbors {address}"
+            + (f" vrf {vrf}" if vrf else ""), sent_count)
+
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="eos",
@@ -303,6 +323,9 @@ PLATFORM = dataclasses.replace(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=BGP_ADVERTISED,
+    bgp_sent=BGP_SENT,
+    policy_graph=policy_use.cisco_graph,
     running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no

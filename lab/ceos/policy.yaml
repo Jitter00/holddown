@@ -11,6 +11,7 @@ upstream:
 devices:
   eos1: production
   eos2: lab
+  eos3: production
 
 tools:
   hidden: []

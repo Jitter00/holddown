@@ -53,6 +53,12 @@ def _port(interface):
     return interface.split(".", 1)[0]
 
 
+def _short(name):
+    """EOS and IOS XR show some interfaces by their short names: Ethernet1 is Et1,
+    GigabitEthernet0/0/0/0 is Gi0/0/0/0 (IS-IS on IOS XR)."""
+    return re.sub(r"^([A-Za-z]{2})[A-Za-z-]*(?=\d)", r"\1", name)
+
+
 @dataclass(frozen=True)
 class End:
     device: str
@@ -106,9 +112,9 @@ class Topology:
 
     def links_on(self, device, interface):
         """The links that leave this port of a device; a unit counts as its port."""
-        port = _port(interface)
-        return [link for link in self.links
-                for end in link.ends() if end.device == device and _port(end.interface) == port]
+        port = _short(_port(interface))
+        return [link for link in self.links for end in link.ends()
+                if end.device == device and _short(_port(end.interface)) == port]
 
     def vrfs(self, device):
         """The VRFs a device has in the topology besides the default, sorted."""

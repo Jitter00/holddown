@@ -92,6 +92,9 @@ FINDING_RULES = [
     )),
     ("lockout.automation", ((_any_of("event kron archive alias parser scripting guestshell "
                                      "iox"),),)),
+    # The IGP on one interface: `ip router isis`, `ip router-ospf ospf cost`, `isis ...`.
+    ("routing.igp", ((*_IFX, _any_of("ip ipv6"), _any_of("router router-ospf ospf")),
+                     (*_IFX, "isis"))),
     ("description", ((*_IFX, "description", END),)),
     ("interface.admin", ((*_IFX, "shutdown", END),)),
     ("interface.address", ((*_IFX, _any_of("ip ipv6"), "address"),)),
@@ -99,7 +102,8 @@ FINDING_RULES = [
     ("interface.physical", ((*_IFX, _any_of("mtu speed duplex negotiation")),)),
     ("bgp", (("router", "bgp"),)),
     ("routing.static", ((_any_of("ip ipv6"), "route"),)),
-    ("routing.igp", (("router", _any_of("ospf ospfv3 eigrp isis rip")),)),
+    ("routing.igp", (("router", _any_of("ospf ospfv3 eigrp isis rip router-ospf "
+                                        "router-ospfv3 isis-container")),)),
     ("routing.policy", (
         ("ip", _any_of("prefix-list prefix-lists as-path community-list")),
         ("ipv6", "prefix-list"),
@@ -236,12 +240,28 @@ def bgp_place(sign, finding, between, peer, below, area, vrf=""):
                          vrf=vrf)
 
 
+_IGP_NAMES = ("ospf", "ospfv3", "isis", "eigrp", "rip")
+
+
+def igp_on_interface(name, below):
+    """The words fx.routing_effect reads for an IGP setting under an interface, from the
+    names below it (IOS XE native: `ip router isis tag`, `ip router-ospf ospf cost`,
+    `isis network point-to-point`): the protocol, the interface and the setting. A tag,
+    process or area alone is the interface joining or leaving the IGP."""
+    protocol = next((n for n in below if n in _IGP_NAMES), "")
+    rest = [n for n in below[below.index(protocol) + 1:] if n not in (
+        "tag", "process-id", "id", "area")] if protocol else []
+    return f"{protocol} {name}" + (" " + " ".join(rest) if rest else "")
+
+
 def _place(sign, steps, value, finding):
     names = [name for name, _ in steps]
     area = _area(steps)
     if (names[:1] == ["interface"] and len(steps) > 2 and steps[1][1] is not None
             and not finding.startswith("lockout")):
         name, below = steps[1][0] + steps[1][1], names[2:]
+        if finding == "routing.igp":
+            return [fx.routing_effect(sign, finding, igp_on_interface(name, below))]
         role = (fx.WHOLE if below == ["name"] else
                 fx.SHUT if below == ["shutdown"] else
                 fx.ADDRESS if finding == "interface.address" else fx.SETTING)
@@ -389,6 +409,9 @@ PLATFORM = Platform(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=ios.BGP_ADVERTISED,
+    bgp_sent=ios.BGP_SENT,
+    policy_graph=ios.PLATFORM.policy_graph,
     running="show running-config",
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,

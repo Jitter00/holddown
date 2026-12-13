@@ -2,6 +2,7 @@
 import re
 
 from .. import effects as fx
+from .. import policy_use
 from . import (
     ADDRESS,
     Platform,
@@ -93,6 +94,19 @@ def _statements(diff):
             path, stack = text[5:].rstrip("]").strip(), []
             continue
         if text[0] not in "+-!":
+            # Unchanged context: a block shown folded (`{ ... }`) or a statement beside a
+            # change (`;`) says nothing; a block opened or closed around a change is part
+            # of the path of what follows. Anything else is not known.
+            body = MARKER.sub("", text)
+            if body.endswith(("{ ... }", ";")):
+                continue
+            if body == "}":
+                if stack:
+                    stack.pop()
+                continue
+            if body.endswith("{") and not body.startswith(("inactive:", "protect:")):
+                stack.append(body[:-1].strip())
+                continue
             yield None, text, False
             continue
         raw = text[1:].strip()
@@ -418,6 +432,23 @@ def received(address, vrf=""):
 
 BGP_RECEIVED = (received, received_prefixes)
 
+
+def advertised(address, vrf=""):
+    return (f"show route advertising-protocol bgp {address}"
+            + (f" table {vrf}.inet.0" if vrf else ""))
+
+
+def sent_count(text):
+    """How many prefixes a neighbour is sent, from `show bgp neighbor ADDR`: the sum of
+    its tables' "Advertised prefixes"; None when there is no such line."""
+    found = re.findall(r"^\s*Advertised prefixes:\s+(\d+)", text, re.M)
+    return sum(map(int, found)) if found else None
+
+
+BGP_ADVERTISED = (advertised, received_prefixes)
+BGP_SENT = (lambda address, vrf="": f"show bgp neighbor {address}"
+            + (f" instance {vrf}" if vrf else ""), sent_count)
+
 PLATFORM = Platform(
     effects=effects,
     name="junos",
@@ -435,6 +466,9 @@ PLATFORM = Platform(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=BGP_ADVERTISED,
+    bgp_sent=BGP_SENT,
+    policy_graph=policy_use.junos_graph,
     running="show configuration | display set",
     bgp_group=BGP_GROUP,
     ping=ping,

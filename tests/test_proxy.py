@@ -138,6 +138,8 @@ def upstream_for(case, policy, calls):
             looks = sum(1 for _, sent in calls
                         if sent.get(a.command) == a.bgp_vrf_command(case["vrf"]))
             text = case["bgp_vrf"][min(looks, len(case["bgp_vrf"])) - 1]
+        elif args.get(a.command) in case.get("replies", {}):
+            text = case["replies"][args[a.command]]
         else:
             text = "some output"
         return [types.TextContent(type="text", text=text)]
@@ -937,3 +939,28 @@ def test_a_session_that_came_up_since_the_dry_run_does_not_stop_the_commit(name,
     up, down = bgp_output(name, peer, True), bgp_output(name, peer, False)
     session, _, results = commit_after_state(name, monkeypatch, [down, up, up, up])
     assert not results[1].isError and CASES[name]["prod"] in session.pending
+
+
+def test_a_dry_run_says_which_prefixes_a_changed_prefix_set_can_touch():
+    """The running configuration, the count and the routes sent are read at the dry run;
+    a neighbour is never read past its count."""
+    from test_policy_use import SRL_FLAT
+    added = "insert / routing-policy prefix-set STATIC prefix 192.0.2.0/24 mask-length-range exact"
+    peer = "10.255.0.3"
+    case = dict(CASES["srlinux"], dry_run_reply=f"Dry run: commit validate passed on srl1.\n"
+                                                f"Changes:\n{added}",
+                replies={
+                    "info flat from running /": SRL_FLAT,
+                    f"info from state / network-instance default protocols bgp neighbor "
+                    f"{peer} afi-safi ipv4-unicast sent-routes": "    sent-routes 2\n",
+                    f"show network-instance default protocols bgp neighbor {peer} "
+                    f"advertised-routes ipv4": "| 10.255.0.1/32   0  10.255.0.1  -  100  i |\n"
+                                               "| 198.51.100.0/24 0  10.255.0.1  -  100  ? |\n"})
+    _, _, calls, _, results = run(case, lambda p: [(p.commit, {
+        "router_name": "srl1", "config_text": added.replace("insert", "set"), "dry_run": True})])
+    text = "\n".join(part.text for part in results[0].content)
+    assert "prefix set STATIC changes (entries within 192.0.2.0/24)" in text
+    assert ("Export to 10.255.0.3 (group IBGP; through IBGP-OUT): none of the 2 prefixes sent "
+            "there falls within the changed entries") in text
+    # The other neighbour does not use STATIC: nothing is read for it.
+    assert not any("10.0.1.2" in str(args) for _, args in calls)

@@ -1,9 +1,13 @@
-# Holddown lab: two Nokia SR Linux routers with one eBGP session. No vendor account needed.
+# Holddown lab: three Nokia SR Linux routers. No vendor account needed.
 #
-#     srl1 (AS 65001, "production")  e1-1 ---- e1-1  srl2 (AS 65002, "lab")
-#     10.0.1.1/30, lo0 10.255.0.1                   10.0.1.2/30, lo0 10.255.0.2
+#     srl2 (AS 65002, "lab")  e1-1 ---- e1-1  srl1 (AS 65001, "production")  e1-2 ---- e1-1  srl3
+#     10.0.1.2/30, lo0 10.255.0.2            10.0.1.1/30, lo0 10.255.0.1     e1-3 ---- e1-2  (AS 65001,
+#                                            10.0.2.1/30, 10.0.2.5/30        10.0.2.2, .6    "production")
+#                                                                            lo0 10.255.0.3
 #
-# Each router advertises its loopback to the other.
+# eBGP between srl1 and srl2, each advertising its loopback. IS-IS level 2 on the two links
+# between srl1 and srl3, and iBGP between their loopbacks (group IBGP) carrying a static route
+# from each side; srl1 sends its own through the policy IBGP-OUT.
 #     containerlab deploy -t lab/srlinux/holddown.clab.yml
 name: holddown
 
@@ -25,5 +29,11 @@ topology:
       kind: nokia_srlinux
       mgmt-ipv4: 172.31.99.12
       startup-config: srl2.cli
+    srl3:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.99.13
+      startup-config: srl3.cli
   links:
     - endpoints: ["srl1:e1-1", "srl2:e1-1"]
+    - endpoints: ["srl1:e1-2", "srl3:e1-1"]
+    - endpoints: ["srl1:e1-3", "srl3:e1-2"]

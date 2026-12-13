@@ -3,6 +3,7 @@ import json
 import re
 
 from .. import effects as fx
+from .. import policy_use
 from . import Platform, Server, expectations, igp_key, received_prefixes
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
@@ -256,7 +257,8 @@ def ospf(text):
 
 def igp(text):
     """{"interface neighbour": adjacent} from the OSPF or IS-IS state tree: an OSPF
-    neighbour by its router ID, an IS-IS adjacency by its neighbour's system ID, each
+    neighbour by its router ID, an IS-IS adjacency by its neighbour's system ID (as SR
+    Linux 26.7 shows it in the IS-IS lab of 2026-12-13), each
     under the interface it was found on. A router without the protocol answers with an
     empty tree."""
     if _state(text, "network-instance") is None:
@@ -266,11 +268,14 @@ def igp(text):
     def walk(node, interface=""):
         if isinstance(node, dict):
             interface = str(node.get("interface-name") or interface)
-            if "adjacency-state" in node:
+            # OSPF names it adjacency-state; an IS-IS adjacency (26.7) only state.
+            up = node.get("adjacency-state") or (
+                node.get("state") if "neighbor-system-id" in node else None)
+            if up is not None:
                 neighbour = node.get("router-id") or node.get("neighbor-system-id")
                 if neighbour and interface:
-                    states[igp_key(interface, neighbour)] = str(
-                        node["adjacency-state"]).lower() in ("full", "two-way", "2-way", "up")
+                    states[igp_key(interface, neighbour)] = str(up).lower() in (
+                        "full", "two-way", "2-way", "up")
             for child in node.values():
                 walk(child, interface)
         elif isinstance(node, list):
@@ -391,6 +396,24 @@ def received(address, vrf=""):
 
 BGP_RECEIVED = (received, received_prefixes)
 
+
+def advertised(address, vrf=""):
+    return (f"show network-instance {vrf or 'default'} protocols bgp neighbor {address} "
+            f"advertised-routes ipv4")
+
+
+def sent_count(text):
+    """How many IPv4 prefixes a neighbour is sent, from its sent-routes in the state
+    tree; None without it."""
+    found = re.search(r"^\s*sent-routes (\d+)", text, re.M)
+    return int(found.group(1)) if found else None
+
+
+BGP_ADVERTISED = (advertised, received_prefixes)
+BGP_SENT = (lambda address, vrf="": (f"info from state / network-instance {vrf or 'default'} "
+                                     f"protocols bgp neighbor {address} afi-safi "
+                                     f"ipv4-unicast sent-routes"), sent_count)
+
 PLATFORM = Platform(
     name="srlinux",
     dry_run_ok="Dry run: commit validate passed",
@@ -406,6 +429,9 @@ PLATFORM = Platform(
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,
+    bgp_advertised=BGP_ADVERTISED,
+    bgp_sent=BGP_SENT,
+    policy_graph=policy_use.srlinux_graph,
     running="info flat from running /",
     bgp_group=BGP_GROUP,
     ping=ping,
