@@ -185,6 +185,22 @@ def bgp_states(text):
     return states
 
 
+def bgp_counts(text):
+    """{neighbour: prefixes received} from the state tree, every address family added
+    up; a neighbour outside the default instance is named with it."""
+    instances = _state(text, "network-instance")
+    if instances is None:
+        return None
+    counts = {}
+    for instance in instances:
+        for neighbor in ((instance.get("protocols") or {}).get("bgp") or {}).get(
+                "neighbor") or ():
+            key = fx.peer_key(neighbor.get("peer-address", ""), instance.get("name") or "")
+            counts[key] = sum(int(family.get("received-routes") or 0)
+                              for family in neighbor.get("afi-safi") or ())
+    return counts
+
+
 def _state(text, top):
     """The list under `top` in a reply from the state tree, as JSON; None when the reply
     is not that."""
@@ -385,6 +401,8 @@ PLATFORM = Platform(
     bgp_command=("info from state / network-instance * protocols bgp neighbor * "
                  "session-state | as json"),
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "info from state / network-instance * protocols bgp neighbor * "
+                            "afi-safi * received-routes | as json", bgp_counts),
     baseline=BASELINE,
     igp=IGP,
     bgp_received=BGP_RECEIVED,

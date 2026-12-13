@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass
 
 from . import effects as fx
+from .adapters import MOST_RECEIVED
 from .topology import End, Link, _port
 
 NONE, REDUNDANT, UNKNOWN, SERVICE = "none", "redundant", "unknown", "service"
@@ -587,6 +588,20 @@ def _policy(an, router, e, removed):
                         f"or changed, so the impact is not determined.")
 
 
+def _too_many(an, router, e, what, sizes):
+    """A session whose routes were not compared: too many, or not counted."""
+    key = fx.peer_key(e.target, e.vrf)
+
+    def said(size):
+        return "an unknown number of" if size is None else f"{size:,}"
+    others = [f"{peer} {said(size)}" for peer, size in sorted(sizes.items()) if peer != key]
+    an.say(UNKNOWN, f"{what}: {said(sizes.get(key))} routes come in over it"
+                    + (f"; the other Established sessions send {', '.join(others)}"
+                       if others else "")
+                    + f". More than {MOST_RECEIVED:,} routes from one session are not "
+                      f"compared one by one, so the impact is not determined.")
+
+
 def _routes(an, router, e, what, own, received):
     """Judge a session that goes down while its routers still reach each other by the
     routes it brings: each needs another Established session that sends it too."""
@@ -641,6 +656,10 @@ def _session(an, router, e, removed, session, both=False):
         return
     received = (an.state.get(router) or {}).get("received") or {}
     own = received.get(fx.peer_key(e.target, e.vrf))
+    sizes = (an.state.get(router) or {}).get("received_counts")
+    if own is None and sizes:
+        _too_many(an, router, e, f"Multihop {name} ({e.target}) will {verb}{because}", sizes)
+        return
     if own is not None:
         _routes(an, router, e, f"Multihop {name} ({e.target}) will {verb}{because}", own,
                 received)

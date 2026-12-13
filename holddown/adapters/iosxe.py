@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations, group_members
+from . import ADDRESS, Platform, Server, expectations, group_members, ios
 from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
@@ -394,6 +394,7 @@ PLATFORM = Platform(
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,
+    bgp_counts=ios.PLATFORM.bgp_counts,
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_keywords=KEYWORDS,

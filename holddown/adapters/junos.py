@@ -287,6 +287,28 @@ def bgp_states(text):
     return states
 
 
+COUNTS = re.compile(r"^\d+/(\d+)/\d+/\d+$")
+
+
+def bgp_counts(text):
+    """{neighbour: prefixes received} from `show bgp summary`: a session that is up gives
+    active/received/accepted/damped per table, on its own line or on lines below it
+    (`inet.0: 1/1/1/0`); the tables are added up."""
+    counts, peer = {}, None
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 6 and ADDRESS.match(fields[0]):
+            peer = fields[0]
+            if any(field in DOWN for field in fields[1:]):
+                peer = None
+                continue
+            counts[peer] = sum(int(m.group(1)) for f in fields if (m := COUNTS.match(f)))
+        elif peer and len(fields) == 2 and fields[0].endswith(":") and (
+                m := COUNTS.match(fields[1])):
+            counts[peer] += int(m.group(1))
+    return counts
+
+
 def interfaces(text):
     """{interface: up} from `show interfaces terse`: admin and link both up. Units are
     listed under their own names (ge-0/0/0.0)."""
@@ -407,6 +429,8 @@ PLATFORM = Platform(
     bgp_command="show bgp summary",
     bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "show bgp summary" + (f" instance {vrf}" if vrf else ""),
+                bgp_counts),
     bgp_expect=bgp_expect,
     baseline=BASELINE,
     igp=IGP,

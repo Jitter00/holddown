@@ -7,6 +7,7 @@ from .. import effects as fx
 from . import (
     cisco_route,
     expectations,
+    ios,
     iosxe,
     isis_adjacencies,
     ospf_adjacencies,
@@ -212,6 +213,8 @@ BGP_RECEIVED = (received, received_prefixes)
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="iosxr",
+    bgp_counts=(lambda vrf: f"show bgp vrf {vrf} summary" if vrf else "show bgp summary",
+                ios.bgp_counts),
     findings=findings,
     effects=effects,
     bgp_command="show bgp summary",

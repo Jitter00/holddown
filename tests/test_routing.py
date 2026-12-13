@@ -215,3 +215,38 @@ def test_what_the_labs_print():
     assert adapters.received_prefixes(SRL_RECEIVED) == ["10.255.0.2/32"]
     assert adapters.policy_uses(SRL_RUNNING, "EXPORT-LO0") == ["BGP"]
     assert adapters.policy_uses(SRL_RUNNING, "LO0") == ["routes"]
+
+
+# Received counts, read before any routes so that a full table is never fetched.
+JUNOS_SUMMARY = """Peer   AS InPkt OutPkt OutQ Flaps Last Up/Dwn State|#Active/Received/Accepted
+10.0.1.2              65002        691        692       0       0     5:10:00 Establ
+  inet.0: 1/1/1/0
+10.0.2.2              65002        637        638       0       1     4:45:45 Establ
+  inet.0: 0/1/1/0
+  inet6.0: 0/2/2/0
+10.0.3.2         65003  637    638     0    1     4:45:45 0/912345/912345/0 0/0/0/0
+192.168.15.21         65001          0          0       0       1     2:23:42 Active
+"""
+IOS_SUMMARY = """Neighbor     V    AS MsgRcvd MsgSent TblVer InQ OutQ Up/Down  State/PfxRcd
+10.0.12.2       4        65002      12      12        5    0    0 00:08:11        3
+10.0.13.2       4        65003       0       0        1    0    0 never    Idle
+"""
+EOS_SUMMARY = """  Neighbor V AS    MsgRcvd MsgSent InQ OutQ Up/Down State PfxRcd PfxAcc PfxAdv
+  10.0.4.2 4 65002            146       146    0    0 02:00:11 Estab   1012345 1012345 1
+  10.0.4.6 4 65003              9        10    0    0 00:00:09 Idle(Admin)
+"""
+
+
+def test_received_counts():
+    from holddown.adapters import eos as eos_
+    assert junos.bgp_counts(JUNOS_SUMMARY) == {"10.0.1.2": 1, "10.0.2.2": 3, "10.0.3.2": 912345}
+    assert ios.bgp_counts(IOS_SUMMARY) == {"10.0.12.2": 3}
+    assert eos_.bgp_counts(EOS_SUMMARY) == {"10.0.4.2": 1012345}
+
+
+def test_a_full_table_is_not_compared():
+    sizes = {"192.0.2.3": 1012345, "192.0.2.2": 1009877}
+    impact = im.analyse(TRIANGLE, [("ams1", IBGP)], {"ams1": {"received_counts": sizes}})
+    assert impact.verdict == im.UNKNOWN
+    assert ("1,012,345 routes come in over it; the other Established sessions send "
+            "192.0.2.2 1,009,877. More than 2,000 routes") in impact.lines[0]

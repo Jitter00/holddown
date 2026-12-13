@@ -353,6 +353,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       removed, a policy edited, an iBGP session reset. The show commands and parsers were
       checked by hand on vSRX, cEOS and SR Linux; IOS, IOS XE and IOS XR only on captured
       output.
+- [ ] A verdict for an iBGP session that carries a full table: compare counts (how many
+      prefixes come in over this session alone) instead of the prefixes one by one, which
+      stops at 2000 a neighbour.
 - [ ] A routing policy that something uses is still "impact not determined": work out
       which received or sent prefixes it changes (Junos `test policy`).
 - [x] Use the state read at the request (first item of "Gaps in the proxy"): what is

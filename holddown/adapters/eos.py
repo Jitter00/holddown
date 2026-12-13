@@ -208,6 +208,20 @@ def bgp_states(text):
     return states
 
 
+def bgp_counts(text):
+    """{neighbour: prefixes received} from `show ip bgp summary`: PfxRcd, after Estab."""
+    counts = {}
+    for line in text.splitlines():
+        fields = line.split()
+        for at in range(len(fields) - 10, -1, -1):
+            if (ADDRESS.match(fields[at]) and fields[at + 1] == "4"
+                    and re.fullmatch(r"\d+(\.\d+)?", fields[at + 2])):
+                if fields[at + 8] == "Estab" and fields[at + 9].isdigit():
+                    counts[fields[at]] = int(fields[at + 9])
+                break
+    return counts
+
+
 def interfaces(text):
     """{interface: up} from `show interfaces description`: status and protocol both up.
     The names are the short ones (Et1, Ma0)."""
@@ -296,6 +310,8 @@ PLATFORM = dataclasses.replace(
     ping=None,
     route=(lambda prefix: f"show ip route {prefix}", route),
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "show ip bgp summary" + (f" vrf {vrf}" if vrf else ""),
+                bgp_counts),
     bgp_expect=bgp_expect,
     # In privileged mode `show ... > flash:file` writes a file, as a pipe to redirect does.
     command_banned=("|", ">"),

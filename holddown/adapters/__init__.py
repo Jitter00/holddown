@@ -124,6 +124,10 @@ class Platform:
     # the dry run for the sessions a change takes down or resets, and for the router's
     # other Established ones, to see which routes have another path.
     bgp_received: tuple | None = None
+    # How many prefixes each neighbour has sent, read before bgp_received so that a full
+    # table is never fetched: (command(vrf), parser), vrf "" for the default, the parser
+    # giving {neighbour: prefixes received} for the sessions that are up, or None.
+    bgp_counts: tuple | None = None
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its

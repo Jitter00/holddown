@@ -1125,7 +1125,10 @@ Limits, so that nobody reads more into the words than is there:
   has received from that neighbour and from each of its other Established neighbours in
   the same VRF (`show route receive-protocol bgp` on Junos, `show ip bgp neighbors ADDR
   routes` on IOS, IOS XE and EOS, `show bgp neighbor ADDR routes` on IOS XR,
-  `received-routes` on SR Linux); at most 16 neighbours and 2000 prefixes each. Every
+  `received-routes` on SR Linux); at most 16 neighbours and 2000 prefixes each. How many
+  each neighbour sent is read first, from the BGP summary: where one sent more than 2000
+  (a full table), no routes are fetched, and the approver is shown the counts with
+  "impact not determined". Every
   prefix also sent by a session that stays up: "disruptive, with a redundant path". Some
   sent over this one alone: "service impacting", with the prefixes named, though a less
   specific route (a default) may still cover them. Where they cannot be read: "impact not

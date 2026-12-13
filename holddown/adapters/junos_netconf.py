@@ -218,6 +218,7 @@ PLATFORM = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=junos.bgp_states,
+    bgp_counts=junos.PLATFORM.bgp_counts,
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,
     igp=junos.IGP,

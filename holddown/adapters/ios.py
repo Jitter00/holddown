@@ -316,6 +316,18 @@ def bgp_states(text):
     return states
 
 
+def bgp_counts(text):
+    """{neighbour: prefixes received} from the same summary as bgp_states: the last
+    column, for the sessions that are up."""
+    counts = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 8 and ADDRESS.match(fields[0]) and (
+                m := re.fullmatch(r"(\d+)[!*]?", fields[-1])):
+            counts[fields[0]] = int(m.group(1))
+    return counts
+
+
 def interfaces(text):
     """{interface: up} from `show ip interface brief`: status and protocol both up."""
     if not re.search(r"^Interface\s+IP-Address\s.*Protocol", text, re.M):
@@ -426,6 +438,8 @@ PLATFORM = Platform(
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: (f"show ip bgp vpnv4 vrf {vrf} summary" if vrf
+                             else "show ip bgp summary"), bgp_counts),
     bgp_expect=bgp_expect,
     findings=findings,
     effects=effects,

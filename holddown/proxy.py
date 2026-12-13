@@ -739,7 +739,7 @@ def build(upstream, policy, session, source=None):
                 seen["policies"] = policies
             received = await received_now(router, a, found, seen)
             if received:
-                seen["received"] = received
+                seen.update(received)
         return seen
 
     async def received_now(router, a, found, seen):
@@ -771,6 +771,13 @@ def build(upstream, policy, session, source=None):
         wanted = sorted(losing | others)
         if len(wanted) > MOST_PEERS:
             return {}
+        # How many prefixes each sent, first: a full table is never fetched.
+        counts = await counts_now(router, a, {vrf for _, vrf in wanted})
+        if counts is None:
+            return {}
+        sizes = {key: counts.get(key) for key in (fx.peer_key(*one) for one in wanted)}
+        if any(size is None or size > adapters.MOST_RECEIVED for size in sizes.values()):
+            return {"received_counts": sizes}
         command, parse = a.bgp_received
         received = {}
         for address, vrf in wanted:
@@ -781,7 +788,30 @@ def build(upstream, policy, session, source=None):
                 received[fx.peer_key(address, vrf)] = None if text is None else parse(text)
             except Exception:           # noqa: BLE001  output the parser does not know
                 received[fx.peer_key(address, vrf)] = None
-        return received
+        return {"received": received}
+
+    async def counts_now(router, a, vrfs):
+        """{neighbour key: prefixes received} for the sessions up in these VRFs, from the
+        BGP summary; None when it cannot be read. A platform whose command shows every
+        VRF at once (SR Linux) is read once."""
+        if not a.bgp_counts:
+            return None
+        command, parse = a.bgp_counts
+        counts = {}
+        everywhere = command("") == command("x")
+        for vrf in sorted(vrfs) if not everywhere else [""]:
+            if vrf and not adapters.VRF_NAME.match(vrf):
+                return None
+            text = await shown(router, command(vrf))
+            try:
+                found = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                found = None
+            if found is None:
+                return None
+            counts.update(found if everywhere else
+                          {fx.peer_key(peer, vrf): size for peer, size in found.items()})
+        return counts
 
     async def routes_now(router, a, found):
         """The next hops in use now for each prefix whose static route the change removes:
