@@ -1140,7 +1140,10 @@ Limits, so that nobody reads more into the words than is there:
   with what uses it: what it lets through is not worked out. IGP settings that are not on
   one interface (reference bandwidth, an area as a whole) stay "impact not determined".
 - **A router or link missing from the topology** is "impact not determined", not "no
-  impact": keep the file up to date with the network.
+  impact": keep the file up to date with the network. An interface missing from it is
+  judged by its IGP adjacency where it has one (the link is "seen by the IGP"), has no
+  impact where it is down now, and is said to be an edge port, whose hosts or customers
+  are not in the topology, where it is up with no adjacency.
 
 ## Reference deployment: agent separate from the Holddown bastion
 

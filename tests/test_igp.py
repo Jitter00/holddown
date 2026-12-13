@@ -260,3 +260,18 @@ def test_bgp_as_a_whole_is_every_session_the_router_showed():
     assert impact.verdict == im.SERVICE
     assert impact.lines[0] == ("ams1: every BGP session of BGP will flap (local-as changed): "
                                "10.0.1.2, 10.0.3.1.")
+
+
+def test_an_unlisted_interface_already_down():
+    down = (E(fx.LINK_DOWN, "ge-0/0/7"),)
+    state = {"ams1": {"interfaces": {"ge-0/0/7": False}}}
+    assert im.analyse(SINGLE, [("ams1", down)], state).verdict == im.NONE
+    mtu = (E(fx.LINK_DISRUPTED, "ge-0/0/7", "mtu"),)
+    assert im.analyse(SINGLE, [("ams1", mtu)], state).verdict == im.NONE
+
+
+def test_an_unlisted_interface_without_an_adjacency_is_an_edge_port():
+    state = {"ams1": {"interfaces": {"ge-0/0/7": True},
+                      "igp": {"ge-0/0/0.0 192.0.2.2": True}}}
+    impact = im.analyse(SINGLE, [("ams1", (E(fx.LINK_DOWN, "ge-0/0/7"),))], state)
+    assert impact.verdict == im.UNKNOWN and "an edge port" in impact.lines[0]

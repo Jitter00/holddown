@@ -306,8 +306,7 @@ def analyse(topo, changes, state=None):
                 if links:
                     removed += [link for link in links if link not in removed]
                 else:
-                    an.say(UNKNOWN, f"{router}: {e.target} goes down; it is "
-                                    f"{_missing(topo)}, so the impact is not determined.")
+                    _unlisted(an, router, e.target, "goes down")
             elif e.kind == fx.LINK_DISRUPTED:
                 disrupted.setdefault((router, e.target), set()).add(e.what)
 
@@ -434,6 +433,24 @@ def _missing(topo):
     return "not in the topology" if topo else "not known: no topology is configured"
 
 
+def _unlisted(an, router, interface, what):
+    """A change to an interface that is on no link the topology lists or the IGP shows:
+    nothing where it is down now; where it is up and the router's IGP has no adjacency
+    over it, an edge port, whose hosts or customers are not in the topology."""
+    if interface_up(an.state, router, interface) is False:
+        an.say(NONE, f"{router}: {interface} {what}; it is already down: nothing more is "
+                     f"lost.")
+        return
+    shown = igp_adjacencies(an.state, router)
+    if shown and an.topo and not any(_same_port(name, interface) for name, _, _ in shown):
+        an.say(UNKNOWN, f"{router}: {interface} {what}; it is {_missing(an.topo)} and has "
+                        f"no IGP adjacency: an edge port. What is behind it (hosts, a "
+                        f"customer) is not in the topology, so the impact is not determined.")
+        return
+    an.say(UNKNOWN, f"{router}: {interface} {what}; it is {_missing(an.topo)}, so the "
+                    f"impact is not determined.")
+
+
 def _disrupted(an, router, interface, whats, disrupted, removed):
     topo = an.topo
     links = topo.links_on(router, interface) if topo else []
@@ -442,8 +459,7 @@ def _disrupted(an, router, interface, whats, disrupted, removed):
         if whats == {fx.ADDRESS_ADDED}:
             an.say(NONE, f"{router}: {interface}: address added alongside the others.")
         else:
-            an.say(UNKNOWN, f"{router}: {interface}: {changed}; the interface is "
-                            f"{_missing(topo)}, so the impact is not determined.")
+            _unlisted(an, router, interface, f"{changed} changed")
         return
     link = links[0]
     if whats == {fx.ADDRESS_ADDED}:
