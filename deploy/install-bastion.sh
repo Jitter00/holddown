@@ -13,6 +13,7 @@
 #                                 further policy /etc/holddown/NAME.yaml (a proxy guards one
 #                                 upstream server)
 #   /etc/holddown/policy.yaml     policy            (root-owned, world-readable)
+#   /etc/holddown/topology.yaml   routers and links (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
 #   /var/lib/holddown             approvals, audit log, upstream log
 #   user  holddown                runs the proxy; owns the device credentials
@@ -49,7 +50,7 @@ chmod 755 /usr/local/bin/holddown
 install -d -m 755 /etc/holddown
 if [ ! -e /etc/holddown/policy.yaml ]; then
     /usr/local/bin/holddown init >/dev/null
-    chmod 644 /etc/holddown/policy.yaml
+    chmod 644 /etc/holddown/policy.yaml /etc/holddown/topology.yaml
     NEW_POLICY=1
 fi
 [ -e /etc/holddown/allowed_signers ] || install -m 644 /dev/null /etc/holddown/allowed_signers
@@ -146,7 +147,7 @@ fi
 
 echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: //p') installed."
 if [ "${NEW_POLICY:-0}" = 1 ]; then
-    echo "Wrote a starter /etc/holddown/policy.yaml: set the upstream command and the lab routers."
+    echo "Wrote a starter /etc/holddown/policy.yaml and topology.yaml: set the upstream command, the lab routers, and the routers and links in the topology."
 fi
 echo "Proxy commands for agent keys:$EXTRA"
 if [ -n "$REMOVED" ]; then

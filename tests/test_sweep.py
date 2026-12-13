@@ -40,7 +40,8 @@ def lab(tmp_path, monkeypatch):
                      "args": [str(server), str(diff)]},
         "tools": {"read": [], "command": ["execute_command"],
                   "commit": "load_and_commit_config", "confirm": "confirm_commit"},
-        "production": {"deny_findings": ["lockout"], "allow_findings": ["description"]}}))
+        "production": {"deny_findings": ["lockout"], "allow_findings": ["description"]},
+        "topology": {"file": "topology.yaml"}}))
     monkeypatch.setenv("HOLDDOWN_POLICY", str(policy))
     return diff
 

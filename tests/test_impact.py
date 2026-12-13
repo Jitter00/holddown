@@ -1,3 +1,5 @@
+import pytest
+
 from holddown import effects as fx
 from holddown import impact as im
 from holddown import topology as tp
@@ -113,8 +115,11 @@ def test_a_policy_loads_its_topology_and_the_proxy_uses_it(tmp_path):
             '+      authentication-key "$9$abc"; ## SECRET-DATA\n')
     found = proxy.impact_of(policy, [("vsrx1", diff)])
     assert found["verdict"] == im.SERVICE and "AMS-LON-01" in found["lines"][0]
-    without = pol.load(Path(__file__).with_name("policy.yaml"))
-    assert proxy.impact_of(without, [("vsrx1", diff)])["verdict"] == im.UNKNOWN
+    # Without a topology a session or a link change could not be judged: no policy loads.
+    del raw["topology"]
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(SystemExit, match="names no topology"):
+        pol.load(tmp_path / "policy.yaml")
 
 
 def test_the_approver_signs_the_analysis_and_sees_it():

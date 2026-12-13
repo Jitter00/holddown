@@ -17,6 +17,7 @@ network the CML server itself is on.
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the IOS XE lab; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.json` | the routers' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it

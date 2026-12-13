@@ -6,7 +6,7 @@ in the device list. It is a second way to reach Junos routers, next to Juniper's
 is written for. Not affiliated with Juniper.
 
 Holddown's adapter for it is `junos_netconf`. Connected to an agent directly, the server
-applies no rules and commits what it is given. There is no topology here: it was tried on
+applies no rules and commits what it is given. There is no emulator topology here: it was tried on
 two vSRX routers with one eBGP session between them, `vsrx1` labelled production and
 `vsrx2` lab in `policy.yaml`.
 
@@ -15,6 +15,7 @@ two vSRX routers with one eBGP session between them, `vsrx1` labelled production
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the Cisco labs; `policy.yaml` runs it with `uvx`, at a pinned commit |
 | `devices.example.json` | the routers' addresses and login, to copy to `devices.json` |
 | `policy.yaml` | the Holddown policy for this lab |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it

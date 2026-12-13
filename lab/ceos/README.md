@@ -15,6 +15,7 @@ One eBGP session; each switch advertises its loopback. The policy labels `eos1` 
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | the MCP server for NETCONF, shared with the Cisco and Junos NETCONF labs; `policy.yaml` runs it with `uvx`, at a pinned release |
 | `devices.json` | the switches' addresses and the lab's login |
 | `policy.yaml` | the Holddown policy for this lab |
+| `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
 ## Run it

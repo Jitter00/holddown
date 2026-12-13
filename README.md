@@ -45,7 +45,9 @@ host that is the agent's only route to the network, which is what makes the rule
 
 `holddown init` writes `~/.config/holddown/policy.yaml` for one of the adapters under
 [Vendors](#vendors) (`junos_netconf` when none is named). Edit it: the command that starts the upstream
-server, and which routers are `lab`. Every router not listed is treated as production.
+server, and which routers are `lab`. Every router not listed is treated as production. It
+also writes `topology.yaml` next to the policy, which every policy has to name: list your
+routers' sites, addresses and the links between them there (see [Impact analysis](#impact-analysis-what-a-change-does-to-the-network)).
 
 The policy `init` writes starts the upstream server with the device list
 `~/.config/holddown/devices.json` (`~/devices.json` for `junos`): put your routers there, in
@@ -1026,7 +1028,9 @@ stored with the request and **signed with the approval**: an approval counts onl
 analysis the approver was shown. It is deterministic, and holds only keywords from the
 configuration, never values.
 
-The topology is a file named in the policy (a relative path is read next to the policy):
+The topology is a file the policy has to name (a relative path is read next to the policy);
+a policy without one does not load, because without it a change to a session or a link
+could not be judged. `holddown init` writes one with your lab routers and no links:
 
     topology:
       file: topology.yaml
@@ -1058,8 +1062,8 @@ Limits, so that nobody reads more into the words than is there:
   also cuts its two routers off: which routes it carries is not modelled.
 - **A whole BGP group is "impact not determined"**: the topology does not list a group's
   sessions.
-- **Without a topology**, sessions and links are "impact not determined"; changes with no
-  forwarding effect are still said to have none.
+- **A router or link missing from the topology** is "impact not determined", not "no
+  impact": keep the file up to date with the network.
 
 ## Reference deployment: agent separate from the Holddown bastion
 

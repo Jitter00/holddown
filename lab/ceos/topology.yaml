@@ -1,0 +1,16 @@
+# The routers and the link between them, for the impact analysis (see "Impact analysis"
+# in the README). Every policy names a topology file.
+devices:
+  eos1:
+    site: lab
+    loopbacks: [10.255.0.41]
+    interfaces:
+      Ethernet1: [10.0.4.1/30]
+  eos2:
+    site: lab
+    loopbacks: [10.255.0.42]
+    interfaces:
+      Ethernet1: [10.0.4.2/30]
+links:
+  - a: eos1:Ethernet1
+    b: eos2:Ethernet1

@@ -1,0 +1,16 @@
+# The routers and the link between them, for the impact analysis (see "Impact analysis"
+# in the README). Every policy names a topology file.
+devices:
+  vsrx1:
+    site: lab
+    loopbacks: [10.255.0.1]
+    interfaces:
+      ge-0/0/0: [10.0.1.1/30]
+  vsrx2:
+    site: lab
+    loopbacks: [10.255.0.2]
+    interfaces:
+      ge-0/0/0: [10.0.1.2/30]
+links:
+  - a: vsrx1:ge-0/0/0
+    b: vsrx2:ge-0/0/0

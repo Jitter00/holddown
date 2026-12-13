@@ -36,6 +36,8 @@ tools:
   confirm: confirm_commit
 commands:
   allow_prefixes: [show]
+topology:
+  file: topology.yaml
 production:
   deny_findings: [lockout]
   allow_findings: [description]
