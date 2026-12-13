@@ -4,8 +4,8 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations
-from .ios import BASELINE, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
+from . import ADDRESS, Platform, Server, expectations, group_members, ios
+from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
@@ -203,7 +203,9 @@ def path_effects(diff, classify_line, place):
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
         sign, steps, value = parsed
-        found += place(sign, steps, value, classify_line(line)[0])
+        finding = classify_line(line)[0]
+        found += fx.placed(place(sign, steps, value, finding), sign, finding,
+                           line.strip()[1:])
     return fx.settle(found)
 
 
@@ -385,9 +387,14 @@ PLATFORM = Platform(
     bgp_command="show ip bgp summary",
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
+    igp=IGP,
+    bgp_received=BGP_RECEIVED,
+    running="show running-config",
+    bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,
+    bgp_counts=ios.PLATFORM.bgp_counts,
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_keywords=KEYWORDS,

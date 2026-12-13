@@ -185,6 +185,9 @@ def _set_gate(verdict, session, policy, timer):
     return dataclasses.replace(answer, change_set=change_set.hash)
 
 
+# The most BGP sessions whose received routes the dry run reads on one router.
+MOST_PEERS = 16
+
 def impact_of(policy, changes, state=None):
     """Holddown's impact analysis of [(router, diff)], from the routers' own diffs and
     what they showed at the dry run, in the form an approval record keeps and an approver
@@ -702,11 +705,13 @@ def build(upstream, policy, session, source=None):
                 seen[kind] = None
         return seen
 
-    async def state_now(router):
+    async def state_now(router, diff=None):
         """What a router shows now, for the impact analysis, the approver and the commit:
         {kind: states} for its BGP sessions, interfaces and OSPF neighbours, where the
         platform can read them; a kind that cannot be read is None. Nothing is refused
-        here: the commit reads what it needs again."""
+        here: the commit reads what it needs again. With the diff of a dry run, also what
+        the impact analysis needs to judge that change: the members of the BGP groups it
+        touches as a whole."""
         a, seen = policy.adapter_for(router), {}
         if a.bgp_command and a.bgp_states:
             seen["bgp"] = await bgp_sessions(router)
@@ -719,7 +724,167 @@ def build(upstream, policy, session, source=None):
                 seen[kind] = None if text is None else parse(text)
             except Exception:           # noqa: BLE001  output the parser does not know
                 seen[kind] = None
+        if a.igp:
+            seen["igp"] = await igp_now(router, a)
+        if diff is not None and a.effects:
+            found = a.effects(diff, policy.mgmt(router))
+            groups = await groups_now(router, a, found)
+            if groups:
+                seen["groups"] = groups
+            routes = await routes_now(router, a, found)
+            if routes:
+                seen["routes_for"] = routes
+            policies = await policies_now(router, a, found)
+            if policies:
+                seen["policies"] = policies
+            received = await received_now(router, a, found, seen)
+            if received:
+                seen.update(received)
         return seen
+
+    async def received_now(router, a, found, seen):
+        """The prefixes the router has from each BGP neighbour that matters to a multihop
+        session the change takes down or resets: that session's, and those of the
+        router's other Established sessions in its VRF, which may carry the same
+        prefixes. {neighbour key: [prefix] or None}; empty when no such session is in the
+        change, or the router has more than MOST_PEERS sessions up there."""
+        topo, bgp = policy.topology, seen.get("bgp")
+        if not (a.bgp_received and topo and bgp):
+            return {}
+        losing = set()
+        for e in found:
+            if e.kind in (fx.SESSION_DOWN, fx.SESSION_RESET):
+                peers = [e.target]
+            elif e.kind in (fx.GROUP_DOWN, fx.GROUP_RESET):
+                peers = impact.group_members(seen and {router: seen}, router, e) or []
+            else:
+                continue
+            for peer in peers:
+                session = topo.session_for(router, peer, e.vrf)
+                if session is not None and session.multihop:
+                    losing.add((peer, e.vrf))
+        if not losing:
+            return {}
+        vrfs = {vrf for _, vrf in losing}
+        others = {(address, vrf) for key, up in bgp.items() if up
+                  for address, vrf in [impact.address_vrf(key)] if vrf in vrfs}
+        wanted = sorted(losing | others)
+        if len(wanted) > MOST_PEERS:
+            return {}
+        # How many prefixes each sent, first: a full table is never fetched.
+        counts = await counts_now(router, a, {vrf for _, vrf in wanted})
+        if counts is None:
+            return {}
+        sizes = {key: counts.get(key) for key in (fx.peer_key(*one) for one in wanted)}
+        if any(size is None or size > adapters.MOST_RECEIVED for size in sizes.values()):
+            return {"received_counts": sizes}
+        command, parse = a.bgp_received
+        received = {}
+        for address, vrf in wanted:
+            if not adapters.ADDRESS.match(address) or (vrf and not adapters.VRF_NAME.match(vrf)):
+                continue
+            text = await shown(router, command(address, vrf))
+            try:
+                received[fx.peer_key(address, vrf)] = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                received[fx.peer_key(address, vrf)] = None
+        return {"received": received}
+
+    async def counts_now(router, a, vrfs):
+        """{neighbour key: prefixes received} for the sessions up in these VRFs, from the
+        BGP summary; None when it cannot be read. A platform whose command shows every
+        VRF at once (SR Linux) is read once."""
+        if not a.bgp_counts:
+            return None
+        command, parse = a.bgp_counts
+        counts = {}
+        everywhere = command("") == command("x")
+        for vrf in sorted(vrfs) if not everywhere else [""]:
+            if vrf and not adapters.VRF_NAME.match(vrf):
+                return None
+            text = await shown(router, command(vrf))
+            try:
+                found = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                found = None
+            if found is None:
+                return None
+            counts.update(found if everywhere else
+                          {fx.peer_key(peer, vrf): size for peer, size in found.items()})
+        return counts
+
+    async def routes_now(router, a, found):
+        """The next hops in use now for each prefix whose static route the change removes:
+        {prefix: [address], or False with no route, or None when not read}."""
+        routes = {}
+        for e in found:
+            if e.kind != fx.STATIC or e.what != "removed":
+                continue
+            prefix = e.target.partition(" ")[0]
+            if prefix in routes:
+                continue
+            routes[prefix] = None
+            if not (a.route and adapters.PREFIX.match(prefix) and a.route_hops):
+                continue
+            command, parse = a.route[:2]
+            text = await shown(router, command(prefix))
+            try:
+                routes[prefix] = None if text is None else parse(text, prefix)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                routes[prefix] = None
+        return routes
+
+    async def policies_now(router, a, found):
+        """What uses each routing policy the change touches: {name: [user] or None}. The
+        running configuration is read once and only the uses are kept."""
+        names = sorted({e.target for e in found if e.kind == fx.POLICY})
+        if not names:
+            return {}
+        text = await shown(router, a.running) if a.running else None
+        uses = {}
+        for name in names:
+            try:
+                uses[name] = None if text is None else adapters.policy_uses(text, name)
+            except Exception:           # noqa: BLE001
+                uses[name] = None
+        return uses
+
+    async def groups_now(router, a, found):
+        """The members of each BGP group the change takes down or resets as a whole:
+        {group@vrf: [neighbour] or None}. A name that cannot go into a command is not read."""
+        groups = {}
+        for e in found:
+            if e.kind not in (fx.GROUP_DOWN, fx.GROUP_RESET) or not e.target:
+                continue
+            key = fx.peer_key(e.target, e.vrf)
+            if key in groups:
+                continue
+            groups[key] = None
+            if not (a.bgp_group and adapters.GROUP_NAME.match(e.target)
+                    and (not e.vrf or adapters.VRF_NAME.match(e.vrf))):
+                continue
+            command, parse = a.bgp_group
+            text = await shown(router, command(e.target, e.vrf))
+            try:
+                groups[key] = None if text is None else parse(text, e.target, e.vrf)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                groups[key] = None
+        return groups
+
+    async def igp_now(router, a):
+        """A router's IGP adjacencies, OSPF and IS-IS merged: {"interface neighbour":
+        adjacent}; None when no protocol's table could be read."""
+        merged, read = {}, False
+        for command, parse in a.igp:
+            text = await shown(router, command)
+            try:
+                found = None if text is None else parse(text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                found = None
+            if found is not None:
+                read = True
+                merged.update(found)
+        return merged if read else None
 
     async def state_problems(router, state, digest, **where):
         """What was up on a router at its dry run and is not now: [text]."""
@@ -1814,7 +1979,7 @@ def build(upstream, policy, session, source=None):
             router, digest = args.get(a.router, ""), verdict.change_hash
             if args.get(a.dry_run) and text.startswith(a.dry_run_ok):
                 diff = a.diff_of(text)
-                now = {router: await state_now(router)}
+                now = {router: await state_now(router, diff)}
                 st.audit("state-read", router=router, hash=digest[:8],
                          kinds={kind: None if states is None else len(states)
                                 for kind, states in now[router].items()})

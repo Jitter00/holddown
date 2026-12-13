@@ -4,7 +4,16 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from . import ADDRESS, expectations, iosxe, ospf_neighbors
+from . import (
+    ADDRESS,
+    expectations,
+    group_members,
+    iosxe,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+    received_prefixes,
+)
 from .ios import KEYWORDS
 
 OPENCONFIG = "{http://openconfig.net/yang/"
@@ -199,6 +208,20 @@ def bgp_states(text):
     return states
 
 
+def bgp_counts(text):
+    """{neighbour: prefixes received} from `show ip bgp summary`: PfxRcd, after Estab."""
+    counts = {}
+    for line in text.splitlines():
+        fields = line.split()
+        for at in range(len(fields) - 10, -1, -1):
+            if (ADDRESS.match(fields[at]) and fields[at + 1] == "4"
+                    and re.fullmatch(r"\d+(\.\d+)?", fields[at + 2])):
+                if fields[at + 8] == "Estab" and fields[at + 9].isdigit():
+                    counts[fields[at]] = int(fields[at + 9])
+                break
+    return counts
+
+
 def interfaces(text):
     """{interface: up} from `show interfaces description`: status and protocol both up.
     The names are the short ones (Et1, Ma0)."""
@@ -245,6 +268,8 @@ def route(text, prefix):
     return list(dict.fromkeys(re.findall(r"via (\d{1,3}(?:\.\d{1,3}){3})", "\n".join(own))))
 
 
+IGP = (("show ip ospf neighbor", ospf_adjacencies), ("show isis neighbors", isis_adjacencies))
+
 BASELINE = {"interfaces": ("show interfaces description", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
@@ -255,6 +280,12 @@ def config_problem(text):
     return iosxe.xml_problem(text, lambda tag: tag.startswith(OPENCONFIG),
                              "an element of an OpenConfig model")
 
+
+def received(address, vrf=""):
+    return f"show ip bgp neighbors {address} routes" + (f" vrf {vrf}" if vrf else "")
+
+
+BGP_RECEIVED = (received, received_prefixes)
 
 PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
@@ -270,11 +301,17 @@ PLATFORM = dataclasses.replace(
     bgp_command="show ip bgp summary",
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
+    igp=IGP,
+    bgp_received=BGP_RECEIVED,
+    running="show running-config",
+    bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     # multivendor-netconf-mcp runs a command without privileged mode, where EOS has no
     # ping (cEOS 4.35: "privileged mode required").
     ping=None,
     route=(lambda prefix: f"show ip route {prefix}", route),
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "show ip bgp summary" + (f" vrf {vrf}" if vrf else ""),
+                bgp_counts),
     bgp_expect=bgp_expect,
     # In privileged mode `show ... > flash:file` writes a file, as a pipe to redirect does.
     command_banned=("|", ">"),

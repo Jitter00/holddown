@@ -209,7 +209,8 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
     assert [c[0] for c in calls if c[0] != case["command_tool"]] == [
         policy.commit, policy.commit, policy.confirm]
     a = policy.adapter
-    own = {a.bgp_command, "show version", *(command for command, _ in a.baseline.values())}
+    own = {a.bgp_command, "show version", *(command for command, _ in a.baseline.values()),
+           *(command for command, _ in a.igp)}
     assert {c[1][a.command] for c in calls if c[0] == case["command_tool"]} <= own
     assert calls[1][1][a.command] == a.bgp_command
     assert not session.pending and not session.plans

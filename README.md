@@ -1101,8 +1101,18 @@ shows, in `established`, in a change file and in `expected_down`, a neighbour in
 
 Limits, so that nobody reads more into the words than is there:
 
-- **"Another path" means another link in the topology file**, whatever VRF it is in, not
-  that the IGP uses it, nor that routes for the same destinations arrive over it.
+- **"Another path" means a link the IGP uses, or one with an Established BGP session of
+  its own.** Holddown reads each router's OSPF and IS-IS adjacencies at the dry run (`show
+  ospf neighbor` and `show isis adjacency` on Junos and IOS XR, `show ip ospf neighbor` and
+  `show isis neighbors` on IOS, IOS XE and EOS, the state tree on SR Linux). A link of the
+  topology that neither carries is not a path round anything, and the approver is told so;
+  a link the IGP has an adjacency over that the file does not list is counted, named as
+  "seen by the IGP". On a router that runs no IGP, or whose adjacencies could not be read,
+  every link in the file counts. A path is a path whatever VRF it is in, and that routes
+  for the same destinations arrive over it is not checked. An IGP neighbour is placed by
+  its system ID (a router's name in the topology) or its router ID (a loopback there).
+- **An IGP adjacency that was up at the dry run and is down before the commit** asks for
+  the approval again (`state-changed`), as a BGP session or an interface does.
 - **A neighbour in a VRF the topology does not give its router** is "impact not
   determined", and its session is not read (except on SR Linux, which shows them all): a
   change to it is not held to anything.
@@ -1110,12 +1120,41 @@ Limits, so that nobody reads more into the words than is there:
   bare addresses, so a neighbour in a VRF is also seen there as if it were in the default.
   Where a VRF peer has the same address as a default one, the default's state may be
   read wrong.
-- **An iBGP or multihop session that flaps is "impact not determined"** unless the change
-  also cuts its two routers off: which routes it carries is not modelled.
-- **A whole BGP group is "impact not determined"**: the topology does not list a group's
-  sessions.
+- **An iBGP or multihop session that flaps while its routers still reach each other** is
+  judged by the routes it brings. At the dry run Holddown reads the prefixes the router
+  has received from that neighbour and from each of its other Established neighbours in
+  the same VRF (`show route receive-protocol bgp` on Junos, `show ip bgp neighbors ADDR
+  routes` on IOS, IOS XE and EOS, `show bgp neighbor ADDR routes` on IOS XR,
+  `received-routes` on SR Linux); at most 16 neighbours and 2000 prefixes each. How many
+  each neighbour sent is read first, from the BGP summary: where one sent more than 2000
+  (a full table), no routes are fetched, and the approver is shown the counts with
+  "impact not determined". Every
+  prefix also sent by a session that stays up: "disruptive, with a redundant path". Some
+  sent over this one alone: "service impacting", with the prefixes named, though a less
+  specific route (a default) may still cover them. Where they cannot be read: "impact not
+  determined".
+- **A whole BGP group is judged by its members**, read from the router at the dry run
+  (`show bgp group NAME` on Junos, `show ip bgp peer-group NAME` on IOS, IOS XE and EOS,
+  `show running-config router bgp` on IOS XR, the state tree on SR Linux); BGP as a whole
+  by every session the router showed in that VRF. Sessions the change takes down together
+  are judged together: a link that is a path only by one of them is no path round another.
+  Where the members cannot be read, the group is "impact not determined".
+- **Static routes, the IGP and routing policy** are placed where the diff allows. A static
+  route added towards a next hop on a link of the topology has no impact; one removed has
+  none where the router was not using it (its route to the prefix, read at the dry run,
+  goes another way) and is "impact not determined" where it was. An interface taken out of
+  the IGP, made passive, or given other authentication, area or network type is judged as
+  that link going down; a metric changed is "disruptive, with a redundant path": traffic
+  moves, nothing is cut; the IGP removed as a whole takes every adjacency the router
+  showed. A routing policy, prefix list or route map that nothing in the running
+  configuration uses has no impact; one that something uses is "impact not determined",
+  with what uses it: what it lets through is not worked out. IGP settings that are not on
+  one interface (reference bandwidth, an area as a whole) stay "impact not determined".
 - **A router or link missing from the topology** is "impact not determined", not "no
-  impact": keep the file up to date with the network.
+  impact": keep the file up to date with the network. An interface missing from it is
+  judged by its IGP adjacency where it has one (the link is "seen by the IGP"), has no
+  impact where it is down now, and is said to be an edge port, whose hosts or customers
+  are not in the topology, where it is up with no adjacency.
 
 ## Reference deployment: agent separate from the Holddown bastion
 

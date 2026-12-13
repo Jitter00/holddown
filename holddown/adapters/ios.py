@@ -4,7 +4,18 @@ import ipaddress
 import re
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, cisco_route, expectations, ospf_neighbors
+from . import (
+    ADDRESS,
+    Platform,
+    Server,
+    cisco_route,
+    expectations,
+    group_members,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+    received_prefixes,
+)
 
 
 def kw(word, least):
@@ -287,7 +298,10 @@ def effects(diff, mgmt=None):
         if NEGATION.match(parts[-1]):
             sign, parts[-1] = ("-" if sign == "+" else "+"), NEGATION.sub("", parts[-1])
         parts = [NEGATION.sub("", part) for part in parts]
-        found += _line_effects(sign, parts, named)
+        line_found = _line_effects(sign, parts, named)
+        statement = " / ".join(parts)
+        finding = _classify(statement) or ""
+        found += fx.placed(line_found, sign, finding, statement)
     return fx.settle(found)
 
 
@@ -300,6 +314,18 @@ def bgp_states(text):
         if len(fields) > 8 and ADDRESS.match(fields[0]):
             states[fields[0]] = bool(re.fullmatch(r"\d+[!*]?", fields[-1]))
     return states
+
+
+def bgp_counts(text):
+    """{neighbour: prefixes received} from the same summary as bgp_states: the last
+    column, for the sessions that are up."""
+    counts = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 8 and ADDRESS.match(fields[0]) and (
+                m := re.fullmatch(r"(\d+)[!*]?", fields[-1])):
+            counts[fields[0]] = int(m.group(1))
+    return counts
 
 
 def interfaces(text):
@@ -342,6 +368,8 @@ def route_command(prefix):
 
 
 ROUTE = (route_command, cisco_route)
+
+IGP = (("show ip ospf neighbor", ospf_adjacencies), ("show isis neighbors", isis_adjacencies))
 
 BASELINE = {"interfaces": ("show ip interface brief", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
@@ -390,15 +418,28 @@ SERVER = Server(
     platforms={"ios": "ios"},
 )
 
+def received(address, vrf=""):
+    return (f"show ip bgp vpnv4 vrf {vrf} neighbors {address} routes" if vrf
+            else f"show ip bgp neighbors {address} routes")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     name="ios",
     dry_run_ok="Dry run: changes worked out",
     bgp_command="show ip bgp summary",
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
+    igp=IGP,
+    bgp_received=BGP_RECEIVED,
+    running="show running-config",
+    bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: (f"show ip bgp vpnv4 vrf {vrf} summary" if vrf
+                             else "show ip bgp summary"), bgp_counts),
     bgp_expect=bgp_expect,
     findings=findings,
     effects=effects,

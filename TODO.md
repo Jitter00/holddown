@@ -344,7 +344,19 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       addresses, sites.
 - [x] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux). Dry-run on
       every lab on 2026-12-13.
-- [ ] The routers' own IGP neighbours next to the file, so that "another path" means one
-      the IGP uses.
+- [x] The routers' own IGP neighbours next to the file, so that "another path" means one
+      the IGP uses. Done 2026-12-13: OSPF and IS-IS adjacencies by interface, links the
+      file does not list added. The IS-IS parsers were tested on captured output only: no
+      lab runs IS-IS.
+- [ ] Run the impact reads of 2026-12-13 end to end through a dry run on a lab with an
+      IGP (no lab runs OSPF or IS-IS yet): IGP links, a group shut, a static route
+      removed, a policy edited, an iBGP session reset. The show commands and parsers were
+      checked by hand on vSRX, cEOS and SR Linux; IOS, IOS XE and IOS XR only on captured
+      output.
+- [ ] A verdict for an iBGP session that carries a full table: compare counts (how many
+      prefixes come in over this session alone) instead of the prefixes one by one, which
+      stops at 2000 a neighbour.
+- [ ] A routing policy that something uses is still "impact not determined": work out
+      which received or sent prefixes it changes (Junos `test policy`).
 - [x] Use the state read at the request (first item of "Gaps in the proxy"): what is
       already down, and whether a redundant path is up.

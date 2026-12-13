@@ -3,7 +3,7 @@ import json
 import re
 
 from .. import effects as fx
-from . import Platform, Server, expectations
+from . import Platform, Server, expectations, igp_key, received_prefixes
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -165,8 +165,8 @@ def effects(diff, mgmt=None):
         if not path or verb not in ("insert", "delete", "set"):
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
-        found += _place("-" if verb == "delete" else "+", path,
-                        findings(line, mgmt)[0])
+        sign, finding = "-" if verb == "delete" else "+", findings(line, mgmt)[0]
+        found += fx.placed(_place(sign, path, finding), sign, finding, path)
     return fx.settle(found)
 
 
@@ -183,6 +183,22 @@ def bgp_states(text):
             key = fx.peer_key(neighbor["peer-address"], instance.get("name") or "")
             states[key] = neighbor.get("session-state") == "established"
     return states
+
+
+def bgp_counts(text):
+    """{neighbour: prefixes received} from the state tree, every address family added
+    up; a neighbour outside the default instance is named with it."""
+    instances = _state(text, "network-instance")
+    if instances is None:
+        return None
+    counts = {}
+    for instance in instances:
+        for neighbor in ((instance.get("protocols") or {}).get("bgp") or {}).get(
+                "neighbor") or ():
+            key = fx.peer_key(neighbor.get("peer-address", ""), instance.get("name") or "")
+            counts[key] = sum(int(family.get("received-routes") or 0)
+                              for family in neighbor.get("afi-safi") or ())
+    return counts
 
 
 def _state(text, top):
@@ -236,6 +252,57 @@ def ospf(text):
                 walk(child)
     walk(json.loads(text))
     return states
+
+
+def igp(text):
+    """{"interface neighbour": adjacent} from the OSPF or IS-IS state tree: an OSPF
+    neighbour by its router ID, an IS-IS adjacency by its neighbour's system ID, each
+    under the interface it was found on. A router without the protocol answers with an
+    empty tree."""
+    if _state(text, "network-instance") is None:
+        return None
+    states = {}
+
+    def walk(node, interface=""):
+        if isinstance(node, dict):
+            interface = str(node.get("interface-name") or interface)
+            if "adjacency-state" in node:
+                neighbour = node.get("router-id") or node.get("neighbor-system-id")
+                if neighbour and interface:
+                    states[igp_key(interface, neighbour)] = str(
+                        node["adjacency-state"]).lower() in ("full", "two-way", "2-way", "up")
+            for child in node.values():
+                walk(child, interface)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child, interface)
+    walk(json.loads(text))
+    return states
+
+
+def group_members(text, group, vrf=""):
+    """The neighbours of a group in one network instance, from the state tree."""
+    instances = _state(text, "network-instance")
+    if instances is None:
+        return None
+    found = []
+    for instance in instances:
+        if instance.get("name") != (vrf or "default"):
+            continue
+        for neighbour in ((instance.get("protocols") or {}).get("bgp") or {}).get(
+                "neighbor") or ():
+            if neighbour.get("peer-group") == group and neighbour.get("peer-address"):
+                found.append(str(neighbour["peer-address"]))
+    return found
+
+
+BGP_GROUP = (lambda group, vrf: "info from state / network-instance * protocols bgp "
+             "neighbor * peer-group | as json", group_members)
+
+IGP = (("info from state / network-instance * protocols ospf instance * area * "
+        "interface * neighbor * adjacency-state | as json", igp),
+       # The adjacency list's keys take no wildcard: the whole IS-IS tree is read.
+       ("info from state / network-instance * protocols isis | as json", igp))
 
 
 def ping(address, source=""):
@@ -317,6 +384,13 @@ SERVER = Server(
     platforms={"srlinux": "srlinux"},
 )
 
+def received(address, vrf=""):
+    return (f"show network-instance {vrf or 'default'} protocols bgp neighbor {address} "
+            f"received-routes ipv4")
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     name="srlinux",
     dry_run_ok="Dry run: commit validate passed",
@@ -327,7 +401,13 @@ PLATFORM = Platform(
     bgp_command=("info from state / network-instance * protocols bgp neighbor * "
                  "session-state | as json"),
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "info from state / network-instance * protocols bgp neighbor * "
+                            "afi-safi * received-routes | as json", bgp_counts),
     baseline=BASELINE,
+    igp=IGP,
+    bgp_received=BGP_RECEIVED,
+    running="info flat from running /",
+    bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
     route_hops=False,

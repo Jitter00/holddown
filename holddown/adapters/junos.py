@@ -2,7 +2,16 @@
 import re
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations, ospf_neighbors
+from . import (
+    ADDRESS,
+    Platform,
+    Server,
+    expectations,
+    isis_adjacencies,
+    ospf_adjacencies,
+    ospf_neighbors,
+    received_prefixes,
+)
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
 # Lockout is everything that decides who can reach and log in to the router: the management
@@ -201,6 +210,15 @@ def statement_effects(sign, statement, block, finding):
     as a whole. Also used by junos_netconf, whose change list is turned into statements."""
     if statement == "protocols" and block:
         return [fx.Effect(fx.GROUP_DOWN if sign == "-" else fx.ROUTING, "")]
+    if finding.startswith("routing"):
+        placed = fx.routing_effect(sign, finding, statement)
+        if block:
+            # A block is judged by what is inside it, except an interface of the IGP or
+            # the IGP itself, added or removed as a whole.
+            return ([placed] if placed and placed.kind == fx.IGP_LINK
+                    and placed.what in (fx.IGP_ADDED, fx.IGP_REMOVED) else [])
+        if placed:
+            return [placed]
     if finding == "bgp":
         effect = _bgp_effect(sign, statement, block)
     elif block:
@@ -269,6 +287,28 @@ def bgp_states(text):
     return states
 
 
+COUNTS = re.compile(r"^\d+/(\d+)/\d+/\d+$")
+
+
+def bgp_counts(text):
+    """{neighbour: prefixes received} from `show bgp summary`: a session that is up gives
+    active/received/accepted/damped per table, on its own line or on lines below it
+    (`inet.0: 1/1/1/0`); the tables are added up."""
+    counts, peer = {}, None
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) > 6 and ADDRESS.match(fields[0]):
+            peer = fields[0]
+            if any(field in DOWN for field in fields[1:]):
+                peer = None
+                continue
+            counts[peer] = sum(int(m.group(1)) for f in fields if (m := COUNTS.match(f)))
+        elif peer and len(fields) == 2 and fields[0].endswith(":") and (
+                m := COUNTS.match(fields[1])):
+            counts[peer] += int(m.group(1))
+    return counts
+
+
 def interfaces(text):
     """{interface: up} from `show interfaces terse`: admin and link both up. Units are
     listed under their own names (ge-0/0/0.0)."""
@@ -303,6 +343,23 @@ def ping(address, source=""):
 
 
 ROUTE = (lambda prefix: f"show route {prefix} exact active-path", route)
+
+def group_members(text, group, vrf=""):
+    """The neighbours of a group from `show bgp group NAME`: the lines that hold an
+    address alone, with its port where the session is up; None when the output is not a
+    group's."""
+    if "Group Type" not in text:
+        return None
+    return list(dict.fromkeys(
+        found.group(1) for found in re.finditer(r"^\s*([0-9A-Fa-f.:]+?)(?:\+\d+)?\s*$",
+                                                text, re.M)
+        if ADDRESS.match(found.group(1)) and any(c.isdigit() for c in found.group(1))))
+
+
+BGP_GROUP = (lambda group, vrf: f"show bgp group {group}"
+             + (f" instance {vrf}" if vrf else ""), group_members)
+
+IGP = (("show ospf neighbor", ospf_adjacencies), ("show isis adjacency", isis_adjacencies))
 
 BASELINE = {"interfaces": ("show interfaces terse", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
@@ -354,6 +411,13 @@ SERVER = Server(
 # What the last commit changed: the configuration before it against the one it made.
 WITNESS = "show system rollback compare 1 0"
 
+def received(address, vrf=""):
+    return (f"show route receive-protocol bgp {address}"
+            + (f" table {vrf}.inet.0" if vrf else ""))
+
+
+BGP_RECEIVED = (received, received_prefixes)
+
 PLATFORM = Platform(
     effects=effects,
     name="junos",
@@ -365,8 +429,14 @@ PLATFORM = Platform(
     bgp_command="show bgp summary",
     bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=bgp_states,
+    bgp_counts=(lambda vrf: "show bgp summary" + (f" instance {vrf}" if vrf else ""),
+                bgp_counts),
     bgp_expect=bgp_expect,
     baseline=BASELINE,
+    igp=IGP,
+    bgp_received=BGP_RECEIVED,
+    running="show configuration | display set",
+    bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
     findings=findings,

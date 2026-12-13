@@ -218,8 +218,13 @@ PLATFORM = dataclasses.replace(
     bgp_command="show bgp summary",
     bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=junos.bgp_states,
+    bgp_counts=junos.PLATFORM.bgp_counts,
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,
+    igp=junos.IGP,
+    bgp_received=junos.BGP_RECEIVED,
+    running="show configuration | display set",
+    bgp_group=junos.BGP_GROUP,
     ping=junos.ping,
     route=junos.ROUTE,
     # Over NETCONF the router drops most pipe stages without a word, so the server takes

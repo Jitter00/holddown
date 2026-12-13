@@ -106,6 +106,28 @@ class Platform:
     # {OSPF neighbour: adjacent} or {routing table: active routes}, or None when the
     # output is not what it knows.
     baseline: dict = field(default_factory=dict)
+    # The IGP adjacencies the impact analysis walks, read at the dry run and again before
+    # the commit: (show command, parser) pairs, one per protocol (OSPF, IS-IS), each
+    # parser giving {"interface neighbour": adjacent} (igp_key) or None when it cannot
+    # read the output. Their results are merged.
+    igp: tuple = ()
+    # The members of a BGP group, read at the dry run for a group the change touches as a
+    # whole: (command(group, vrf), parser(text, group, vrf)), the parser giving the
+    # neighbours' addresses, or None when it cannot read the output. None: not read.
+    bgp_group: tuple | None = None
+    # The show command for the running configuration, in a form with one statement a
+    # line where the platform has one, read at the dry run to see where a routing
+    # policy the change touches is used (policy_uses). Only what uses it is kept.
+    running: str = ""
+    # The prefixes a router has received from one BGP neighbour: (command(address, vrf),
+    # parser), the parser giving [prefix] or None when it cannot read the output. Read at
+    # the dry run for the sessions a change takes down or resets, and for the router's
+    # other Established ones, to see which routes have another path.
+    bgp_received: tuple | None = None
+    # How many prefixes each neighbour has sent, read before bgp_received so that a full
+    # table is never fetched: (command(vrf), parser), vrf "" for the default, the parser
+    # giving {neighbour: prefixes received} for the sessions that are up, or None.
+    bgp_counts: tuple | None = None
     # Two checks the proxy can run from a router. `ping` gives the command that pings an
     # address, from a source address where one is given; its output is read by
     # ping_answered(). `route` is (the command that shows one IPv4 prefix, a parser of its
@@ -236,6 +258,164 @@ def ospf_neighbors(text):
         peer = fields[-2] if V4.match(fields[-2]) else fields[0]
         states[peer] = any(f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
     return states
+
+
+def igp_key(interface, neighbour):
+    """How one IGP adjacency is named in what a router shows: its interface and the
+    neighbour's router ID or system ID, one word each."""
+    return f"{interface} {neighbour}"
+
+
+def ospf_adjacencies(text):
+    """{"interface neighbour": adjacent} from the OSPF neighbour table of Junos, IOS,
+    IOS XE, IOS XR or EOS, the neighbour named by its router ID. Junos gives address,
+    interface, state, ID; the others ID first and the interface last."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or not V4.match(fields[0]):
+            continue
+        if V4.match(fields[3]) and not V4.match(fields[1]):      # Junos
+            interface, neighbour = fields[1], fields[3]
+        else:
+            interface, neighbour = fields[-1], fields[0]
+        states[igp_key(interface, neighbour)] = any(
+            f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
+    return states
+
+
+ISIS_STATE = {"up": True, "init": False, "initializing": False, "down": False,
+              "failed": False}
+# An interface's name in a neighbour table, told apart from a host name (`xr2`) by how
+# the vendors name their ports, long or short.
+INTERFACE_NAME = re.compile(
+    r"^(?:(?:ge|xe|et|mge|fe)-\d|ae\d|ethernet-\d|(?:Ethernet|Et|GigabitEthernet|Gi|"
+    r"TenGigE?|TenGigabitEthernet|Te|FastEthernet|Fa|HundredGigE?|Hu|FortyGigE?|Fo|"
+    r"TwentyFiveGigE?|Twe|Port-[Cc]hannel|Po|Bundle-Ether|BE|Vlan|Tunnel|Tu|Serial|Se|"
+    r"irb|reth)\d)[\w/.:-]*$")
+ISIS_LEVEL = re.compile(r"^L(?:1|2|1L2)$", re.I)
+
+
+def isis_adjacencies(text):
+    """{"interface neighbour": adjacent} from `show isis adjacency` (Junos, IOS XR) or
+    `show isis neighbors` (IOS, IOS XE, EOS), the neighbour named by its system ID (its
+    host name where the router knows it). A line has a state (Up, Init, Down) and an
+    interface; the system ID is the word just before the interface, or after it where
+    the interface comes first (Junos). A router without IS-IS has no such lines."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        state = next((ISIS_STATE[f.lower()] for f in fields if f.lower() in ISIS_STATE), None)
+        if state is None or len(fields) < 4:
+            continue
+        at = next((i for i, f in enumerate(fields)
+                   if INTERFACE_NAME.match(f) and not ISIS_LEVEL.match(f)), None)
+        if at is None:
+            continue
+        if at == 0:
+            neighbour = fields[1]
+        else:
+            before = [f for f in fields[:at] if not ISIS_LEVEL.match(f)]
+            if not before:
+                continue
+            neighbour = before[-1]
+        states[igp_key(fields[at], neighbour)] = state
+    return states
+
+
+# A BGP group's name goes into a show command: one word of these characters.
+GROUP_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+
+def _addresses(words):
+    return [w.strip(",;") for w in words if ADDRESS.match(w.strip(",;")) and
+            any(c.isdigit() for c in w)]
+
+
+def group_members(text, group, vrf=""):
+    """The neighbours a router lists under "members" for a peer group (IOS, IOS XE,
+    `show ip bgp peer-group NAME`; EOS, the same, with a line per VRF): [address], or
+    None when the output is not a peer group's. On EOS only the members in this VRF."""
+    if "peer-group is" not in text:
+        return None
+    found, inside, here = [], False, "default"
+    for line in text.splitlines():
+        if "members" in line.lower():
+            inside = True
+            continue
+        if not inside:
+            continue
+        stripped = line.strip()
+        if stripped.upper().startswith("VRF ") and stripped.endswith(":"):
+            here = stripped[4:-1].strip()
+            continue
+        words = _addresses(stripped.split())
+        if not words:
+            if stripped:
+                inside = False
+            continue
+        if here == (vrf or "default"):
+            found += words
+    return list(dict.fromkeys(found))
+
+
+# Where a policy, prefix list or route map is made: the line names it after one of these.
+_DEFINES = (r"(?:set\s+)?(?:/\s+)?(?:policy-options\s+|routing-policy\s+(?:policy-definitions\s+)?|"
+            r"ip\s+|ipv6\s+)?(?:policy-statement|prefix-list|community|as-path|route-map|"
+            r"route-policy|prefix-set|community-set|as-path-set|policy|policy-definition|"
+            r"community-list)(?:\s+(?:standard|expanded))?")
+
+
+def policy_uses(text, name):
+    """What uses a routing policy, from the running configuration: a sorted list of
+    "BGP", "IGP", "a routing instance", "routes" and "other", one each; empty when only
+    its own definition names it. Indented lines under a definition (a route map's
+    body) count as part of it on IOS, IOS XE and EOS, but not on IOS XR, where a
+    route-policy names others inside it."""
+    word = re.compile(rf"(?<![\w.:-]){re.escape(name)}(?![\w.:-])")
+    defines = re.compile(rf"^\s*{_DEFINES}\s+{re.escape(name)}(?![\w.:-])")
+    uses, inside = set(), False
+    for line in text.splitlines():
+        if not line.strip() or line.strip() in ("!", "exit", "end-policy", "end-set"):
+            inside = False if not line.startswith((" ", "\t")) else inside
+            continue
+        top = not line.startswith((" ", "\t"))
+        if defines.match(line):
+            inside = top and line.lstrip().startswith(("route-map", "ip ", "ipv6 "))
+            continue
+        if top:
+            inside = False
+        elif inside:
+            continue
+        if not word.search(line):
+            continue
+        low = line.lower()
+        uses.add("BGP" if "bgp" in low or "neighbor" in low else
+                 "IGP" if any(p in low for p in ("ospf", "isis", "rip", "eigrp")) else
+                 "a routing instance" if "routing-instance" in low or "vrf" in low else
+                 "routes" if any(p in low for p in ("static", "route", "policy", "redistribute",
+                                                    "import", "export")) else "other")
+    return sorted(uses)
+
+
+RECEIVED = re.compile(r"^[\s|*>ibdhrsSuwx=?]*?(\d{1,3}(?:\.\d{1,3}){3}/\d{1,2})\s")
+MOST_RECEIVED = 2000
+
+
+def received_prefixes(text):
+    """[prefix] from a table of the routes a neighbour sent (`show route receive-protocol
+    bgp` on Junos, `show ip bgp neighbors ADDR routes` on IOS, IOS XE and EOS, `show bgp
+    neighbor ADDR routes` on IOS XR, `received-routes` on SR Linux): every line that
+    starts, after its status codes, with a prefix. None when the output is not a table
+    (an error, or more than MOST_RECEIVED prefixes, which are not compared one by one)."""
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if first.startswith(("%", "error", "Error")):
+        return None
+    found = list(dict.fromkeys(m.group(1) for line in text.splitlines()
+                               if (m := RECEIVED.match(line))))
+    if not found and not re.search(r"Network|Prefix|prefix|inet\.0|Total", text):
+        return None
+    return found if len(found) <= MOST_RECEIVED else None
 
 
 PREFIX = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")
