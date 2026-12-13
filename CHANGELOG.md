@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/Jitter00/holddown/compare/v0.31.0...v0.32.0) (2026-12-13)
+
+
+### Features
+
+* impact analysis on every platform, and the routers' state at the dry run ([#71](https://github.com/Jitter00/holddown/issues/71)) ([241246e](https://github.com/Jitter00/holddown/commit/241246eae1340e98504e7de43d40c03a63bb532e))
+
 ## [0.31.0](https://github.com/Jitter00/holddown/compare/v0.30.0...v0.31.0) (2026-12-13)
 
 
