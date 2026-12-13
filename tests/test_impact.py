@@ -1,0 +1,149 @@
+from holddown import effects as fx
+from holddown import impact as im
+from holddown import topology as tp
+from holddown.adapters import junos
+
+E = fx.Effect
+DEVICES = {
+    "ams1": {"site": "ams", "loopbacks": ["192.0.2.1"],
+             "interfaces": {"ge-0/0/0": ["10.0.1.1/30"], "ge-0/0/1": ["10.0.3.2/30"]}},
+    "lon1": {"site": "lon", "loopbacks": ["192.0.2.2"],
+             "interfaces": {"ge-0/0/0": ["10.0.1.2/30"], "ge-0/0/1": ["10.0.2.1/30"]}},
+    "par1": {"site": "par", "loopbacks": ["192.0.2.3"],
+             "interfaces": {"ge-0/0/0": ["10.0.2.2/30"], "ge-0/0/1": ["10.0.3.1/30"]}},
+}
+AMS_LON = {"a": "ams1:ge-0/0/0", "b": "lon1:ge-0/0/0", "circuit": "AMS-LON-01"}
+TRIANGLE = tp.parse({"devices": DEVICES, "links": [
+    AMS_LON, {"a": "lon1:ge-0/0/1", "b": "par1:ge-0/0/0"},
+    {"a": "par1:ge-0/0/1", "b": "ams1:ge-0/0/1"}]})
+SINGLE = tp.parse({"devices": DEVICES, "links": [AMS_LON]})
+MD5 = (E(fx.SESSION_RESET, "10.0.1.2", "authentication-key"),)
+
+
+def test_ntp_and_snmp_on_two_routers():
+    quiet = (E(fx.NONE, "snmp"), E(fx.NONE, "time"))
+    impact = im.analyse(SINGLE, [("lon1", quiet), ("ams1", quiet)])
+    assert impact.verdict == im.NONE
+    assert impact.lines == ("NTP on lon1, ams1; SNMP on lon1, ams1: no forwarding impact.",)
+
+
+def test_md5_on_a_single_circuit_is_service_impacting():
+    impact = im.analyse(SINGLE, [("ams1", MD5)])
+    assert impact.verdict == im.SERVICE
+    assert impact.lines == (
+        "BGP session ams1–lon1 over AMS-LON-01 (ams1:ge-0/0/0–lon1:ge-0/0/0) will flap "
+        "(authentication-key changed). No redundant path: ams–lon lose connectivity while "
+        "it is down.",)
+
+
+def test_md5_with_a_redundant_path():
+    impact = im.analyse(TRIANGLE, [("ams1", MD5)])
+    assert impact.verdict == im.REDUNDANT
+    assert impact.lines[0].endswith("Traffic has another path.")
+
+
+def test_works_from_a_diff():
+    diff = ('[edit protocols bgp group EBGP neighbor 10.0.1.2]\n'
+            '+      authentication-key "$9$abc"; ## SECRET-DATA\n')
+    impact = im.analyse(SINGLE, [("ams1", junos.effects(diff))])
+    assert impact.verdict == im.SERVICE and "$9$" not in " ".join(impact.lines)
+
+
+def test_link_down():
+    down = (E(fx.LINK_DOWN, "ge-0/0/0.0"),)
+    assert im.analyse(TRIANGLE, [("ams1", down)]).verdict == im.REDUNDANT
+    impact = im.analyse(SINGLE, [("ams1", down)])
+    assert impact.verdict == im.SERVICE and "AMS-LON-01" in impact.lines[0]
+
+
+def test_ibgp_over_loopbacks():
+    reset = (E(fx.SESSION_RESET, "192.0.2.2", "authentication-key"),)
+    assert im.analyse(TRIANGLE, [("ams1", reset)]).verdict == im.UNKNOWN
+    both = reset + (E(fx.LINK_DOWN, "ge-0/0/0"), E(fx.LINK_DOWN, "ge-0/0/1"))
+    impact = im.analyse(TRIANGLE, [("ams1", both)])
+    assert impact.verdict == im.SERVICE
+    assert any("no longer reach each other" in line for line in impact.lines)
+
+
+def test_readdressing():
+    removed = (E(fx.LINK_DISRUPTED, "ge-0/0/0.0", fx.ADDRESS_REMOVED),
+               E(fx.LINK_DISRUPTED, "ge-0/0/0.0", fx.ADDRESS_ADDED))
+    one_end = im.analyse(SINGLE, [("ams1", removed)])
+    assert one_end.verdict == im.SERVICE
+    assert "readdressed on ams1 only" in one_end.lines[0]
+    both = im.analyse(TRIANGLE, [("ams1", removed), ("lon1", removed)])
+    assert both.verdict == im.REDUNDANT
+    assert "Both ends" in both.lines[0]
+    added = (E(fx.LINK_DISRUPTED, "ge-0/0/0.0", fx.ADDRESS_ADDED),)
+    assert im.analyse(SINGLE, [("ams1", added)]).verdict == im.NONE
+
+
+def test_mtu_may_disrupt():
+    impact = im.analyse(SINGLE, [("ams1", (E(fx.LINK_DISRUPTED, "ge-0/0/0", "mtu"),))])
+    assert impact.verdict == im.SERVICE and "may disrupt" in impact.lines[0]
+
+
+def test_what_cannot_be_placed_is_unknown():
+    assert im.analyse(None, [("ams1", MD5)]).verdict == im.UNKNOWN
+    assert im.analyse(SINGLE, [("ams1", None)]).verdict == im.UNKNOWN
+    assert im.analyse(SINGLE, [("ams1", (E(fx.UNKNOWN, "chassis"),))]).verdict == im.UNKNOWN
+    assert im.analyse(SINGLE, [("ams1", (E(fx.ROUTING, "static"),))]).verdict == im.UNKNOWN
+    # Service impact outranks what is unknown.
+    mixed = im.analyse(SINGLE, [("ams1", MD5 + (E(fx.UNKNOWN, "chassis"),))])
+    assert mixed.verdict == im.SERVICE
+
+
+def test_a_policy_loads_its_topology_and_the_proxy_uses_it(tmp_path):
+    from pathlib import Path
+
+    import yaml
+
+    from holddown import policy as pol
+    from holddown import proxy
+
+    raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+    (tmp_path / "topology.yaml").write_text(yaml.safe_dump({
+        "devices": {"vsrx1": {"site": "ams", "interfaces": {"ge-0/0/0": ["10.0.1.1/30"]}},
+                    "vsrx2": {"site": "lon", "interfaces": {"ge-0/0/0": ["10.0.1.2/30"]}}},
+        "links": [{"a": "vsrx1:ge-0/0/0", "b": "vsrx2:ge-0/0/0", "circuit": "AMS-LON-01"}]}))
+    raw["topology"] = {"file": "topology.yaml"}
+    (tmp_path / "policy.yaml").write_text(yaml.safe_dump(raw))
+    policy = pol.load(tmp_path / "policy.yaml")
+    diff = ('[edit protocols bgp group EBGP neighbor 10.0.1.2]\n'
+            '+      authentication-key "$9$abc"; ## SECRET-DATA\n')
+    found = proxy.impact_of(policy, [("vsrx1", diff)])
+    assert found["verdict"] == im.SERVICE and "AMS-LON-01" in found["lines"][0]
+    without = pol.load(Path(__file__).with_name("policy.yaml"))
+    assert proxy.impact_of(without, [("vsrx1", diff)])["verdict"] == im.UNKNOWN
+
+
+def test_the_approver_signs_the_analysis_and_sees_it():
+    from holddown import cli, signing
+
+    analysis = im.analyse(SINGLE, [("ams1", MD5)]).record()
+    base = ("h", "n", "approved", "ams1", "diff")
+    assert signing.message(*base, impact=analysis) != signing.message(*base)
+    other = {**analysis, "verdict": im.REDUNDANT}
+    assert signing.message(*base, impact=analysis) != signing.message(*base, impact=other)
+    record = {"id": "r1", "hash": "h" * 64, "status": "pending", "router": "ams1",
+              "label": "production", "findings": ["bgp"], "impact": analysis,
+              "diff": "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n"
+                      "+      authentication-key \"REDACTED\";"}
+    labels = {label: (value, more) for label, value, more in cli.fields(record)[0]}
+    assert labels["Holddown impact analysis"] == (im.HEADLINE[im.SERVICE],
+                                                 analysis["lines"])
+    assert "Configuration touched" in labels
+
+
+def test_both_ends_of_one_session_are_said_once():
+    other_end = (E(fx.SESSION_RESET, "10.0.1.1", "authentication-key"),)
+    impact = im.analyse(SINGLE, [("ams1", MD5), ("lon1", other_end)])
+    assert len(impact.lines) == 1
+    assert "(authentication-key changed on both ends)" in impact.lines[0]
+
+
+def test_a_removed_shutdown_is_not_a_new_session():
+    diff = "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n-      shutdown;\n"
+    impact = im.analyse(SINGLE, [("ams1", junos.effects(diff))])
+    assert impact.lines == ("ams1: BGP session with 10.0.1.2 is started again "
+                            "(shutdown removed).",)

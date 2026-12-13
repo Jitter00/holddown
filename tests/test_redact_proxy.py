@@ -301,7 +301,7 @@ def test_a_change_of_a_secret_is_judged_as_it_is_and_shown_without_it(name, tmp_
     assert clean(cli.described(record), name) and MARK in cli.described(record)
     # The approver signs what they were shown, and that is the approval the proxy takes.
     msg = signing.message(record["hash"], record["nonce"], "approved", record["router"],
-                          record["diff"])
+                          record["diff"], impact=record["impact"])
     record.update(status="approved", signature=signing.sign(alice, msg))
     st.write_approval(record["id"], record)
     session, results = through(policy, router, [(policy.commit, timed)], session)

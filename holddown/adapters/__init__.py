@@ -117,6 +117,10 @@ class Platform:
     witness_command: str = ""
     witness_findings: Callable[..., tuple] | None = None
     witness_exact: bool = False
+    # What a diff does to the network, for the impact analysis: effects(diff, mgmt) gives
+    # holddown.effects.Effect values. None: every change of this platform is of unknown
+    # impact.
+    effects: Callable[..., tuple] | None = None
 
 
 @dataclass(frozen=True)

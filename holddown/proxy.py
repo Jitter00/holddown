@@ -19,7 +19,7 @@ from mcp.client.stdio import stdio_client
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from . import adapters, events, filters, notify, redact, signing, slack, witness
+from . import adapters, events, filters, impact, notify, redact, signing, slack, witness
 from . import policy as pol
 from . import state as st
 
@@ -80,7 +80,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             msg = signing.message(digest, request.nonce, status, plan.router,
                                   policy.redact.text(plan.diff),
                                   alone, plan.reason, plan.evidence, plan.note,
-                                  plan.summary, plan.affected, plan.expected, behalf)
+                                  plan.summary, plan.affected, plan.expected, behalf,
+                                  impact=plan.impact or None)
             # An answer given in Slack is signed by the Slack service in an approver's
             # name: from here on it is that approver's answer, or nobody's.
             signer = slack.answered_by(policy.slack, signing.verify(
@@ -138,6 +139,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"summary": plan.summary} if plan.summary else {}),
             **({"affected": plan.affected} if plan.affected else {}),
             **({"expected_down": plan.expected} if plan.expected else {}),
+            **({"impact": plan.impact} if plan.impact else {}),
             **({"change": change} if change else {}),
             **({"change_set": members} if members else {})})
         session.notices.append(st.audit(
@@ -167,7 +169,9 @@ def _set_gate(verdict, session, policy, timer):
                     change_set.findings, change_set.text("config_text"),
                     reason=change_set.reason, evidence=change_set.evidence,
                     note=change_set.note, summary=change_set.summary,
-                    affected=change_set.affected, expected=change_set.expected)
+                    affected=change_set.affected, expected=change_set.expected,
+                    impact=impact_of(policy, [(m["router"], m["diff"])
+                                              for m in change_set.members]))
     on_file = pol.read_change(policy, change_set.change)[0] if change_set.change else None
     request = ({"name": change_set.change, "summary": (on_file or {}).get("summary", "")}
                if change_set.change else None)
@@ -175,6 +179,16 @@ def _set_gate(verdict, session, policy, timer):
                 "findings": list(m["findings"])} for m in change_set.members]
     answer = _approval_gate(verdict, whole, session, policy, timer, members, request)
     return dataclasses.replace(answer, change_set=change_set.hash)
+
+
+def impact_of(policy, changes):
+    """Holddown's impact analysis of [(router, diff)], from the routers' own diffs, in
+    the form an approval record keeps and an approver signs."""
+    found = []
+    for router, diff in changes:
+        a = policy.adapter_for(router)
+        found.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
+    return impact.analyse(policy.topology, found).record()
 
 
 def _in_set(value):
@@ -1709,7 +1723,7 @@ def build(upstream, policy, session, source=None):
                 diff = a.diff_of(text)
                 plan = st.Plan(router, diff, a.findings(diff, policy.mgmt(router)),
                                args.get(a.config, ""), reason=why, evidence=list(proof),
-                               **(brief or {}))
+                               impact=impact_of(policy, [(router, diff)]), **(brief or {}))
                 if (why and alone and policy.reason_validator
                         and verdict.label == "production"):
                     plan.note = await validated(name, [router], verdict.label,
@@ -1718,9 +1732,9 @@ def build(upstream, policy, session, source=None):
                 older = session.plans.get(digest)
                 if older is not None and (
                         older.reason, st.claims(older.evidence), older.summary,
-                        older.affected, older.expected) != (
+                        older.affected, older.expected, older.impact) != (
                             why, st.claims(plan.evidence), plan.summary, plan.affected,
-                            plan.expected):
+                            plan.expected, plan.impact):
                     # An approver of the earlier dry run was shown another reason.
                     session.requests.pop(digest, None)
                 session.plans[digest] = plan

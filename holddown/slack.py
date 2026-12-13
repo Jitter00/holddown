@@ -313,7 +313,8 @@ class Desk:
             record["hash"], record.get("nonce", ""), status, record["router"], record["diff"],
             alone, record.get("reason", ""), record.get("evidence") or (),
             record.get("validator", ""), record.get("summary", ""),
-            record.get("affected") or (), record.get("expected_down") or None, name)
+            record.get("affected") or (), record.get("expected_down") or None, name,
+            impact=record.get("impact") or None)
         try:
             signature = signing.sign(self.config.key, msg)
         except SystemExit as error:

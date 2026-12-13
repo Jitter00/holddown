@@ -11,6 +11,7 @@ The last is a statement that was switched off (`deactivate`).
 """
 import dataclasses
 
+from .. import effects as fx
 from . import expectations, iosxe, junos
 from .iosxe import END, matches, parse_line
 
@@ -123,6 +124,50 @@ def findings(diff, mgmt=None):
     return tuple(sorted(found))
 
 
+def _statement(sign, steps):
+    """A change-list line as the junos adapter reads one: (sign, statement, block). A
+    keyed element's `name` leaf is the element itself; its `inactive` leaf switches it
+    off (-) or on (+). `interfaces interface[ge-0/0/0]` reads `interfaces ge-0/0/0`.
+    Values are left out."""
+    block = False
+    names = [name for name, _ in steps]
+    if names[-1:] == ["inactive"]:
+        sign, steps, block = ("-" if sign == "+" else "+"), steps[:-1], True
+    elif names[-1:] == ["name"] and len(steps) > 1 and steps[-2][1] is not None:
+        steps, block = steps[:-1], True
+    words = []
+    for at, (name, key) in enumerate(steps):
+        if not (at == 1 and steps[0][0] == "interfaces" and name == "interface"):
+            words.append(name)
+        if key is not None:
+            words.append(key)
+    # Only a keyed element, or BGP as a whole, stands for what is inside it: a container
+    # switched off is judged as the statement it names.
+    block = block and (steps[-1][1] is not None or names[:len(steps)] in (
+        ["protocols"], ["protocols", "bgp"]))
+    return sign, " ".join(words), block
+
+
+def effects(diff, mgmt=None):
+    """What each line of the upstream's change list does to the network
+    (holddown.effects), once each, read as the junos adapter reads a statement."""
+    found = []
+    for line in diff.splitlines():
+        if not line.strip():
+            continue
+        parsed = parse_line(line)
+        if parsed is None:
+            found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
+            continue
+        sign, statement, block = _statement(parsed[0], _in_place(parsed[1]))
+        finding = findings(line, mgmt)[0]
+        # Nothing follows a block here: one that is not a session, group or interface as a
+        # whole is judged as a statement.
+        found += (junos.statement_effects(sign, statement, block, finding)
+                  or junos.statement_effects(sign, statement, False, finding))
+    return fx.settle(found)
+
+
 def bgp_expect(diff):
     """What a change does to each BGP neighbour it touches, and whether it takes down
     sessions it does not name: BGP as a whole or a group, removed, shut down or switched
@@ -164,6 +209,7 @@ PLATFORM = dataclasses.replace(
     name="junos",
     comment="comment",
     findings=findings,
+    effects=effects,
     # A 1-minute confirmed commit rolled back 64 seconds after the commit on a lab vSRX;
     # the junos adapter saw up to 109.
     rollback_grace=75,

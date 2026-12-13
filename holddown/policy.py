@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from . import adapters
+from . import adapters, topology
 from . import events as ev
 from . import inventory as inv
 from . import notify as nt
@@ -81,6 +81,7 @@ class Policy:
     events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
+    topology: object = None                    # holddown.topology.Topology, if configured
     notify: nt.Notifier | None = None          # where a person is told of a few events
     slack: sl.Config | None = None             # approvals given in Slack (holddown/slack.py)
     raw: dict = field(default_factory=dict, repr=False)
@@ -772,6 +773,7 @@ def load(path=None):
         bgp_check=prod.get("bgp_check") is not False,
         events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
+        topology=topology.load(raw.get("topology"), path.parent),
         notify=nt.load(raw.get("notify")),
         slack=sl.load(approvals.get("slack"), Path(path).parent),
         raw=raw,
