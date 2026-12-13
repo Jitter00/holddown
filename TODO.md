@@ -338,8 +338,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 ## Impact analysis
 
-- [ ] Findings for the policy from the analysis: `no_redundant_path`, `impact_unknown`, and
+- [x] Findings for the policy from the analysis: `no_redundant_path`, `impact_unknown`, and
       `impact_undeclared` where the agent's `affected` does not name what Holddown found.
+      Done 2026-12-13, each with approve, four_eyes or deny. Not run on a lab yet.
 - [ ] The topology from NetBox and Nautobot: interfaces, cables, circuit terminations, IP
       addresses, sites.
 - [x] Effects for the other platforms (IOS, IOS XE, IOS XR, EOS, SR Linux). Dry-run on

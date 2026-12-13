@@ -306,7 +306,8 @@ class Desk:
         if alone and not (policy.four_eyes and policy.break_glass and own):
             return False, ("Approving alone is for your own agent's request, where the "
                            "policy allows it.")
-        if status == "approved" and policy.four_eyes and own and not alone:
+        if (status == "approved" and (policy.four_eyes or record.get("four_eyes")) and own
+                and not alone):
             return False, (f"This request came from {asked or 'an unnamed'}'s agent and you "
                            f"are {name}. This policy wants a second person to approve.")
         msg = signing.message(

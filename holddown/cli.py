@@ -60,6 +60,13 @@ commands:
 production:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
+  # What the impact analysis makes a change meet: approve (a human approval even for an
+  # allowlisted change), four_eyes (an approver who is not the requester; needs
+  # holddown proxy --user NAME) or deny.
+  # impact:
+  #   no_redundant_path: four_eyes  # service impacting
+  #   impact_unknown: approve        # Holddown cannot tell
+  #   impact_undeclared: deny        # `affected` leaves out what Holddown found
   # any other finding needs `holddown approve`
   # reason: required              # a change says why: a change request on file, or
   #                               # the agent's reason, shown to whoever approves it
@@ -477,7 +484,7 @@ def _resolve(args, status):
                  f"{record['requester']}'s agent, so you are the second person. "
                  f"Approve it without --alone.")
     # Four eyes: said here so the approver knows at once; the proxy enforces it.
-    if (status == "approved" and policy.four_eyes and not alone
+    if (status == "approved" and (policy.four_eyes or record.get("four_eyes")) and not alone
             and pol.same_person(record.get("requester", ""), signer)):
         sys.exit(f"left pending: this request came from {record.get('requester') or 'an unnamed'}"
                  f"{chr(39)}s agent and you sign as {signer}. This policy wants a second "

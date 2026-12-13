@@ -1156,6 +1156,36 @@ Limits, so that nobody reads more into the words than is there:
   impact where it is down now, and is said to be an edge port, whose hosts or customers
   are not in the topology, where it is up with no adjacency.
 
+### Policy rules on the analysis
+
+The analysis can decide what a production change meets, as findings of its own:
+
+- **`no_redundant_path`**: the verdict is "Service impacting: no redundant path".
+- **`impact_unknown`**: the verdict is "Impact not determined".
+- **`impact_undeclared`**: a line of the analysis that says something is lost, or cannot
+  be told, names routers, circuits or addresses of which the agent's `affected` mentions
+  none. An agent is shown the analysis in the answer to its dry run, so it can name them.
+
+Each can be given one action under `production`:
+
+    production:
+      impact:
+        no_redundant_path: four_eyes
+        impact_unknown: approve
+        impact_undeclared: deny
+
+- **`approve`**: a human approval, even for a change whose findings are all in
+  `allow_findings`.
+- **`four_eyes`**: an approval by someone other than the person the agent works for, for
+  this request, whether or not `approvals: four_eyes` is on. The proxy then has to be
+  started with `--user NAME`.
+- **`deny`**: refused. Refused for `impact_undeclared` alone, the agent is told to dry-run
+  again with an `affected` that names what Holddown found.
+
+A finding with no action changes nothing. The same rules hold a change set, judged on the
+analysis of the whole set. The findings are listed with the change's own in the approval
+request and the audit log.
+
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same
