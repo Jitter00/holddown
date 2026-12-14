@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.0](https://github.com/Jitter00/holddown/compare/v0.37.0...v0.38.0) (2026-12-14)
+
+
+### Features
+
+* a shorter approval message, all-at-once change set commits, and safer IOS commits ([#85](https://github.com/Jitter00/holddown/issues/85)) ([ad4cdef](https://github.com/Jitter00/holddown/commit/ad4cdefe94803352a2eafc45598fffc41bfab84c))
+
 ## [0.37.0](https://github.com/Jitter00/holddown/compare/v0.36.0...v0.37.0) (2026-12-13)
 
 
