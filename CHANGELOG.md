@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.42.0](https://github.com/Jitter00/holddown/compare/v0.41.0...v0.42.0) (2026-12-14)
+
+
+### Features
+
+* junos-mcp-server's template tool, as a dry run or a change set ([#95](https://github.com/Jitter00/holddown/issues/95)) ([9465d3c](https://github.com/Jitter00/holddown/commit/9465d3c8cc77bd453d108fc07903a8dc6edbcfee))
+
 ## [0.41.0](https://github.com/Jitter00/holddown/compare/v0.40.0...v0.41.0) (2026-12-14)
 
 
