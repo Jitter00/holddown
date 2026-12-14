@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/Jitter00/holddown/compare/v0.38.1...v0.39.0) (2026-12-14)
+
+
+### Features
+
+* holddown slack --check, a Slack quick start, and the SR Linux lab with Slack ([#89](https://github.com/Jitter00/holddown/issues/89)) ([9408703](https://github.com/Jitter00/holddown/commit/94087038d343527bbac33cde0a72a4b100f8fab8))
+
 ## [0.38.1](https://github.com/Jitter00/holddown/compare/v0.38.0...v0.38.1) (2026-12-14)
 
 
