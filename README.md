@@ -674,8 +674,7 @@ confirm, as before.
 
 - Rolling back before the timer needs a tool for it in the upstream server, named under
   `tools: rollback` (`rollback_commit` by default). `holddown-ios-mcp` and
-  `holddown-srlinux-mcp` have one, and multivendor-netconf-mcp has one in the releases
-  after 0.4.3. Juniper's junos-mcp-server does not: without the tool the check window
+  `holddown-srlinux-mcp` have one, and multivendor-netconf-mcp has one since 0.5.0. Juniper's junos-mcp-server does not: without the tool the check window
   changes nothing, the refusal says so, and the change is left to its timer. The agent
   is never shown the tool.
 - The proxy that made the commit does the looking. If it is gone when the window ends,
@@ -928,7 +927,7 @@ each router its platform:
     upstream:
       server: netconf_mcp
       command: uvx
-      args: [--from, "multivendor-netconf-mcp==0.4.3", multivendor-netconf-mcp, -f, devices.json]
+      args: [--from, "multivendor-netconf-mcp==0.5.1", multivendor-netconf-mcp, -f, devices.json]
     devices:
       edge1: {platform: iosxe, env: production}
       edge2: {platform: junos, env: lab}

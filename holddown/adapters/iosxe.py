@@ -10,7 +10,7 @@ from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neigh
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
 # The upstream of the NETCONF adapters, at the release they were tried with. Holddown reads
 # its replies, so a later release is taken on here, with the tests, and not by itself.
-NETCONF_MCP = "multivendor-netconf-mcp==0.4.3"
+NETCONF_MCP = "multivendor-netconf-mcp==0.5.1"
 
 # The upstream's dry run compares the candidate with the running configuration and prints
 # one line per leaf that differs, as its path in the native model with list keys in brackets:
@@ -390,7 +390,7 @@ SERVER = Server(
         "command": ["execute_command", "execute_command_batch"],
         "commit": "load_and_commit_config",
         "confirm": "confirm_commit",
-        # In multivendor-netconf-mcp after 0.4.3; the proxy uses it where the upstream lists it.
+        # In multivendor-netconf-mcp since 0.5.0; the proxy uses it where the upstream lists it.
         "rollback": "rollback_commit",
     },
     upstream=("uvx", "--from", NETCONF_MCP, "multivendor-netconf-mcp", "-f",
