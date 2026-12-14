@@ -292,6 +292,7 @@ def analyse(topo, changes, state=None):
     an = _Analysis(topo, state)
     topo = an.topo                      # with the links the IGP shows that it does not list
     quiet, management, sessions, disrupted, removed, routing = {}, {}, [], {}, [], []
+    started = []                        # sessions the change adds or starts again
     for router, found in changes:
         if found is None:
             an.say(UNKNOWN, f"{router}: Holddown cannot read what this platform's changes "
@@ -333,9 +334,11 @@ def analyse(topo, changes, state=None):
                 an.say(NONE, f"{router}: BGP sessions {whose} are started again "
                              f"(shutdown removed).")
             elif e.kind == fx.SESSION_UP and e.what == "shutdown":
+                started.append((router, e))
                 an.say(NONE, f"{router}: BGP session with {e.target}{_in_vrf(e)} is started "
                              f"again (shutdown removed).")
             elif e.kind == fx.SESSION_UP:
+                started.append((router, e))
                 an.say(NONE, f"{router}: new BGP session with {e.target}{_in_vrf(e)}.")
             elif e.kind == fx.LINK_UP:
                 an.say(NONE, f"{router}: {e.target} is enabled.")
@@ -393,7 +396,8 @@ def analyse(topo, changes, state=None):
         an.lines.append("No change found.")
     if state:
         an.lines += igp_lines(an, state)
-        an.lines += state_lines(state, topo)
+        an.lines += state_lines(state, topo, _bearing(topo, sessions, started, removed,
+                                                      disrupted))
     touches = an.touches + [()] * (len(an.lines) - len(an.touches))
     return Impact(an.verdict, tuple(an.lines), tuple(touches))
 
@@ -417,10 +421,34 @@ def igp_lines(an, state):
     return lines
 
 
-def state_lines(state, topo=None):
-    """What the routers showed at the dry run, for the approver: every BGP session and
-    OSPF neighbour, up or down, and which of the router's interfaces in the topology are
-    down (a router has many ports that carry nothing)."""
+def _bearing(topo, sessions, started, removed, disrupted):
+    """Whether a BGP session's state bears on this change, as a test of (router, neighbour
+    key): the sessions it changes, and the others between the same two routers or over
+    the links it changes (the paths it may leave or take away)."""
+    changed = [*sessions, *started]
+    keys = {(router, fx.peer_key(e.target, e.vrf)) for router, e in changed}
+    pairs = set()
+    if topo is not None:
+        pairs = {frozenset((router, found.peer)) for router, e in changed
+                 if (found := topo.session_for(router, e.target, e.vrf)) and found.peer}
+        links = [*removed, *(link for router, interface in disrupted
+                             for link in topo.links_on(router, interface))]
+        pairs |= {frozenset(end.device for end in link.ends()) for link in links}
+
+    def bears(router, key):
+        if (router, key) in keys:
+            return True
+        address, _, vrf = key.partition("@")
+        found = topo.session_for(router, address, vrf) if pairs else None
+        return bool(found and found.peer and frozenset((router, found.peer)) in pairs)
+    return bears
+
+
+def state_lines(state, topo=None, bearing=None):
+    """What the routers showed at the dry run that bears on the change, for the approver:
+    its BGP sessions (`bearing`, see _bearing; every one when it is None), up or down,
+    every IGP neighbour, and which of the router's interfaces in the topology are down (a
+    router has many ports that carry nothing)."""
     lines = []
     for router, shown in state.items():
         said, unread = [], []
@@ -430,8 +458,10 @@ def state_lines(state, topo=None):
             if shown[kind] is None:
                 unread.append(STATE_KINDS[kind])
                 continue
-            up = sorted(name for name, ok in shown[kind].items() if ok)
-            down = sorted(name for name, ok in shown[kind].items() if not ok)
+            listed = {name: ok for name, ok in shown[kind].items()
+                      if kind != "bgp" or bearing is None or bearing(router, name)}
+            up = sorted(name for name, ok in listed.items() if ok)
+            down = sorted(name for name, ok in listed.items() if not ok)
             name = {"bgp": "BGP", "ospf": "OSPF", "igp": "IGP"}[kind]
             if up:
                 said.append(f"{name} up: {', '.join(up)}")
@@ -445,10 +475,8 @@ def state_lines(state, topo=None):
                                  if end.device == router})
                 down = [name for name in listed
                         if interface_up(state, router, name) is False]
-                if down:
+                if down:                # up is what they are expected to be
                     said.append(f"interfaces down: {', '.join(down)}")
-                elif listed:
-                    said.append(f"interfaces up: {', '.join(listed)}")
         if unread:
             said.append(f"not read: {', '.join(unread)}")
         if said:

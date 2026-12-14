@@ -191,7 +191,18 @@ def test_a_session_that_is_already_down_does_not_go_down():
     assert impact.verdict == im.NONE
     assert impact.lines[0] == ("BGP session ams1–lon1 is already down (not Established): "
                                "this change does not take it down.")
-    assert impact.lines[1] == "Now on ams1: BGP already down: 10.0.1.2; interfaces up: ge-0/0/0."
+    assert impact.lines[1] == "Now on ams1: BGP already down: 10.0.1.2."
+
+
+def test_the_state_shown_is_only_what_bears_on_the_change():
+    # Kept: the session the change takes down and another between the same two routers
+    # (lon1's loopback). Left out: the session to par1, which the change has nothing to do with.
+    state = {"ams1": {"bgp": {"10.0.1.2": True, "192.0.2.2": False, "10.0.3.1": True},
+                      "interfaces": {"ge-0/0/0": True, "ge-0/0/1": True}}}
+    impact = im.analyse(TRIANGLE, [("ams1", (E(fx.SESSION_DOWN, "10.0.1.2"),))], state)
+    assert impact.lines[-1] == "Now on ams1: BGP up: 10.0.1.2; BGP already down: 192.0.2.2."
+    impact = im.analyse(TRIANGLE, [("ams1", (E(fx.NONE, "snmp"),))], state)
+    assert not any(line.startswith("Now on") for line in impact.lines)
 
 
 def test_a_redundant_path_that_is_down_is_no_path():

@@ -283,6 +283,11 @@ def _touched(diff, most=20):
     return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
 
 
+def _env(label):
+    """A router's environment as shown after its name: nothing for production, the default."""
+    return "" if label == "production" else f" ({label})"
+
+
 def fields(record):
     """What `holddown show` says about an approval record: ([(label, first line, further
     lines)], the heading of the diff, the diff). Slack shows the labels in bold."""
@@ -295,30 +300,33 @@ def fields(record):
     field("Request", f"{_rid(record)}   status: {record['status']}   requested {age}s ago")
     members = record.get("change_set")
     if members:
-        field("Change set", f"{record['hash'][:8]}: {len(members)} routers, committed in this "
-              f"order and confirmed all together or not at all",
-              [f"{index}. {member['router']} ({member['label']}): "
+        field("Change set", f"{record['hash'][:8]}: {len(members)} routers, confirmed all "
+              f"or none",
+              [f"{index}. {member['router']}{_env(member['label'])}: "
                f"{', '.join(member['findings']) or 'no change found'}"
                for index, member in enumerate(members, 1)])
     else:
         field("Change", record["hash"][:8])
-        field("Router", f"{record['router']} ({record['label']})")
+        field("Router", f"{record['router']}{_env(record['label'])}")
         field("Findings", ", ".join(record["findings"]))
     request = record.get("change") or {}
     if request:
         field("For", f"change request {request.get('name')}, on file"
               + (f": {request['summary']}" if request.get("summary") else ""))
+    if record.get("reason"):
+        field("Agent reason", "", [record["reason"]])
+    elif not request:
+        field("Agent reason", "none given, and no change request")
     if record.get("summary"):
         field("Agent summary", "", [record["summary"]])
     if record.get("affected"):
-        field("Declared change scope", "", [f"- {one}" for one in record["affected"]])
+        field("Could be affected", "the agent's list:", [f"- {one}" for one in record["affected"]])
     down = record.get("expected_down") or {}
     if down:
         # A set has them by router; one change has them by kind.
         by_router = down if members else {"": down}
-        field("Takes down", "what the agent says the change is meant to take down. Holddown "
-              "lets these go, and rolls the change back for anything else that was up before "
-              "it and is not after:",
+        field("Takes down", "the agent says this is meant to go down; anything else that "
+              "goes down rolls the change back:",
               [f"- {line}" for router, its in by_router.items()
                for line in pol.expected_text(its, router)])
     analysis = record.get("impact")
@@ -328,10 +336,6 @@ def fields(record):
     touched = _touched(record.get("diff", ""))
     if touched:
         field("Configuration touched", "", touched)
-    if record.get("reason"):
-        field("Agent reason", "", [record["reason"]])
-    elif not request:
-        field("Agent reason", "none given, and no change request")
     if record.get("evidence"):
         lines = []
         for piece in record["evidence"]:

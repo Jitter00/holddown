@@ -17,6 +17,11 @@ SR Linux one:
   `+ interface Ethernet0/1 / description to ios2`. A `no` line that removes something present
   is listed as `- ...`. A line is left out only when the running configuration shows it would
   do nothing. The router does not see the change, so it does not check the syntax.
+- **A change goes in under the configuration lock**: `configure terminal lock revert timer
+  N`. While its lines go in, nobody else can enter configuration mode ("Configuration mode
+  is locked by process ..."), and a session already in it is put back to exec mode at its
+  next line. When somebody else holds the lock, the server changes nothing and says so. The
+  lock ends at `end`, so it does not cover the rollback timer that follows (see below).
 - **The rollback is `configure terminal revert timer`.** The router archives its
   configuration, and restores it after `confirm_timeout_mins` minutes unless `confirm_commit`
   (`configure confirm`) is called. This needs `archive` with a `path` in the configuration.
@@ -41,9 +46,20 @@ Found on IOL, IOS XE 17.12.1, while building this:
   the commit.
 - **A timed change blocks another timed change**, from the same login or another ("Rollback
   Confirmed Change is already activated"). A plain `configure terminal` by someone else is not
-  blocked, and is undone with the rest when the timer runs out.
+  blocked once the change's lines are in, and is undone with the rest when the timer runs
+  out.
+- **`configure terminal lock` needs no global setting** (`configuration mode exclusive` is
+  not configured on the lab routers), and goes with `revert timer` in one command. Tried on
+  2026-12-14: a second session was refused while the lock was held, and could configure
+  again once the first one left configuration mode. `show configuration lock` shows who
+  holds it.
 - **The rollback restores the whole configuration**, not only the lines of the change:
-  anything else changed on the router during the timer goes too.
+  anything else changed on the router during the timer goes too. So the server keeps the
+  running configuration as it was right after the commit, and **refuses the confirm when
+  somebody else configured the router since**: it lists what changed, and confirms and
+  saves nothing. A person decides on the router (`configure confirm`, or letting the timer
+  run). A router that has already rolled back is told apart: it is back as it was before
+  the commit.
 - **`| redirect`, `| tee` and `| append` write a command's output to a file** on the router,
   also for `show` commands. Holddown refuses commands that contain a pipe.
 - **The `iosxe` adapter's command rules apply here too** (no carriage return or other control

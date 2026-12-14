@@ -497,7 +497,8 @@ its own to the upstream's:
    takes `established`: BGP sessions, each a router of the set and a neighbour's address,
    that have to be Established before the set is confirmed.
 2. `holddown_commit_change_set` commits the set. Holddown holds every router of it,
-   judges the set as one, and commits the members itself, in order:
+   judges the set as one, and commits the members itself, in order (see below for all at
+   once):
    - one member that touches management access on a production router refuses them all;
    - if any member needs an approval, the call asks for one, for the whole set.
      `holddown approve` shows every router, every diff, the timer and the sessions the set
@@ -510,6 +511,19 @@ its own to the upstream's:
    - the first member whose commit fails, or changes something else than its dry run
      showed, stops the rest (`change-set-stopped`). Nothing of the set is then confirmed.
    The commit tool refuses a member of a set by itself.
+
+   **In order or all at once.** By default the members are committed one after the other,
+   in the order of `changes`: the router farthest from the agent first, so that a change
+   on a near router cannot cut the path to one not yet committed, and a failure leaves the
+   routers after it untouched. Where every router is managed out of band, so that no
+   change can cut the path to another, the policy can have them committed all at once:
+
+       changes:
+         set_commit: together     # default: in-order
+
+   A member that fails then does not stop the others, which are already being committed;
+   nothing of the set is confirmed, and what was committed rolls back by itself. The agent
+   cannot choose this: it is how the network is managed, not a property of one change.
 3. `holddown_confirm_change_set` confirms every member or none. Before the first confirm is
    sent, every member has to be committed and still unconfirmed, unchanged from its dry
    run, looked at with a `show` command (production routers) and with time left on its
@@ -816,7 +830,9 @@ A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see belo
 Each adapter has a page under [`docs/`](docs/) that says how a change is written for it, how
 its rollback works and how the platform behaved: [srlinux](docs/srlinux.md),
 [ios](docs/ios.md), [iosxe](docs/iosxe.md), [iosxr](docs/iosxr.md),
-[junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md).
+[junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md). How each platform locks, dry-runs and rolls
+back, and what that risks when somebody else configures the router at the same time, is in
+[commit-safety](docs/commit-safety.md).
 
 What Holddown knows about an upstream server and the routers behind it is in
 `holddown/adapters/`, in two parts. A server is the names of an MCP server's arguments and how
@@ -1011,7 +1027,8 @@ For example:
 
 The verdict is the worst of: **No forwarding path impact**, **Disruptive, with a redundant
 path**, **Impact not determined**, **Service impacting: no redundant path**. Below it,
-**Configuration touched** lists the parts of the configuration the diff changes.
+**Configuration touched** lists the parts of the configuration the diff changes (in `holddown
+show`; the Slack message leaves it out, since the diff follows it).
 
 How it is worked out:
 
@@ -1035,13 +1052,16 @@ How it is worked out:
    interfaces and OSPF neighbours, with the same show commands as its other checks. A
    session that is already down does not "go down" (the change is no impact on it), a
    link that is already down loses nothing more, and a path round a change counts only
-   when its links are up now. The approver is shown what was read, as the last lines of
-   the analysis:
+   when its links are up now. The approver is shown what bears on the change, as the
+   last lines of the analysis:
 
-       Now on srl1: BGP up: 10.0.1.2; interfaces up: ethernet-1/1.
+       Now on srl1: BGP up: 10.0.1.2; BGP already down: 10.0.2.2.
 
-   Only the router's interfaces in the topology are listed. What cannot be read is said
-   ("not read: BGP sessions") and counts as up.
+   The BGP sessions listed are the ones the change changes and the others between the
+   same two routers or over the links it changes; a session to a router it has nothing to
+   do with is left out. Interfaces are listed only when one of the router's interfaces in
+   the topology is down. What cannot be read is said ("not read: BGP sessions") and counts
+   as up.
 5. **The commit is held to it.** Just before the commit Holddown reads the same again.
    When something that was up at the dry run is down now (the other path went down in the
    meantime), the change was judged, and approved, for another network: the commit is
@@ -1373,6 +1393,9 @@ or Arista.
   topology always do. Now and then it replaces a word that is not a secret: the word after
   "password" in a line of prose, the text of an XML element named `key`. The patterns were written from the
   configuration syntax of each platform and run against made-up values in the tests.
+- **On Junos, anybody's commit confirms Holddown's change.** A commit by an engineer while a
+  change waits for its confirm makes it permanent, whatever Holddown's checks would have
+  said. Neither Holddown nor the server can stop it ([junos-netconf](docs/junos-netconf.md)).
 - **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
   is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
 - **A change set is confirmed router by router.** There is no commit across routers. All
@@ -1380,8 +1403,8 @@ or Arista.
   time: a router that cannot be reached at that moment rolls back while the others keep
   the change. Holddown reports the split (`change-set-split`) and a second call tries the
   rest; it does not undo what was confirmed. Holddown does not know how the routers
-  are connected: the commit order is the caller's, a wrong one makes the set fail and roll
-  back, and the only checks across routers are that each one answers and the BGP sessions
+  are connected: the commit order is the caller's (or the policy commits them all at
+  once), a wrong one makes the set fail and roll back, and the only checks across routers are that each one answers and the BGP sessions
   the caller listed. A commit that takes longer than the 30 seconds the timers allow for
   eats into the time for the checks.
 - **Another user's commit confirms a pending change.** On Junos any commit confirms a pending

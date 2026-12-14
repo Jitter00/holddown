@@ -146,7 +146,7 @@ def test_a_vrf_session_already_down_is_no_impact():
     impact = im.analyse(ONE, [("r1", found)], state)
     assert impact.verdict == im.NONE
     assert impact.lines[0].startswith("BGP session r1–r2 (vrf CUST) is already down")
-    assert "BGP up: 10.0.1.2; BGP already down: 10.0.1.2@CUST" in impact.lines[-1]
+    assert impact.lines[-1] == "Now on r1: BGP already down: 10.0.1.2@CUST."
 
 
 def test_both_ends_of_a_vrf_session_are_said_once():
