@@ -366,8 +366,11 @@ def test_what_was_redacted_cannot_be_sent_back_as_a_change(name):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_commit_that_differs_is_recorded_without_the_secrets(name, monkeypatch):
-    policy, router = load(name), Router(name, diff=CASES[name]["dry_run_reply"].split(
-        "Changes:\n", 1)[1])
+    # The router's dry runs and its commit say different things here: an upstream that
+    # does something else than it says. The dry run again before the commit would see
+    # the router's new diff, so it is off to reach the commit.
+    policy = dataclasses.replace(load(name), recheck_diff=False)
+    router = Router(name, diff=CASES[name]["dry_run_reply"].split("Changes:\n", 1)[1])
     a, case = policy.adapter, CASES[name]
     session, _ = through(policy, router, [
         (policy.commit, change(policy, name, **{a.dry_run: True}))])

@@ -124,6 +124,11 @@ def upstream_for(case, policy, calls):
         if name == policy.commit and args.get(a.dry_run):
             committed = any(n == policy.commit and not c.get(a.dry_run) for n, c in calls[:-1])
             text = case.get("later_dry_run_reply") if committed else None
+            # `dry_run_replies`: what each dry run before a commit shows, the last repeated.
+            if not committed and case.get("dry_run_replies"):
+                made = sum(1 for n, c in calls if n == policy.commit and c.get(a.dry_run))
+                replies = case["dry_run_replies"]
+                text = replies[min(made, len(replies)) - 1]
             text = text or case["dry_run_reply"]
         elif name == policy.commit:
             text = case["commit_reply"]
@@ -209,8 +214,11 @@ def test_an_allowlisted_change_from_dry_run_to_confirm(name):
     # Only the allowed calls reached the upstream, and the proxy's own looks: at the dry
     # run what is up now, before the commit that again and the BGP sessions.
     assert [c[0] for c in calls if c[0] != case["command_tool"]] == [
-        policy.commit, policy.commit, policy.confirm]
+        policy.commit, policy.commit, policy.commit, policy.confirm]
     a = policy.adapter
+    # The second dry run is Holddown's own, just before the commit.
+    assert [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit] == [
+        True, True, False]
     own = {a.bgp_command, "show version", *(command for command, _ in a.baseline.values()),
            *(command for command, _ in a.igp)}
     assert {c[1][a.command] for c in calls if c[0] == case["command_tool"]} <= own
@@ -264,7 +272,9 @@ def test_a_commit_carries_holddowns_tag_where_the_upstream_takes_a_comment(name)
     policy, _, calls, _, results = run(case, steps, user="alice")
     a = policy.adapter
     assert not any(r.isError for r in results)
-    dry, real = (sent for name, sent in calls if name == policy.commit)
+    # The dry run, the same dry run again just before the commit, and the commit.
+    dry, again, real = (sent for name, sent in calls if name == policy.commit)
+    assert again == dry
     digest = pol.change_hash(a, case["prod"], real)
     if a.comment:
         assert a.comment not in dry
@@ -445,7 +455,7 @@ def test_when_a_timer_runs_out_the_router_is_asked_whether_it_rolled_back(name, 
     a = policy.adapter
     # The proxy made a second dry run of the change by itself; its diff was the first one's.
     dry_runs = [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit]
-    assert dry_runs == [True, False, True]
+    assert dry_runs == [True, True, False, True]
     assert [e["state"] for e in audit_events("timer-expired")] == ["rolled-back"]
     assert not results[2].isError and len(results[2].content) == 1 and not session.pending
     assert "(nothing-to-confirm)" in results[3].content[0].text
@@ -964,3 +974,89 @@ def test_a_dry_run_says_which_prefixes_a_changed_prefix_set_can_touch():
             "there falls within the changed entries") in text
     # The other neighbour does not use STATIC: nothing is read for it.
     assert not any("10.0.1.2" in str(args) for _, args in calls)
+
+
+def moved_reply(name):
+    """The case's dry-run reply with one more line of change: what the router would show
+    after another change moved its configuration."""
+    case = CASES[name]
+    first = case["dry_run_reply"].split("Changes:\n", 1)[1].splitlines()[0]
+    return case["dry_run_reply"] + "\n" + first.replace("to", "other", 1) + "-moved"
+
+
+def commit_after_moving(name, replies, recheck=True, router=None):
+    case = {**CASES[name], "dry_run_replies": replies}
+    real = pol.load
+
+    def load(path=None):
+        policy = real(path)
+        policy.allow_findings = {"description", "bgp", "other"}
+        policy.recheck_diff = recheck
+        return policy
+
+    def steps(policy):
+        a = policy.adapter
+        change = {a.router: router or case["prod"], a.config: case["config"]}
+        return [(policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, {**change, **case["timer"]})]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pol, "load", load)
+        policy, session, calls, _, results = run(case, steps)
+    return policy, session, calls, results
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_commit_is_refused_when_the_configuration_moved_since_its_dry_run(name):
+    case = CASES[name]
+    policy, session, calls, results = commit_after_moving(
+        name, [case["dry_run_reply"], moved_reply(name)])
+    a = policy.adapter
+    assert results[1].isError and "(config-changed)" in results[1].content[0].text
+    assert "not the one that was judged" in results[1].content[0].text
+    # Two dry runs and no commit: nothing reached the router.
+    assert [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit] == [True, True]
+    assert not session.pending and not session.plans
+    assert audit_events("decision")[-1]["rule"] == "config-changed"
+    (event,) = audit_events("diff-rechecked")
+    assert event["moved"] is True
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_a_commit_is_refused_when_the_router_already_holds_the_change(name):
+    case = CASES[name]
+    empty = case["dry_run_reply"].split("Changes:\n", 1)[0] + "Changes:\n"
+    policy, _, calls, results = commit_after_moving(name, [case["dry_run_reply"], empty])
+    assert results[1].isError and "(config-changed)" in results[1].content[0].text
+    assert "already holds this change" in results[1].content[0].text \
+        or "could not be read again" in results[1].content[0].text
+    assert not [c for c in calls if c[0] == policy.commit
+                and not c[1].get(policy.adapter.dry_run)]
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_the_dry_run_before_a_commit_can_be_turned_off(name):
+    case = CASES[name]
+    policy, _, calls, results = commit_after_moving(
+        name, [case["dry_run_reply"], moved_reply(name)], recheck=False)
+    a = policy.adapter
+    assert not results[1].isError
+    assert [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit] == [True, False]
+    assert not audit_events("diff-rechecked")
+
+
+def test_a_lab_router_is_not_dry_run_again_before_its_commit():
+    case = CASES["junos"]
+    lab = next(r for r, label in pol.load(case["policy"]).devices.items() if label == "lab")
+    policy, _, calls, results = commit_after_moving(
+        "junos", [case["dry_run_reply"], moved_reply("junos")], router=lab)
+    assert not results[1].isError
+    assert [bool(c[1].get(policy.adapter.dry_run)) for c in calls
+            if c[0] == policy.commit] == [True, False]
+
+
+def test_a_diff_moved_is_judged_by_its_lines():
+    assert pol.diff_moved("+ a\n+ b", "  + b\n+   a\n") == ""
+    assert "not the one" in pol.diff_moved("+ a", "+ a\n+ b")
+    assert "already holds" in pol.diff_moved("+ a", "")
+    assert "could not be read" in pol.diff_moved("+ a", None)

@@ -84,6 +84,9 @@ class Policy:
     # The monitoring systems an agent's evidence may name a query on: see events.py.
     events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
+    # Dry-run a production change again just before its commit, and refuse the commit when
+    # the router's diff is no longer the one that was judged and approved.
+    recheck_diff: bool = True
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     topology: object = None                    # holddown.topology.Topology
     notify: nt.Notifier | None = None          # where a person is told of a few events
@@ -845,6 +848,7 @@ def load(path=None):
         max_timer=60 * int(prod.get("max_timer_minutes", 15)),
         plan_ttl=60 * int(prod.get("plan_ttl_minutes", 60)),
         bgp_check=prod.get("bgp_check") is not False,
+        recheck_diff=prod.get("recheck_diff") is not False,
         events=ev.load(raw.get("events")),
         inventory=inv.load(raw.get("inventory")),
         topology=_topology(raw, path),
@@ -988,6 +992,21 @@ def commit_differs(adapter, plan, committed, mgmt=()):
     if lines(committed) != lines(plan.diff):
         return "the change list of the commit is not the change list of the dry run"
     return ""
+
+
+def diff_moved(judged, now):
+    """Why the diff of a dry run made just before a commit is not the diff that was
+    judged (and approved), or "". The configuration moved in between: another change was
+    committed, or somebody configured the router."""
+    def lines(diff):
+        return sorted(" ".join(line.split()) for line in diff.splitlines() if line.strip())
+    if now is None:
+        return "the router's diff could not be read again"
+    if lines(now) == lines(judged or ""):
+        return ""
+    if not lines(now):
+        return "the router already holds this change: committing it changes nothing now"
+    return "the router's diff is not the one that was judged"
 
 
 def clashes(adapter, diff, up):

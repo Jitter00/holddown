@@ -956,6 +956,39 @@ def build(upstream, policy, session, source=None):
         st.audit("state-compared", router=router, hash=digest[:8], changed=changed, **where)
         return changed
 
+    async def diff_problem(router, args, judged, label, digest, **where):
+        """Why the change in `args` would not make the diff that was judged, if the router
+        were asked now: "" when it still would, or where production is not rechecked.
+        The change is dry-run again just before its commit; an approval is for a diff,
+        and a configuration that moved since (another change, a person on the console)
+        makes another one."""
+        if not (policy.recheck_diff and label == "production"):
+            return ""
+        a = policy.adapter_for(router)
+        again = {key: args[key] for key in (a.router, a.config, a.format)
+                 if key and key in args}
+        try:
+            reply = await upstream.call_tool(policy.commit, {**again, a.dry_run: True})
+            text = _text(reply)
+            now = (a.diff_of(text) if not reply.isError and text.startswith(a.dry_run_ok)
+                   else None)
+        except Exception:                   # noqa: BLE001  the upstream is gone or failed
+            now = None
+        problem = pol.diff_moved(judged, now)
+        st.audit("diff-rechecked", router=router, hash=digest[:8], moved=bool(problem),
+                 **({"problem": problem} if problem else {}), **where)
+        return problem
+
+    def diff_refusal(problems, again):
+        return Refused(
+            f"Holddown refused this call (config-changed). The change was dry-run again "
+            f"just before its commit, and the router no longer gives the diff that was "
+            f"judged (and shown to the approver, where it needs one): "
+            f"{'; '.join(problems)}. The configuration has moved since the dry run: "
+            f"another change was committed, or somebody configured the router. An approval "
+            f"of another diff does not count, so nothing was committed. {again} to have "
+            f"the change judged, and approved where it needs to be, as it stands now.")
+
     def state_refusal(changed, again):
         return Refused(
             f"Holddown refused this call (state-changed). The network is not what it was "
@@ -1766,6 +1799,21 @@ def build(upstream, policy, session, source=None):
                          hash="", findings=[], command=None, dry_run=False,
                          change_set=change_set.id)
                 raise state_refusal(changed, f"make the set again with {pol.SET_TOOL}")
+            moved = []
+            for member in change_set.members:
+                problem = await diff_problem(
+                    member["router"], member["args"], member["diff"],
+                    policy.label(member["router"]), member["hash"],
+                    change_set=change_set.id)
+                if problem:
+                    moved.append(f"{member['router']}: {problem}")
+            if moved:
+                session.sets.pop(change_set.hash, None)
+                st.audit("decision", tool=name, routers=routers, label=verdict.label,
+                         verdict="deny", rule="config-changed", reason="; ".join(moved),
+                         hash="", findings=[], command=None, dry_run=False,
+                         change_set=change_set.id)
+                raise diff_refusal(moved, f"Make the set again with {pol.SET_TOOL}")
             # Every member is read before the first commit: a change on one router can
             # take down what another router of the set has up.
             try:
@@ -1994,6 +2042,16 @@ def build(upstream, policy, session, source=None):
                          hash=verdict.change_hash[:8], findings=list(verdict.findings),
                          command=None, dry_run=False)
                 raise state_refusal(changed, "dry-run the change again")
+            moved = await diff_problem(router, args, plan.diff, verdict.label,
+                                       verdict.change_hash)
+            if moved:
+                session.plans.pop(verdict.change_hash, None)
+                session.requests.pop(verdict.change_hash, None)
+                st.audit("decision", tool=name, routers=[router], label=verdict.label,
+                         verdict="deny", rule="config-changed", reason=moved,
+                         hash=verdict.change_hash[:8], findings=list(verdict.findings),
+                         command=None, dry_run=False)
+                raise diff_refusal([moved], "Dry-run the change again")
         if name == policy.commit and not args.get(a.dry_run):
             seen = snapshots.pop(router, None)
             if seen is None and baseline_kinds(router):

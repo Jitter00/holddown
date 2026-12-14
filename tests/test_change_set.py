@@ -82,8 +82,10 @@ class Routers:
     a router's BGP summary."""
 
     def __init__(self, diffs=None, committed=None, broken=(), silent=(), bgp=None,
-                 undo=False, stuck=()):
+                 undo=False, stuck=(), refuse=()):
         self.diffs, self.committed = diffs or {}, committed or {}
+        # The routers whose commit fails where their dry run does not.
+        self.refuse = set(refuse)
         self.broken, self.silent, self.calls = set(broken), set(silent), []
         self.bgp = bgp or {}
         # Whether the server has a tool that rolls a change back now, and the routers on
@@ -111,7 +113,8 @@ class Routers:
             self.calls.append((name, args))
             router = args.get("router_name")
             diff = self.diffs.get(router, DESCRIPTION)
-            if name == COMMIT and diff is None:
+            if name == COMMIT and (diff is None or router in self.refuse
+                                   and not args.get("dry_run")):
                 text = f"Error: {router} did not take the change."
             elif name == COMMIT and args.get("dry_run"):
                 text = f"Dry run: validated by {router}.\nChanges:\n{diff}"
@@ -199,7 +202,8 @@ def test_a_set_that_needs_no_approval_from_dry_runs_to_one_confirm(policy):
     assert "confirmed on every router" in results[9][1]
     # Each router was dry-run once, committed once in the set's order with the timer
     # Holddown worked out, and confirmed once.
-    assert routers.sent(COMMIT, dry_run=True) == ["xe1", "xe2"]
+    # The dry runs again just before the first commit are Holddown's own.
+    assert routers.sent(COMMIT, dry_run=True) == ["xe1", "xe2", "xe1", "xe2"]
     assert routers.sent(COMMIT) == ["xe1", "xe2"] and routers.sent(CONFIRM) == ["xe1", "xe2"]
     assert [args["confirm_timeout_secs"] for tool, args in routers.calls
             if tool == COMMIT and not args.get("dry_run")] == [240, 240]
@@ -406,18 +410,18 @@ def test_the_sessions_a_set_is_held_to_are_part_of_what_it_is():
     assert one != st.set_hash(["a", "b"]) and one != st.set_hash(["a", "b"], {"xe2": ["10.0.2.2"]})
 
 
-@pytest.mark.parametrize("diffs, committed, stopped", [
-    ({"xe2": None}, {}, "the commit failed"),
-    ({}, {"xe2": LOCKOUT}, "not what its dry run showed"),
+@pytest.mark.parametrize("refuse, committed, stopped", [
+    ({"xe2"}, {}, "the commit failed"),
+    ((), {"xe2": LOCKOUT}, "not what its dry run showed"),
 ])
-def test_the_commit_of_a_set_stops_at_the_first_member_that_fails(policy, diffs, committed,
+def test_the_commit_of_a_set_stops_at_the_first_member_that_fails(policy, refuse, committed,
                                                                   stopped):
     routers = Routers(committed=committed)
     trio = [change("xe1"), change("xe2"), change("xe4")]
 
     async def script(call):
         name = {"change_set": set_id([await call(MAKE, {"changes": trio})])}
-        routers.diffs = diffs               # after the dry runs
+        routers.refuse = set(refuse)        # after the dry runs
         return [await call(COMMIT_SET, name), await call(*look("xe1")),
                 await call(CONFIRM_SET, name), await call(COMMIT_SET, name),
                 await call(CONFIRM, {"router_name": "xe1"})]
@@ -444,7 +448,7 @@ def test_a_set_is_committed_all_at_once_where_the_policy_says_so(policy):
 
     async def script(call):
         made = await call(MAKE, {"changes": trio})
-        routers.diffs = {"xe2": None}       # after the dry runs
+        routers.refuse = {"xe2"}            # after the dry runs
         return made, await call(COMMIT_SET, {"change_set": set_id([made])})
 
     session, (made, result) = play(policy, routers, script)
@@ -954,3 +958,18 @@ def test_a_check_window_that_cannot_be_used_stops_the_change(tmp_path, text, pro
     assert problem in pol.read_change(policy, "CR-4")[1]
     with pytest.raises(SystemExit, match="checks: seconds"):
         with_changes(tmp_path, "checks: {seconds: soon}\n")
+
+
+def test_a_set_is_refused_when_a_members_configuration_moved_since_its_dry_run(policy):
+    routers, pair = Routers(), [change("xe1"), change("xe2")]
+
+    async def script(call):
+        made = await call(MAKE, {"changes": pair})
+        routers.diffs = {"xe2": DESCRIPTION + "\n+ interface GigabitEthernet3 / shutdown"}
+        return await call(COMMIT_SET, {"change_set": set_id([made])})
+
+    session, result = play(policy, routers, script)
+    assert result[0] and "(config-changed)" in result[1] and "xe2:" in result[1]
+    assert "xe1:" not in result[1]
+    # Nothing of the set was committed, and the set is gone.
+    assert not routers.sent(COMMIT) and not session.sets and not session.pending

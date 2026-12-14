@@ -22,6 +22,9 @@ and the vendors' documented behaviour, and is marked where it was not checked.
 
 - **One change per router at a time** through Holddown: a router with a pending change is
   held, and a set holds all its routers before the first commit.
+- **The dry run is made again just before the commit** (production routers): a commit
+  whose diff is no longer the approved one, because the configuration moved in between,
+  is refused before anything is sent (`config-changed`).
 - **The commit is held to its dry run.** The commit's own change list is compared with the
   dry run's findings, and the confirm is refused when they differ (`commit-differs`); the
   router then rolls back by itself. With the witness (Junos), what the router committed is
