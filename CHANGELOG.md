@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.41.0](https://github.com/Jitter00/holddown/compare/v0.40.0...v0.41.0) (2026-12-14)
+
+
+### Features
+
+* a read-only adapter for pyATS_MCP ([#93](https://github.com/Jitter00/holddown/issues/93)) ([f633761](https://github.com/Jitter00/holddown/commit/f633761509a537521daeb0e191c05c26335637fa))
+
 ## [0.40.0](https://github.com/Jitter00/holddown/compare/v0.39.0...v0.40.0) (2026-12-14)
 
 
