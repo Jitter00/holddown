@@ -18,13 +18,26 @@ from . import impact as im
 from . import policy as pol
 from . import state as st
 
+# The part of a policy's `tools` that names the tools of a change.
+CHANGING = """\
+  commit: {commit}
+  confirm: {confirm}
+  # rollback: rollback_commit     # the server's tool that takes an unconfirmed change back
+                                  # now, where it is not the adapter's own name for it"""
+READ_ONLY = """\
+  # No commit and no confirm tool: this server is read-only through Holddown. It has no
+  # dry run and no commit that a router takes back by itself, so its tools that change a
+  # router are hidden and cannot be listed above. What follows about changes (production,
+  # approvals, checks) is not used."""
+
 TEMPLATE = """\
 # Holddown policy. Rules are fixed in the code; this file holds the facts they use.
 
 # The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
 # (iosxe, iosxr, junos_netconf and eos: multivendor-netconf-mcp,
 # https://github.com/Jitter00/multivendor-netconf-mcp; junos: Juniper's junos-mcp-server;
-# srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown).
+# srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown;
+# pyats: pyATS_MCP, which Holddown only reads through).
 # For routers of more than one kind behind one server, give `server:` in place of
 # `adapter:` and a platform for each router (see "Vendors" in the README).
 upstream:
@@ -40,10 +53,7 @@ tools:
   hidden: [{hidden}]
   read: [{read}]
   command: [{command_tools}]
-  commit: {commit}
-  confirm: {confirm}
-  # rollback: rollback_commit     # the server's tool that takes an unconfirmed change back
-                                  # now, where it is not the adapter's own name for it
+{changing}
 
 # CLI commands the agent may run. Everything else is denied.
 commands:
@@ -404,8 +414,10 @@ def cmd_init(args):
     path.write_text(TEMPLATE.format(
         adapter=a.name, command=upstream[0], args=", ".join(upstream[1:]), hint=a.upstream_hint,
         devices=devices, hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
-        command_tools=", ".join(a.tools["command"]), commit=a.tools["commit"],
-        confirm=a.tools["confirm"], prefixes=", ".join(a.allow_prefixes)))
+        command_tools=", ".join(a.tools["command"]),
+        changing=READ_ONLY if a.read_only else CHANGING.format(
+            commit=a.tools["commit"], confirm=a.tools["confirm"]),
+        prefixes=", ".join(a.allow_prefixes)))
     print(f"wrote {path}")
     topology = path.parent / "topology.yaml"
     if not topology.exists():

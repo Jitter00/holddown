@@ -261,6 +261,8 @@ def test_ios_does_not_count_its_own_bookkeeping_as_routes():
 
 def test_every_platform_can_be_read_for_every_kind():
     for name in adapters.NAMES:
+        if adapters.get(name).read_only:      # nothing is committed, so nothing is held
+            continue
         assert set(adapters.get(name).baseline) == set(pol.BASELINE), name
 
 

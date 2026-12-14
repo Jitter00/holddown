@@ -133,6 +133,8 @@ def test_whether_a_ping_was_answered(text, answered):
 def test_every_platform_can_ping_and_read_a_route():
     for name in adapters.NAMES:
         a = adapters.get(name)
+        if a.read_only:                 # no confirm to hold a check before
+            continue
         assert a.route, name
         if name == "eos":               # no ping without privileged mode there
             assert a.ping is None

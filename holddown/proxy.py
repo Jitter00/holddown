@@ -1116,6 +1116,15 @@ def build(upstream, policy, session, source=None):
         """`alone` is False for the dry run of a member of a change set."""
         own = {pol.SET_TOOL: make_set, pol.SET_COMMIT: commit_set, pol.SET_CONFIRM: confirm_set,
                pol.WAIT: wait_for_answer}
+        if s.read_only and name not in (policy.read | policy.command) - policy.hidden:
+            # No tool of a change exists here, Holddown's own included.
+            refuse(name, "read-only",
+                   f"{name or 'This tool'} is not available: through Holddown the server "
+                   f"{s.name} is read-only. It has no dry run and no commit that a router "
+                   f"takes back by itself, so nothing can be configured through it. Do "
+                   f"not look for another way to send the change; tell the human, who "
+                   f"can put the router behind a server Holddown holds to its rules.",
+                   pol.routers_of(s, args))
         if name in own and name not in policy.hidden:
             return await own[name](name, args)
         if name != policy.commit:
