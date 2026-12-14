@@ -168,9 +168,11 @@ fi
 SLACK_SIGNER=$(HOLDDOWN_POLICY=/etc/holddown/policy.yaml /opt/holddown/venv/bin/python -c \
     'from holddown import policy; s = policy.load().slack; print(s.signer if s else "slack")' \
     2>/dev/null) || SLACK_SIGNER=slack
+# Written here rather than with `holddown allow-signer`, which needs a policy that loads.
 if ! grep -q "$(cut -d' ' -f2 "$SLACK_KEY.pub")" /etc/holddown/allowed_signers; then
-    HOLDDOWN_POLICY=/etc/holddown/policy.yaml /opt/holddown/venv/bin/holddown \
-        allow-signer "$SLACK_SIGNER" "$SLACK_KEY.pub" >/dev/null
+    /opt/holddown/venv/bin/python -c \
+        'import sys; from holddown import signing; print(signing.signer_line(sys.argv[1], open(sys.argv[2]).read()), end="")' \
+        "$SLACK_SIGNER" "$SLACK_KEY.pub" >> /etc/holddown/allowed_signers
 fi
 for token in slack_bot_token slack_app_token; do
     [ -e "/etc/holddown/$token" ] \
