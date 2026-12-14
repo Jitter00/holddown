@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.1](https://github.com/Jitter00/holddown/compare/v0.38.0...v0.38.1) (2026-12-14)
+
+
+### Bug fixes
+
+* **deps:** run multivendor-netconf-mcp 0.5.1 ([#87](https://github.com/Jitter00/holddown/issues/87)) ([98207ab](https://github.com/Jitter00/holddown/commit/98207ab42ab01ed3c553a83b7dbf6264a32e9b4f))
+
 ## [0.38.0](https://github.com/Jitter00/holddown/compare/v0.37.0...v0.38.0) (2026-12-14)
 
 
