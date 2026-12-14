@@ -36,7 +36,7 @@ What differs on EOS:
   runs out, and saved with the change by a confirm. The server keeps the configuration as
   it was right after the commit and compares it with the switch's before it confirms; when
   something else changed, it lists it and confirms nothing. A person decides on the switch.
-  (multivendor-netconf-mcp, branch `fix/foreign-candidate`, not yet released.)
+  (multivendor-netconf-mcp 0.5.1 and later.)
 
 ## How EOS behaved
 
