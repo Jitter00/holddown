@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/Jitter00/holddown/compare/v0.39.0...v0.40.0) (2026-12-14)
+
+
+### Features
+
+* dry-run a production change again before its commit ([#91](https://github.com/Jitter00/holddown/issues/91)) ([1c71377](https://github.com/Jitter00/holddown/commit/1c71377d5b0f8e04029cecc8e7bdb308e6fd185a))
+
 ## [0.39.0](https://github.com/Jitter00/holddown/compare/v0.38.1...v0.39.0) (2026-12-14)
 
 
