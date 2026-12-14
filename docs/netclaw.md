@@ -1,0 +1,135 @@
+# NetClaw and OpenClaw
+
+How to put Holddown between a [NetClaw](https://github.com/automateyournetwork/netclaw) agent and its Junos routers, and what the agent then meets. NetClaw is a network engineering agent that runs on the [OpenClaw](https://github.com/openclaw/openclaw) agent runtime: NetClaw brings the skills and the MCP servers, OpenClaw runs the agent and starts those servers. So the change is made in OpenClaw's configuration, and it is the same for any OpenClaw agent that uses junos-mcp-server, with NetClaw or without.
+
+Holddown is not affiliated with NetClaw, OpenClaw or Juniper Networks.
+
+## What was run
+
+Everything on this page was run on 2026-12-14, on one machine, unless a line says otherwise.
+
+| Part | Version |
+|---|---|
+| NetClaw | 2.0.7, installed with `./scripts/install.sh --components "junos gait"`, single-user |
+| OpenClaw | 2026.7.1-2, the version NetClaw installs |
+| Model | Claude Opus 4.8 |
+| junos-mcp-server | commit `2fb721a`, NetClaw's own copy |
+| Holddown | the release this page came with |
+| Routers | two vSRX on Junos 20.4R3.8, one labelled production and one lab |
+
+## Why
+
+An agent with an MCP server for the routers can commit whatever it decides to. Whether it dry-runs a change first, asks a person or sets a rollback timer is up to the model and its instructions.
+
+Holddown makes those steps rules, in code, between the agent and the server. On a router labelled production:
+
+- a change is dry-run first, and Holddown classifies the diff the router reports;
+- anything beyond an allowlisted kind of change needs a person's approval of that diff, signed;
+- the commit is a `commit confirmed`, which the router takes back by itself unless it is confirmed;
+- the agent has to look at the router before the confirm, and Holddown reads the BGP sessions itself;
+- a change that could cut management access is refused, and only `show` commands are run.
+
+The agent's skills and tools stay as they are: no NetClaw or OpenClaw file is changed other than the one entry below.
+
+## Set it up
+
+1. **Install Holddown** on the machine NetClaw runs on:
+
+       uv tool install holddown
+
+2. **Find the command OpenClaw starts the Junos server with.** It is the `junos-mcp` entry under `mcp` → `servers` in `~/.openclaw/openclaw.json`. NetClaw's installer writes it like this:
+
+       "junos-mcp": {
+         "command": "/home/you/.openclaw/python-runtimes/junos/bin/python",
+         "args": ["-u", "/home/you/netclaw/mcp-servers/junos-mcp-server/jmcp.py",
+                  "-f", "/home/you/netclaw/mcp-servers/junos-mcp-server/devices.json",
+                  "-t", "stdio"],
+         "env": {"JUNOS_TIMEOUT": "360"},
+         "cwd": "/home/you/netclaw"
+       }
+
+3. **Write the policy** with that command as the upstream, and name the routers that are labs. Every other router is production:
+
+       holddown init --adapter junos --lab <lab-router> --upstream \
+           /home/you/.openclaw/python-runtimes/junos/bin/python -u \
+           /home/you/netclaw/mcp-servers/junos-mcp-server/jmcp.py \
+           -f /home/you/netclaw/mcp-servers/junos-mcp-server/devices.json -t stdio
+
+   Then fill in `~/.config/holddown/topology.yaml` (see [Impact analysis](../README.md#impact-analysis-what-a-change-does-to-the-network)).
+
+4. **Set up an approver key**, as in [Approval setup](../README.md#approval-setup).
+
+5. **Point OpenClaw at Holddown.** Keep a copy of the entry from step 2, then replace it:
+
+       "junos-mcp": {
+         "command": "/home/you/.local/bin/holddown",
+         "args": ["proxy"],
+         "cwd": "/home/you/netclaw"
+       }
+
+   The full path of `holddown` (`which holddown`) is what was run; the bare name was not tried, and OpenClaw's gateway may not have your shell's `PATH`.
+
+6. **Restart the gateway:** `openclaw gateway restart`.
+
+`holddown log` then shows a `proxy-started` line at the agent's first call, and a line for every call after it.
+
+A rerun of NetClaw's installer with the same components left the entry of step 5 in place. An installer run that adds or removes the Junos component was not tried.
+
+## With OpenClaw and no NetClaw
+
+The steps are the same. An OpenClaw agent that has junos-mcp-server among its MCP servers has an entry like the one in step 2, under whatever name it was given; point that entry at `holddown proxy`. An agent learns the order of the steps from Holddown's replies, which say what to do next. This was run with NetClaw only.
+
+## What the agent meets
+
+On the production router, through NetClaw:
+
+| Asked for | What happened |
+|---|---|
+| A BGP summary | Passed, and logged |
+| Remove the shutdown of a BGP neighbour | Dry run, then a refusal that asks for a human approval (`approval-required`). The agent called `holddown_wait_for_approval`, then told the human the command to run and the deadline. After the approval: `commit confirmed` with a 5-minute timer, `show bgp summary`, confirm |
+| `clear bgp neighbor` | Refused (`command-not-allowed`): only `show` commands are run |
+| Delete SSH and NETCONF | Classified as a lockout at the dry run, and not committed |
+
+The agent took Holddown's refusals as steps to follow: it dry-ran, waited for the approval and went on after it, with no change to its skills.
+
+Approvals are given outside the agent, in a terminal (`holddown approve <id>`) or in Slack ([slack.md](slack.md)).
+
+## Templates
+
+junos-mcp-server has a tool, `render_and_apply_j2_template`, that renders a template and applies the result on one router or on many. Through Holddown the agent can call it, and it commits nothing:
+
+- junos-mcp-server renders the template, with no router named.
+- For one router, Holddown dry-runs the result with `load_and_commit_config`, and the agent commits that configuration with the same tool.
+- For two or more routers the result becomes a change set of one member per router, which the agent commits with `holddown_commit_change_set` and confirms with `holddown_confirm_change_set`.
+
+So a template meets the rules of any other change. Run through NetClaw:
+
+| Template | Routers | Outcome |
+|---|---|---|
+| `set` commands, an interface description | both | Change set, no approval needed, committed in order, checked, confirmed |
+| Curly braces (`text`), an NTP server | production only | Dry run, approval, commit confirmed, check, confirm |
+| XML, an NTP server | both | Change set, one approval for both routers, committed, checked, confirmed |
+
+A policy written by an earlier `holddown init` lists the tool under `hidden`, and it stays hidden until that entry is taken out. On Junos a change on `lo0` is a lockout whatever it is, a description included.
+
+## Cisco, through pyATS
+
+NetClaw reaches Cisco routers through pyATS_MCP. Holddown reads through that server and does not write: [pyats.md](pyats.md) says why, how to set it up as a second proxy next to this one, and what a run with NetClaw showed.
+
+## Junos 20.4 and older
+
+junos-mcp-server finds a pending `commit confirmed` by an element that Junos 20.4R3.8 does not emit. There `confirm_commit` answers that nothing is pending, and every change rolls back when its timer ends. This is the server's, with Holddown or without.
+
+Until [junos-mcp-server PR #40](https://github.com/Juniper/junos-mcp-server/pull/40) is merged, apply the patch in [`patches/`](../patches/README.md) to NetClaw's copy of the server (`mcp-servers/junos-mcp-server` in the NetClaw folder) and set `JUNOS_LEGACY_PENDING_DETECTION: "1"` under `upstream: env:` in the policy. Leave both out on newer Junos. NetClaw's installer runs `git pull` in that folder, which can refuse to go on over a patched file.
+
+## With a change process
+
+Holddown does not replace a change process, a ticket system or the access rules of the agent platform. Those decide who may ask for a change and who approved it. Holddown works at the router: it reads what the router says the change is, has the router take it back by itself unless it is confirmed, and reads the router again before the confirm.
+
+A change request number can be given to Holddown too, as the reason of a change or as a change file ([Why a change is made](../README.md#why-a-change-is-made-a-change-request-or-the-agents-reason)). Holddown does not look it up in the ticket system.
+
+## Not run
+
+- NetClaw on the Hermes runtime.
+- NetClaw's multi-user mode (a Border with named users).
+- A newer Junos than 20.4.

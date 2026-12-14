@@ -162,6 +162,23 @@ class Platform:
 
 
 @dataclass(frozen=True)
+class Template:
+    """A tool of the upstream that renders a template and can commit the result itself, on
+    one router or several. Holddown has the upstream render it and nothing more: the
+    result goes the way of any change, as a dry run on one router or as a change set."""
+    content: str                  # argument names: the template,
+    variables: str                # its variables,
+    apply: str                    # and the one that makes the upstream commit
+    # The configuration inside the reply to a render, or None when it has none.
+    rendered: Callable[[str], str | None]
+    # The format of a rendered configuration, where the commit tool has to be told.
+    format_of: Callable[[str], str] | None = None
+    # Arguments the tool takes that mean nothing through Holddown (the commit comment,
+    # the timer): an agent that gives them is not refused for it.
+    ignored: tuple = ()
+
+
+@dataclass(frozen=True)
 class Server:
     name: str
     # Argument names of the upstream's tools.
@@ -220,6 +237,8 @@ class Server:
     # where the server has them. The proxy does not pass them on: it asks for the whole
     # output, redacts it and filters it itself, so that no pattern is tried on a secret.
     filters: tuple = ()
+    # The server's template tool, named under `template` in `tools`. None: it has none.
+    template: Template | None = None
 
     def platform(self, name):
         """One of this server's platforms, or None when it has none of that name."""

@@ -7,6 +7,7 @@ from . import (
     ADDRESS,
     Platform,
     Server,
+    Template,
     expectations,
     isis_adjacencies,
     ospf_adjacencies,
@@ -379,6 +380,25 @@ BASELINE = {"interfaces": ("show interfaces terse", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
 
+def rendered(text):
+    """The configuration in junos-mcp-server's reply to a render without apply_config."""
+    found = re.search(r"\*\*Rendered Configuration:\*\*\n```\n(.*)\n```\n\nTo apply", text,
+                      re.S)
+    return found.group(1) if found else None
+
+
+def format_of(config):
+    """`set`, `xml` or `text`, by junos-mcp-server's own rule for a rendered template: XML
+    starts with <, and only set, delete, activate and deactivate lines make it `set`."""
+    if config.lstrip().startswith("<"):
+        return "xml"
+    lines = [line.strip() for line in config.strip().splitlines()]
+    if all(re.match(r"(set|delete|deactivate|activate)\s", line)
+           for line in lines if line and not line.startswith("#")):
+        return "set"
+    return "text"
+
+
 SERVER = Server(
     name="junos_mcp_server",
     router="router_name",
@@ -404,7 +424,7 @@ SERVER = Server(
     # abbreviations: "| s" is save).
     pipes=("display", "compare"),
     tools={
-        "hidden": ["execute_junos_pfe_command", "render_and_apply_j2_template"],
+        "hidden": ["execute_junos_pfe_command"],
         "read": ["get_router_list", "get_junos_config", "junos_config_diff",
                  "gather_device_facts"],
         "command": ["execute_junos_command", "execute_junos_command_batch"],
@@ -412,7 +432,13 @@ SERVER = Server(
         "confirm": "confirm_commit",
         # Not in Juniper's junos-mcp-server; the proxy uses it where the upstream lists it.
         "rollback": "rollback_commit",
+        # Rendered by the upstream, never applied by it: see Template.
+        "template": "render_and_apply_j2_template",
     },
+    template=Template(
+        content="template_content", variables="vars_content", apply="apply_config",
+        rendered=rendered, format_of=format_of,
+        ignored=("dry_run", "commit_comment", "confirm_timeout_mins", "timeout")),
     upstream=("junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"),
     upstream_hint=(
         "  # cwd: /path/to/junos-mcp-server\n"

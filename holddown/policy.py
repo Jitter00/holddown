@@ -124,6 +124,9 @@ class Policy:
     # the seconds a change gets for its checks to pass before Holddown uses it. 0: a change
     # has until its timer, and the router rolls it back.
     rollback: str = ""
+    # The upstream's tool that renders a template and can commit the result itself, where
+    # the server has one. Holddown has it render only; see adapters.Template.
+    template: str = ""
     check_seconds: int = 0
     # Secrets in what the routers show are replaced before the text leaves Holddown: in
     # replies to the agent, and in the diffs an approver, Slack and the audit log get.
@@ -869,6 +872,8 @@ def load(path=None):
         changes_required=changes.get("required") is True,
         set_commit=_set_commit(changes.get("set_commit", "in-order")),
         rollback=str(tools.get("rollback", server.tools.get("rollback")) or ""),
+        template=(str(tools.get("template", server.tools.get("template")) or "")
+                  if server.template else ""),
         check_seconds=window,
         redact=redaction,
     )
