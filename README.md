@@ -1074,6 +1074,15 @@ How it is worked out:
    change set is compared for every member before its first commit, since a member's
    commit may take down what the next one sees. The audit log keeps `state-read` and
    `state-compared`.
+6. **So is the diff.** Just before the commit Holddown also dry-runs the change again, on a
+   production router. When the router's diff is no longer the one that was judged (another
+   change was committed since, perhaps one approved a minute earlier from the same Slack
+   channel, or somebody configured the router), the approval was for another change: the
+   commit is refused (`config-changed`), nothing is sent, and the change has to be dry-run
+   again, which asks the approver again. A change the router already holds is refused the
+   same way. A change set is dry-run again for every member before its first commit. It
+   costs one more dry run per commit; `production: recheck_diff: false` turns it off. The
+   audit log keeps `diff-rechecked`.
 
 The analysis is computed once, in the proxy, from the diff before secrets are taken out,
 stored with the request and **signed with the approval**: an approval counts only for the

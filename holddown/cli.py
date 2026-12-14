@@ -81,6 +81,7 @@ production:
   # max_timer_minutes: 15         # longest rollback timer a commit may ask for
   # plan_ttl_minutes: 60          # how long a dry run stays good for its commit
   # bgp_check: false              # do not hold a confirm until the BGP sessions are right
+  # recheck_diff: false           # do not dry-run again just before a commit
 
 # The routers and links a change is placed on, to say what it does to the network (see
 # "Impact analysis" in the README). Required: `holddown init` writes a topology.yaml next
