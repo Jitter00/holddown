@@ -1283,7 +1283,8 @@ On the bastion, from a checkout of this repository:
 It needs OpenSSH and Python 3 with `venv` (on Debian and Ubuntu: `apt install python3-venv`),
 and stops with a message when one is missing.
 
-It creates the `holddown` user and the `holddown-approvers` group and lays the files out as:
+It creates the `holddown` and `holddown-slack` users and the `holddown-approvers` group and
+lays the files out as:
 
 | Path | What | Who can change it |
 |---|---|---|
@@ -1292,6 +1293,7 @@ It creates the `holddown` user and the `holddown-approvers` group and lays the f
 | `/etc/holddown/policy.yaml` | policy | root |
 | `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |
 | `/etc/holddown/allowed_signers` | approvers' signing keys | root |
+| `/etc/holddown/slack_approver_key`, `slack_bot_token`, `slack_app_token` | the Slack service's signing key and tokens (mode 600) | `holddown-slack` |
 | `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`), the proxy's own record of dry runs and approval requests (`plans/`, `requests/`) | `holddown`, and approvers for approvals and the audit log |
 
 Running it again upgrades the program and leaves the policy, signers and state alone.
@@ -1338,6 +1340,25 @@ names, and exits with an error when a change was not rolled back, so that
    (`usermod -aG holddown-approvers alice`) and register their signing key
    (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run
    `holddown pending`, `approve`, `deny` and `log` from their own account.
+5. **Slack on the bastion** (optional). The installer also sets up `holddown slack` as a
+   service, `holddown-slack.service`, under a user of its own, `holddown-slack`: it holds the
+   Slack signing key and tokens, and nothing of the proxy's, so neither user can act as the
+   other. It is in `holddown-approvers`, to write answers and the audit log. The installer
+   makes its signing key (`/etc/holddown/slack_approver_key`), allows it to sign as `slack`
+   in `/etc/holddown/allowed_signers`, and leaves an empty `slack_bot_token` and
+   `slack_app_token` in `/etc/holddown`, owned by that user with mode 600. To start it:
+   1. create the Slack app and copy the two tokens into those files
+      ([docs/slack.md](docs/slack.md), steps 1 to 3);
+   2. add the `approvals: slack:` section to `/etc/holddown/policy.yaml` (channel and
+      approvers; the file names are the defaults) and to every further
+      `/etc/holddown/<name>.yaml`, since each proxy checks Slack answers with its own policy;
+   3. run the installer again. It runs `holddown slack --check` as `holddown-slack`, which
+      posts one test message, and starts the service only when every step passes; when one
+      fails, it prints what to fix. After that, running it again restarts the service on
+      the upgraded program.
+
+   `journalctl -u holddown-slack` shows what the service does. The unit restarts it on
+   failure and gives it no write access outside `/var/lib/holddown`.
 
 ### Agent machine
 

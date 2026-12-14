@@ -310,6 +310,11 @@ def test_a_slack_section_names_its_files_beside_the_policy(tmp_path):
     assert slack._token(missing, "HOLDDOWN_NO_SUCH_TOKEN", held.api) == "held-by-the-proxy"
     with pytest.raises(SystemExit, match="no Slack token"):
         slack._token(tmp_path / "none", "HOLDDOWN_NO_SUCH_TOKEN")
+    # The bastion's installer leaves an empty file in place for each token.
+    empty = tmp_path / "empty"
+    empty.write_text("\n")
+    with pytest.raises(SystemExit, match="the file is empty"):
+        slack._token(empty, "HOLDDOWN_NO_SUCH_TOKEN")
 
 
 def test_the_labs_slack_policy_is_its_policy_with_a_slack_section():

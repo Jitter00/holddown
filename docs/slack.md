@@ -164,11 +164,43 @@ needs one more approval.
 | A request never appears | Is `holddown slack` running? `holddown pending` shows whether a request was made at all. The service and the proxy must share the state folder: the same user, and the same `HOLDDOWN_STATE` if you set one |
 | A press says you are not an approver | Your member id is not under `approvers` |
 
+## How to run it
+
+Whoever can read the service's signing key, or its tokens, can approve as any listed
+approver: the proxy takes what that key signs. So the question is which user runs it,
+next to the user the agent runs as.
+
+| Where | How | For |
+|---|---|---|
+| Your own machine, in a terminal | `holddown slack`, as above; Ctrl-C stops it | Trying it, on a lab. Not a real control: the agent runs as you, so its shell can read the key and the tokens in `~/.config/holddown` and approve its own changes |
+| Your own machine, as a user service | the unit below, `systemctl --user` | The same, without a terminal held open, restarted when it fails. Still the agent's user: no safer |
+| A bastion | `holddown-slack.service`, set up by `deploy/install-bastion.sh` under a user of its own ([Slack on the bastion](../README.md#bastion-install)) | Real approvals. The agent reaches the bastion only through its proxy command, and the key and tokens are readable only by `holddown-slack` |
+
+For real approvals, run it on the bastion, or anywhere the agent has no shell as the
+service's user.
+
+A user unit, `~/.config/systemd/user/holddown-slack.service`:
+
+```ini
+[Unit]
+Description=Holddown: approval requests in Slack (lab)
+
+[Service]
+Environment=HOLDDOWN_POLICY=%h/holddown/lab/srlinux/policy.slack.yaml
+ExecStart=%h/.local/bin/holddown slack
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+with the path to your checkout in `HOLDDOWN_POLICY`, then
+`systemctl --user enable --now holddown-slack` and `journalctl --user -u holddown-slack`.
+
 ## Your own routers
 
 The same section goes into your own policy (`holddown init` writes one with the section
-commented out). On a shared host, run the service as its own user with a systemd unit, the
-tokens and the key readable only by that user, and the approvals folder and audit log
-writable by it: see [Reference deployment](../README.md#reference-deployment-agent-separate-from-the-holddown-bastion).
-Whoever holds the service's key or its tokens can approve as any listed approver, and the
-diffs are sent to Slack; `THREAT_MODEL.md` has the detail.
+commented out). On a bastion, `deploy/install-bastion.sh` sets the service up for you; see
+[How to run it](#how-to-run-it). The requests, diffs included, are sent to Slack;
+`THREAT_MODEL.md` has the detail.

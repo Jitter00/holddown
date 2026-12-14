@@ -429,12 +429,15 @@ def _token(path, variable, proxy=""):
     if value:
         return value
     try:
-        return Path(path).read_text().strip()
+        value, why = Path(path).read_text().strip(), "the file is empty"
     except OSError as error:
-        if proxy:
-            return "held-by-the-proxy"
-        raise SystemExit(f"holddown: no Slack token: set {variable} or write it to {path} "
-                         f"({error.strerror})") from None
+        value, why = "", error.strerror
+    if value:
+        return value
+    if proxy:
+        return "held-by-the-proxy"
+    raise SystemExit(f"holddown: no Slack token: set {variable} or write it to {path} "
+                     f"({why})")
 
 
 # What Slack's error codes mean for this setup, and what to do about them.
