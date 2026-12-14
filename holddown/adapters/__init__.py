@@ -29,6 +29,7 @@ ADAPTERS = {
     "iosxr": ("netconf_mcp", "iosxr"),
     "junos_netconf": ("netconf_mcp", "junos"),
     "eos": ("netconf_mcp", "eos"),
+    "pyats": ("pyats_mcp", "ios"),
 }
 NAMES = tuple(ADAPTERS)
 # Every finding a platform may give, as family or family.kind. A policy names a family to
@@ -57,6 +58,7 @@ SERVERS = {
     "junos_mcp_server": "junos",
     "holddown_ios_mcp": "ios",
     "holddown_srlinux_mcp": "srlinux",
+    "pyats_mcp": "pyats",
 }
 
 
@@ -208,6 +210,12 @@ class Server:
     # unconfirmed change back; the tool is named under `rollback` in `tools`. Empty: the
     # server cannot roll a change back before its timer, and the timer is all there is.
     rollback_ok: str = ""
+    # True for a server that has no dry run and no commit a router takes back by itself:
+    # nothing a change is held to. Holddown passes its read and command tools and has no
+    # commit or confirm tool for it. `writes` are its tools that change a router or run a
+    # program, which a policy cannot list as tools an agent may call.
+    read_only: bool = False
+    writes: tuple = ()
     # The arguments of the command tools that filter the output (holddown.filters.NAMES),
     # where the server has them. The proxy does not pass them on: it asks for the whole
     # output, redacts it and filters it itself, so that no pattern is tried on a secret.

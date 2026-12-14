@@ -821,6 +821,7 @@ def load(path=None):
     window = (raw.get("checks") or {}).get("seconds") or 0
     if isinstance(window, bool) or not isinstance(window, int) or window < 0:
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
+    listed = _tools(tools, server)
     policy = Policy(
         upstream=raw["upstream"],
         server=server,
@@ -828,8 +829,8 @@ def load(path=None):
         hidden=set(tools.get("hidden") or []),
         read=set(tools.get("read") or []),
         command=set(tools.get("command") or []),
-        commit=tools["commit"],
-        confirm=tools["confirm"],
+        commit=listed["commit"],
+        confirm=listed["confirm"],
         allow_prefixes=tuple(p.lower() for p in commands.get("allow_prefixes") or []),
         deny_findings=_findings(prod, "deny_findings"),
         allow_findings=_findings(prod, "allow_findings"),
@@ -877,6 +878,32 @@ def load(path=None):
         policy.inventory.topology_extra = topology.read_file(settings, path.parent)
         policy.inventory.topology = policy.topology
     return policy
+
+
+def _tools(tools, server):
+    """The commit and the confirm tool a policy names. A read-only server has neither,
+    and none of its tools that change a router can be listed for an agent to call."""
+    named = {key: str(tools.get(key) or "") for key in ("commit", "confirm")}
+    if not server.read_only:
+        missing = [key for key, name in named.items() if not name]
+        if missing:
+            raise SystemExit(f"holddown: tools: {' and '.join(missing)} must name the "
+                             f"upstream's tool{'s' if len(missing) > 1 else ''}.")
+        return named
+    if any(named.values()):
+        raise SystemExit(
+            f"holddown: tools: the server {server.name} is read-only through Holddown, so "
+            f"`commit` and `confirm` cannot be named. It has no dry run and no commit "
+            f"that a router takes back by itself, and the rules for a change need both.")
+    asked = [str(name) for key in ("read", "command") for name in tools.get(key) or []]
+    writes = sorted(set(asked) & set(server.writes))
+    if writes:
+        raise SystemExit(
+            f"holddown: tools: {', '.join(writes)} cannot be listed under `read` or "
+            f"`command`: on the server {server.name} "
+            f"{'it changes' if len(writes) == 1 else 'they change'} a router or run a "
+            f"program, with nothing Holddown can hold a change to.")
+    return named
 
 
 def _topology(raw, path):

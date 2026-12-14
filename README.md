@@ -834,7 +834,7 @@ A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see belo
 Each adapter has a page under [`docs/`](docs/) that says how a change is written for it, how
 its rollback works and how the platform behaved: [srlinux](docs/srlinux.md),
 [ios](docs/ios.md), [iosxe](docs/iosxe.md), [iosxr](docs/iosxr.md),
-[junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md). How each platform locks, dry-runs and rolls
+[junos_netconf](docs/junos-netconf.md), [eos](docs/eos.md), [pyats](docs/pyats.md). How each platform locks, dry-runs and rolls
 back, and what that risks when somebody else configures the router at the same time, is in
 [commit-safety](docs/commit-safety.md).
 
@@ -854,6 +854,7 @@ adapter is one server with one platform, and a policy for routers of one kind na
 | `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `junos_netconf` (default) | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
 | `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
+| `pyats` | [pyATS_MCP](https://github.com/automateyournetwork/pyATS_MCP) | none: read-only through Holddown, which passes its show commands and hides its configure tools ([why](docs/pyats.md)) |
 
 Findings have the same names in all of them, so the `production:` section of a policy reads
 the same for any vendor. A finding is a family or a kind of one (`family.kind`). A policy
@@ -947,6 +948,7 @@ each router its platform:
 | `junos_mcp_server` | `junos` |
 | `holddown_ios_mcp` | `ios` |
 | `holddown_srlinux_mcp` | `srlinux` |
+| `pyats_mcp` (read-only) | `ios` |
 
 - **Each router is judged by its own platform**: its diff classifier, its command rules, its
   BGP check, and how long it is given to roll back. A command sent to several routers has
