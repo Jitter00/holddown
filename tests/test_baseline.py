@@ -593,8 +593,8 @@ def test_a_set_says_by_router_what_it_takes_down(signed, monkeypatch, capsys):
     assert refused[0] and "(approval-required)" in refused[1]
     (record,) = st.list_approvals()
     assert record["expected_down"] == asked["expected_down"]
-    assert "on xe2, interface GigabitEthernet2 may go down; the baseline lets that go" in \
-        record["diff"]
+    # Said once, as its own field, and not again under the diff.
+    assert "GigabitEthernet2 may go down" not in record["diff"]
     approve(monkeypatch, policy, signed[1], record["id"])
     assert "- on xe2, interface GigabitEthernet2 may go down" in capsys.readouterr().out
     name = {"change_set": next(iter(session.sets.values())).id}

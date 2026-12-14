@@ -215,6 +215,39 @@ def test_the_server_reads_back_what_a_commit_changed(server):
     assert server.changed(RUNNING, RUNNING) == []
 
 
+class LockedRouter:
+    """A router whose configuration lock somebody else holds, as IOL 17.12 answers then."""
+    sent = []
+
+    def __init__(self, name):
+        self.ssh = self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def find_prompt(self):
+        return "ios1#"
+
+    def run(self, command, expect=None):
+        self.sent.append(command)
+        if command.startswith("configure terminal"):
+            return ("Configuration mode is locked by process '91' user 'admin' from "
+                    "terminal '2'. Please try later.")
+        return RUNNING
+
+
+def test_a_commit_takes_the_configuration_lock_or_changes_nothing(server, monkeypatch):
+    monkeypatch.setattr(server, "Router", LockedRouter)
+    reply = server.load_and_commit_config("ios1", BGP, confirm_timeout_mins=2)
+    assert "another session holds the configuration lock" in reply
+    assert "nothing was changed" in reply
+    assert "configure terminal lock revert timer 2" in LockedRouter.sent
+    assert not any("neighbor" in line for line in LockedRouter.sent)
+
+
 @pytest.mark.parametrize("diff,expect,wide", [
     ('+ router bgp 65001 / neighbor 10.0.1.2 shutdown', {'10.0.1.2': 'down'}, False),
     ('+ router bgp 65001 / nei 10.0.1.2 shut', {'10.0.1.2': 'down'}, False),
@@ -246,3 +279,50 @@ def test_the_igp_on_an_interface(line, effect):
     from holddown.adapters import ios
     assert ios.effects(line) == (fx.Effect(fx.IGP_LINK, *effect),)
     assert ios.findings(line) == ("routing.igp",) or "routing.igp" in ios.findings(line)
+
+
+class Running:
+    """A router that holds `running` and keeps what it is sent."""
+
+    def __init__(self, running):
+        self.running, self.sent, self.ssh = running, [], self
+
+    def __call__(self, name):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def find_prompt(self):
+        return "ios1(config)#"
+
+    def run(self, command, expect=None):
+        self.sent.append(command)
+        if command == "show running-config":
+            return self.running
+        if command.startswith(" description"):
+            self.running = self.running.replace(" description to ios2", command)
+        return ""
+
+
+@pytest.mark.parametrize("meanwhile, refused", [
+    (lambda text: text.replace("hostname ios1", "hostname theirs"), True),   # somebody else
+    (lambda text: text, False),                                              # nothing else
+    (lambda text: RUNNING, False),                     # the timer ran: as before the commit
+])
+def test_a_confirm_is_refused_when_somebody_else_configured_during_the_timer(
+        server, monkeypatch, tmp_path, meanwhile, refused):
+    monkeypatch.setenv("HOLDDOWN_IOS_STATE", str(tmp_path))
+    router = Running(RUNNING)
+    monkeypatch.setattr(server, "Router", router)
+    reply = server.load_and_commit_config("ios1", "interface Ethernet0/1\n description new",
+                                          confirm_timeout_mins=2)
+    assert reply.startswith("Configuration committed on ios1")
+    router.running = meanwhile(router.running)
+    reply = server.confirm_commit("ios1")
+    assert reply.startswith("Error on ios1: not confirmed") == refused
+    assert ("hostname theirs" in reply) == refused
+    assert ("configure confirm" in router.sent) == (not refused)

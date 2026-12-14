@@ -37,6 +37,11 @@ What the `junos_netconf` adapter expects of its upstream server, how a change is
   Holddown would wait for a confirm the router knows nothing of.
 - **A commit while a confirmed commit is pending is refused.** On Junos any later commit
   makes the pending one permanent.
+- **Somebody else's commit confirms Holddown's change.** The same rule cuts the other way:
+  an engineer who commits anything on the router while Holddown's change waits for its
+  confirm makes that change permanent, checks or not, and the timer no longer runs.
+  Neither Holddown nor the server can stop it. The router's commit history (`show system
+  commit`) shows who committed after Holddown. The same holds with junos-mcp-server.
 
 ## How Junos behaved
 

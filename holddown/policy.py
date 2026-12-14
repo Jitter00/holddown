@@ -112,6 +112,11 @@ class Policy:
     # Change files: the folder a person keeps them in, and whether a change set needs one.
     changes_dir: Path = Path("changes")
     changes_required: bool = False
+    # How the members of a change set are committed: "in-order", one after the other in
+    # the set's order (the far router first, so that a change cannot cut the path to a
+    # router not yet committed), or "together", all at once, where every router is
+    # managed out of band and no change can cut the path to another.
+    set_commit: str = "in-order"
     # The upstream's tool that takes an unconfirmed change back now, where it has one, and
     # the seconds a change gets for its checks to pass before Holddown uses it. 0: a change
     # has until its timer, and the router rolls it back.
@@ -857,6 +862,7 @@ def load(path=None):
         changes_dir=(Path(changes["dir"]).expanduser() if changes.get("dir")
                      else path.parent / "changes"),
         changes_required=changes.get("required") is True,
+        set_commit=_set_commit(changes.get("set_commit", "in-order")),
         rollback=str(tools.get("rollback", server.tools.get("rollback")) or ""),
         check_seconds=window,
         redact=redaction,
@@ -1515,6 +1521,16 @@ def set_seconds(change_set):
     return -(-least // 60) * 60
 
 
+SET_COMMITS = ("in-order", "together")
+
+
+def _set_commit(said):
+    if said not in SET_COMMITS:
+        raise SystemExit(f"holddown: changes: set_commit is one of {', '.join(SET_COMMITS)}, "
+                         f"not {said!r}")
+    return said
+
+
 def set_timers(policy, change_set, asked=None):
     """(seconds, {router: the timer in its adapter's unit}, rule, reason) for the commit
     of a set. Every member gets the same time. `asked` is the timer the agent asked for,
@@ -1579,8 +1595,11 @@ def set_forecast(policy, change_set):
                 "give its id to the human and retry when it is approved."
                 if set_needs_approval(policy, change_set) else " It needs no approval.")
     return (f"Holddown: change set {name} is recorded. Next: call {SET_COMMIT} with "
-            f"change_set={name}.{approval} Holddown then commits the members itself, in "
-            f"this order: {', '.join(change_set.routers)}, each with a rollback timer of "
+            f"change_set={name}.{approval} Holddown then commits the members itself, "
+            + (f"all at once: {', '.join(change_set.routers)}, "
+               if policy.set_commit == "together" else
+               f"in this order: {', '.join(change_set.routers)}, ")
+            + f"each with a rollback timer of "
             f"{seconds} seconds. After that, check every router with a show command and "
             f"call {SET_CONFIRM} with change_set={name}. Holddown confirms all the members "
             f"or none; a member that is not confirmed rolls back by itself when its timer "

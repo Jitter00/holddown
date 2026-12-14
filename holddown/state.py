@@ -155,9 +155,8 @@ class ChangeSet:
                  for kind, listed in (("reachable", self.reachable),
                                       ("prefixes", self.prefixes))
                  for router in order(listed) for entry in listed[router]]
-        said += [f"{line}; the baseline lets that go"
-                 for router in order(self.expected)
-                 for line in policy.expected_text(self.expected[router], router)]
+        # What the set is meant to take down is not repeated here: the approver is shown
+        # it as its own field, and it is signed as its own part of the approval.
         if self.check:
             said.append(f"if the checks do not pass within {self.check} seconds of the "
                         f"commit, Holddown rolls the set back at once")

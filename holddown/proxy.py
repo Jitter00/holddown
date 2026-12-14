@@ -1717,11 +1717,13 @@ def build(upstream, policy, session, source=None):
         return content
 
     async def commit_set(name, args):
-        """Commit every member of a change set, in its order. Every router of the set is
+        """Commit every member of a change set, in its order, or all at once where the
+        policy's `changes: set_commit` is `together`. Every router of the set is
         held first, so that the set is judged against what is on the routers and nothing
         else is committed in between. Each member is committed as any change is, with the
-        timer the set was sized for. The first member that fails stops the rest: what was
-        committed is then not confirmed and rolls back by itself."""
+        timer the set was sized for. In order, the first member that fails stops the rest;
+        all at once, one that fails stops the set. What was committed is then not
+        confirmed and rolls back by itself."""
         change_set = pol.find_set(session, args.get("change_set"))
         routers = change_set.routers if change_set else []
         async with contextlib.AsyncExitStack() as held:
@@ -1779,49 +1781,74 @@ def build(upstream, policy, session, source=None):
                          hash="", findings=[], command=None, dry_run=False,
                          change_set=change_set.id)
                 raise
-            content, started, done = [], time.time(), []
-            for member in change_set.members:
+            started = time.time()
+
+            async def commit_member(member):
+                """(what the router answered, why the set stops here or "")."""
                 router = member["router"]
                 a = policy.adapter_for(router)
                 late = time.time() - started > len(routers) * pol.SET_COMMIT_SECONDS
-                problem = ("the commits before it took longer than the set's timers allow "
-                           "for" if late else "")
-                if not problem:
-                    one = pol.Verdict(
-                        "allow", verdict.rule, label=policy.label(router),
-                        change_hash=member["hash"], findings=tuple(member["findings"]),
-                        request=verdict.request, approver=verdict.approver,
-                        change_set=change_set.hash)
-                    try:
-                        reply = await sent(policy.commit,
-                                           {**member["args"], a.timer: timers[router]}, one, a)
-                        reply = reply[0] if isinstance(reply, tuple) else reply
-                    except Exception as error:      # noqa: BLE001  refused, or the upstream is gone
-                        reply = [types.TextContent(type="text", text=str(error))]
-                    content += [types.TextContent(type="text", text=f"== {router} =="), *reply]
-                    now = session.pending.get(router)
-                    if (now is None or now.change_hash != member["hash"]
-                            or now.change_set != change_set.hash):
-                        problem = "the commit failed"
-                    elif now.differs:
-                        problem = f"what it changed is not what its dry run showed ({now.differs})"
-                if problem:
-                    change_set = session.sets.get(change_set.hash, change_set)
-                    if not change_set.committed:    # a set serves one commit, begun or not
-                        change_set.committed.append("")
-                        session.sets[change_set.hash] = change_set
-                    session.notices.append(st.audit(
-                        "change-set-stopped", change_set=change_set.id, router=router,
-                        note=problem, committed=done))
-                    raise Refused(
-                        f"Holddown: the commit of change set {change_set.id} stopped at "
-                        f"{router}: {problem}. Committed before it: "
-                        f"{', '.join(done) or 'nothing'}. Holddown will confirm nothing of "
-                        f"this set, and what was committed rolls back by itself within "
-                        f"{seconds} seconds. Tell the human; do not make the set again "
-                        f"before the routers have rolled back.\n\n"
-                        + "\n".join(item.text for item in content if getattr(item, "text", "")))
-                done.append(router)
+                if late:
+                    return [], ("the commits before it took longer than the set's timers "
+                                "allow for")
+                one = pol.Verdict(
+                    "allow", verdict.rule, label=policy.label(router),
+                    change_hash=member["hash"], findings=tuple(member["findings"]),
+                    request=verdict.request, approver=verdict.approver,
+                    change_set=change_set.hash)
+                try:
+                    reply = await sent(policy.commit,
+                                       {**member["args"], a.timer: timers[router]}, one, a)
+                    reply = reply[0] if isinstance(reply, tuple) else reply
+                except Exception as error:      # noqa: BLE001  refused, or the upstream is gone
+                    reply = [types.TextContent(type="text", text=str(error))]
+                reply = [types.TextContent(type="text", text=f"== {router} =="), *reply]
+                now = session.pending.get(router)
+                if (now is None or now.change_hash != member["hash"]
+                        or now.change_set != change_set.hash):
+                    return reply, "the commit failed"
+                if now.differs:
+                    return reply, (f"what it changed is not what its dry run showed "
+                                   f"({now.differs})")
+                return reply, ""
+
+            if policy.set_commit == "together":
+                # Every router is reached out of band: no member can cut the path to
+                # another, so none has to wait for the one before it.
+                results = await asyncio.gather(*map(commit_member, change_set.members))
+            else:
+                results = []
+                for member in change_set.members:
+                    results.append(await commit_member(member))
+                    if results[-1][1]:
+                        break
+            content = [item for reply, _ in results for item in reply]
+            # In order, the results stop at the first member that failed.
+            done = [member["router"] for member, (_, problem) in
+                    zip(change_set.members, results, strict=False) if not problem]
+            failed = [(member["router"], problem) for member, (_, problem) in
+                      zip(change_set.members, results, strict=False) if problem]
+            if failed:
+                router, problem = failed[0]
+                change_set = session.sets.get(change_set.hash, change_set)
+                if not change_set.committed:    # a set serves one commit, begun or not
+                    change_set.committed.append("")
+                    session.sets[change_set.hash] = change_set
+                session.notices.append(st.audit(
+                    "change-set-stopped", change_set=change_set.id, router=router,
+                    note=problem, committed=done))
+                where = ("failed on " + ", ".join(f"{r} ({p})" for r, p in failed)
+                         if policy.set_commit == "together" else
+                         f"stopped at {router}: {problem}")
+                committed = "Committed" if policy.set_commit == "together" else \
+                    "Committed before it"
+                raise Refused(
+                    f"Holddown: the commit of change set {change_set.id} {where}. "
+                    f"{committed}: {', '.join(done) or 'nothing'}. Holddown will confirm "
+                    f"nothing of this set, and what was committed rolls back by itself "
+                    f"within {seconds} seconds. Tell the human; do not make the set again "
+                    f"before the routers have rolled back.\n\n"
+                    + "\n".join(item.text for item in content if getattr(item, "text", "")))
             st.audit("change-set-committed", change_set=change_set.id, routers=routers,
                      timer_seconds=seconds, request=verdict.request,
                      approver=verdict.approver)

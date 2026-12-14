@@ -365,7 +365,7 @@ def test_one_signed_approval_is_for_every_router_of_the_set(signed, monkeypatch,
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
     assert "2 routers" in shown and ADDRESS in shown
-    assert "2. xe2 (production): interface.address" in shown
+    assert "2. xe2: interface.address" in shown
     assert "Dry-run diffs on xe1, xe2 (one approval covers every router):" in shown
     assert "240 seconds" in shown and "10.0.2.2 has to be Established" in shown
 
@@ -433,6 +433,53 @@ def test_the_commit_of_a_set_stops_at_the_first_member_that_fails(policy, diffs,
     assert session.pending["xe1"].change_set
     (record,) = events("change-set-stopped")
     assert record["router"] == "xe2" and record["committed"] == ["xe1"]
+
+
+def test_a_set_is_committed_all_at_once_where_the_policy_says_so(policy):
+    # Out-of-band management: no member can cut the path to another, so a failure does not
+    # stop the members after it. Nothing of the set is confirmed, and what was committed
+    # is left to its timer.
+    policy = dataclasses.replace(policy, set_commit="together")
+    routers, trio = Routers(), [change("xe1"), change("xe2"), change("xe4")]
+
+    async def script(call):
+        made = await call(MAKE, {"changes": trio})
+        routers.diffs = {"xe2": None}       # after the dry runs
+        return made, await call(COMMIT_SET, {"change_set": set_id([made])})
+
+    session, (made, result) = play(policy, routers, script)
+    assert "all at once: xe1, xe2, xe4" in made[1]
+    assert result[0] and "failed on xe2 (the commit failed)" in result[1]
+    assert "Committed: xe1, xe4" in result[1]
+    assert sorted(routers.sent(COMMIT)) == ["xe1", "xe2", "xe4"]
+    (record,) = events("change-set-stopped")
+    assert record["router"] == "xe2" and record["committed"] == ["xe1", "xe4"]
+
+
+def test_a_set_committed_all_at_once_is_confirmed_as_one(policy):
+    policy = dataclasses.replace(policy, set_commit="together")
+    routers, pair = Routers(), [change("xe1"), change("xe2")]
+
+    async def script(call):
+        name = {"change_set": set_id([await call(MAKE, {"changes": pair})])}
+        return [await call(COMMIT_SET, name), await call(*look("xe1")),
+                await call(*look("xe2")), await call(CONFIRM_SET, name)]
+
+    _, results = play(policy, routers, script)
+    assert not results[0][0] and "committed on every router" in results[0][1]
+    assert not results[3][0] and "confirmed on every router" in results[3][1]
+
+
+@pytest.mark.parametrize("said, problem", [("together", None), ("in-order", None),
+                                          ("parallel", "set_commit is one of")])
+def test_how_a_set_is_committed_is_one_of_two(tmp_path, said, problem):
+    path = tmp_path / "policy.yaml"
+    path.write_text(POLICY + f"changes:\n  set_commit: {said}\n")
+    if problem:
+        with pytest.raises(SystemExit, match=problem):
+            pol.load(path)
+    else:
+        assert pol.load(path).set_commit == said
 
 
 def test_a_router_with_an_unconfirmed_change_keeps_the_whole_set_off(policy):

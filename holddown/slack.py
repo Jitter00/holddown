@@ -43,6 +43,9 @@ from . import state as st
 MEMBER = re.compile(r"[UW][A-Z0-9]{4,}")
 CHUNK = 2800        # characters of a description in one message: a block of text holds 3000
 CHUNKS = 8          # messages a description may take; a longer one gets no buttons
+# Fields of `holddown show` left out of the message: the change's hash (the request id names
+# it) and the configuration touched (the diff below shows it).
+SKIPPED = ("Change", "Configuration touched")
 ALONE = "holddown_alone"
 SHORTEST = 10       # characters of a reason for approving alone
 
@@ -195,8 +198,8 @@ class Desk:
                                                + self.policy.approval_ttl)
         asked = record.get("requester")
         # The request id is the first field below: not repeated here.
-        head = (f"*Holddown: a change on {escape(record.get('router', '?'))} waits for an "
-                f"approval*" + (f"\nasked by {escape(asked)}'s agent" if asked else ""))
+        head = ("*Holddown: a change waits for approval*"
+                + (f"\nasked by {escape(asked)}'s agent" if asked else ""))
         blocks = [{"type": "section", "text": _text(head)},
                   {"type": "section", "text": _text(piece)}]
         if state:
@@ -218,8 +221,12 @@ class Desk:
         found, heading, diff = self.describe(record)
         lines = []
         for label, value, more in found:
-            if label == "Request":
-                value = re.sub(r"   requested \d+s ago", "", value)
+            if label in SKIPPED:
+                continue
+            if label == "Request":                      # pending, and just now: it is new
+                value = value.split()[0]
+            elif label == "Change set":                 # the request id is enough to name it
+                value = value.split(": ", 1)[-1]
             lines.append(f"*{escape(label)}:*" + (f" {escape(value)}" if value else ""))
             lines += [f">{escape(line)}" for line in more]
         lines.append(f"*{escape(heading)}:*")
@@ -240,7 +247,7 @@ class Desk:
         note = "" if buttons else (
             f"Too long to show here in full: read it with `holddown show {escape(rid)}` and "
             f"answer with `holddown approve {escape(rid)}`.")
-        words = f"Holddown: a change on {record.get('router', '?')} waits for an approval"
+        words = "Holddown: a change waits for approval"
         posted = self.web.chat_postMessage(
             channel=self.config.channel, text=words,
             blocks=self._blocks(record, pieces[0], note))

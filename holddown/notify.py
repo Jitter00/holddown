@@ -93,7 +93,7 @@ def notice(record):
             f"({get('why')}). Rolled back: {done}.{left}")
     if event == "approval-requested":
         return "approval-requested", (
-            f"Holddown: a change on {get('router')}{whose} waits for an approval. "
+            f"Holddown: a change{whose} waits for approval. "
             + (f"For change request {get('change')}. " if record.get("change") else "")
             + (f"The agent's reason: {_plain(record['reason'], 400)} "
                if record.get("reason") else "")

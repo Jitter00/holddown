@@ -17,7 +17,9 @@ The routers need an `archive` with a `path` in their configuration: the rollback
 """
 import argparse
 import json
+import os
 import re
+from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
@@ -40,6 +42,18 @@ ANY_PROMPT = r"[>#]\s*$"
 # With no timer asked for, a change still goes in under a short one, so that a line the
 # router rejects takes the lines before it back out.
 SAFETY_MINS = 5
+# How IOS says somebody else holds the configuration lock.
+LOCKED = re.compile(r"locked by process", re.I)
+
+
+def _kept(router):
+    """Where the running configuration right after a timed commit is kept, so that the
+    confirm can tell whether anything else was configured during the timer: a file, since
+    the server may be restarted in between."""
+    folder = Path(os.environ.get("HOLDDOWN_IOS_STATE",
+                                 "~/.local/state/holddown-ios-mcp")).expanduser()
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return folder / f"{router}.json"
 
 
 class Router:
@@ -207,10 +221,15 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
                     f"checked the syntax.{note}\nChanges:\n{diff}")
         timed = confirm_timeout_mins > 0
         before = router.run("show running-config")
+        # `lock`: nobody else can configure the router while the lines go in, and anyone
+        # already in configuration mode is put back to exec mode. It ends at `end`.
         opened = router.run(
-            f"configure terminal revert timer {confirm_timeout_mins if timed else SAFETY_MINS}",
-            expect=ANY_PROMPT)
+            f"configure terminal lock revert timer "
+            f"{confirm_timeout_mins if timed else SAFETY_MINS}", expect=ANY_PROMPT)
         if "(config" not in router.ssh.find_prompt():
+            if LOCKED.search(opened):
+                return (f"Error on {router_name}: another session holds the configuration "
+                        f"lock, so nothing was changed: {' '.join(opened.split())}")
             return f"Error on {router_name}: could not start a timed change: {opened.strip()}"
         for path in paths:
             out = router.run(path[-1], expect=ANY_PROMPT)
@@ -225,8 +244,12 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
         router.run("end")
         # Read back, since IOS has no candidate to compare: what the router holds now
         # against what it held before the first line went in.
-        diff = "\n".join(changed(before, router.run("show running-config")))
+        after = router.run("show running-config")
+        diff = "\n".join(changed(before, after))
         if timed:
+            kept = _kept(router_name)
+            kept.touch(mode=0o600)
+            kept.write_text(json.dumps({"before": before, "after": after}))
             return (f"Configuration committed on {router_name}. The router restores the "
                     f"previous configuration by itself in {confirm_timeout_mins} minutes "
                     f"unless confirm_commit is called.\nChanges:\n{diff}")
@@ -237,12 +260,29 @@ def load_and_commit_config(router_name: str, config_text: str, dry_run: bool = F
 
 @mcp.tool()
 def confirm_commit(router_name: str) -> str:
-    """Make a pending timed commit permanent, stopping its rollback timer, and save it."""
+    """Make a pending timed commit permanent, stopping its rollback timer, and save it.
+    Refused when somebody else configured the router after the commit: the timer puts back
+    the whole configuration from before it, so a confirm would save their work with the
+    change, and the timer would undo it. Which one is a person's call."""
+    kept = _kept(router_name)
     with Router(router_name) as router:
+        if kept.exists():
+            was = json.loads(kept.read_text())
+            now = router.run("show running-config")
+            # Back as it was before the commit: the timer has run, which is not a change.
+            other = changed(was["after"], now) if changed(was["before"], now) else []
+            if other:
+                return (f"Error on {router_name}: not confirmed. The configuration was "
+                        f"changed after this commit, not by it:\n" + "\n".join(other)
+                        + "\nIf the timer runs out, the router puts back the configuration "
+                          "from before the commit, and these go with it. A person has to "
+                          "decide: `configure confirm` on the router keeps both, or let the "
+                          "timer run.")
         out = router.run("configure confirm")
         if "%" in out:
             return f"Error on {router_name}: {out.strip()}"
         router.run("write memory")
+    kept.unlink(missing_ok=True)
     return f"Commit confirmed on {router_name}."
 
 
@@ -254,6 +294,7 @@ def rollback_commit(router_name: str) -> str:
         out = router.run("configure revert now")
         if "%" in out:
             return f"Error on {router_name}: {out.strip()}"
+    _kept(router_name).unlink(missing_ok=True)
     return f"Rolled back on {router_name}: the configuration before the commit is restored."
 
 
