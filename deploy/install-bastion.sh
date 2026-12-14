@@ -63,10 +63,13 @@ fi
 # A proxy guards one upstream server. Each further policy, /etc/holddown/NAME.yaml, gets its
 # own command, holddown-NAME, for an agent key to be tied to. Signers and state are shared, so
 # approvers see every request with plain `holddown pending`.
+# A policy is a file with an `upstream:` section; topology.yaml and the like are not.
+is_policy() { grep -qs '^upstream:' "$1"; }
 EXTRA=
 for extra in /etc/holddown/*.yaml; do
     name=$(basename "$extra" .yaml)
     case "$name" in policy|*[!a-z0-9-]*) continue ;; esac
+    is_policy "$extra" || continue
     cat > "/usr/local/bin/holddown-$name" <<EOF
 #!/bin/sh
 # Holddown on the bastion, for the upstream server in $extra.
@@ -89,7 +92,7 @@ fi
 REMOVED=
 for old in /usr/local/bin/holddown-*; do
     name=${old#/usr/local/bin/holddown-}
-    [ -e "/etc/holddown/$name.yaml" ] && continue
+    is_policy "/etc/holddown/$name.yaml" && continue
     [ "$name" = "$first" ] && continue
     if [ -L "$old" ] || grep -qs '^# Holddown on the bastion, for the upstream server in ' "$old"; then
         rm -f "$old"
@@ -115,6 +118,7 @@ cat > /usr/local/bin/holddown-sweep-all <<'EOF'
 umask 007
 status=0
 for policy in /etc/holddown/*.yaml; do
+    grep -qs '^upstream:' "$policy" || continue     # topology.yaml and the like
     HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
         /opt/holddown/venv/bin/holddown sweep || status=1
 done
@@ -238,4 +242,11 @@ if [ -n "$REMOVED" ]; then
 fi
 echo "Sweep: $SWEEP"
 echo "Slack: $SLACK"
+# A policy the upgraded program does not load stops its proxy and the sweep: say so.
+for policy in /etc/holddown/*.yaml; do
+    is_policy "$policy" || continue
+    why=$(HOLDDOWN_POLICY=$policy /opt/holddown/venv/bin/python -c \
+        'from holddown import policy; policy.load()' 2>&1) \
+        || echo "Does not load, so its proxy and the sweep fail: $policy: $(printf '%s\n' "$why" | tail -n 1)"
+done
 echo "Next steps are in the README, under 'Bastion install'."
