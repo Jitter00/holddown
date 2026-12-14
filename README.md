@@ -133,6 +133,9 @@ The agent sees the junos tools as usual. As the human approver, in your own term
 
 Approving needs a signing key, set up once (next section).
 
+With a NetClaw or other OpenClaw agent, the proxy goes in OpenClaw's configuration:
+[docs/netclaw.md](docs/netclaw.md) has the steps and what a run of it showed.
+
 ## Approval setup
 
 Approvals are signed with the approver's SSH key, so writing an approval file by hand is not
