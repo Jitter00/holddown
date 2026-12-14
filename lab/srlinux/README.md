@@ -20,6 +20,7 @@ give the impact analysis a redundant path the IGP really uses. The policy labels
 | `holddown-srlinux-mcp` | a small MCP server for SR Linux that comes with Holddown (`holddown/servers/srlinux.py`), the upstream Holddown guards here |
 | `devices.json` | the routers' addresses and the image's public default login |
 | `policy.yaml` | the Holddown policy for this lab |
+| `policy.slack.yaml`, `mcp.slack.json` | the same with approvals in Slack ([docs/slack.md](../../docs/slack.md)) |
 | `topology.yaml` | the routers and links the impact analysis places a change on |
 | `mcp.json`, `mcp.direct.json` | MCP client configuration: through Holddown, and without it |
 
@@ -41,6 +42,9 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/srlinux/policy.yaml
     holddown pending
+
+To approve in Slack instead, use `policy.slack.yaml` and `mcp.slack.json`, the same lab with
+an `approvals: slack:` section: [docs/slack.md](../../docs/slack.md) sets it up.
 
 When you are done:
 

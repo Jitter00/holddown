@@ -520,8 +520,10 @@ def cmd_allow_signer(args):
     print(f"{args.name} can now sign approvals ({signers})")
 
 
-def cmd_slack(_):
+def cmd_slack(args):
     from . import slack
+    if args.check:
+        sys.exit(0 if slack.check(pol.load()) else 1)
     slack.run(pol.load())
 
 
@@ -615,9 +617,13 @@ def main():
     p.set_defaults(fn=cmd_allow_signer)
     sub.add_parser("notify-test", help="send a test message to where the policy's notify "
                                        "section points").set_defaults(fn=cmd_notify_test)
-    sub.add_parser("slack", help="show approval requests in a Slack channel and take the "
-                                 "answers given there (stays running; needs "
-                                 "holddown[slack])").set_defaults(fn=cmd_slack)
+    slack_cmd = sub.add_parser("slack", help="show approval requests in a Slack channel and "
+                                             "take the answers given there (stays running; "
+                                             "needs holddown[slack])")
+    slack_cmd.add_argument("--check", action="store_true",
+                           help="check the setup step by step, post a test message to the "
+                                "channel, and exit")
+    slack_cmd.set_defaults(fn=cmd_slack)
     sub.add_parser("sweep", help="look at the routers whose unconfirmed commits have outlived "
                                  "their timers (for cron or a systemd timer)"
                    ).set_defaults(fn=cmd_sweep)

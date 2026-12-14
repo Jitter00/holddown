@@ -1,0 +1,49 @@
+# The SR Linux lab's policy with approvals in Slack: the same as policy.yaml but for the
+# `approvals: slack:` section. Fill in your channel and your Slack member id, then follow
+# docs/slack.md. Start the proxy and the service from the repository root:
+#   HOLDDOWN_POLICY=lab/srlinux/policy.slack.yaml holddown slack --check
+#   HOLDDOWN_POLICY=lab/srlinux/policy.slack.yaml holddown slack
+#   claude --mcp-config lab/srlinux/mcp.slack.json --strict-mcp-config
+
+upstream:
+  adapter: srlinux
+  command: holddown-srlinux-mcp
+  args: [-f, lab/srlinux/devices.json]
+
+# Environment label per router. A router not listed here is production.
+devices:
+  srl1: production
+  srl2: lab
+  srl3: production
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show, info]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15
+  slack:
+    channel: C0123ABCD            # your channel's id: its details in Slack, at the bottom
+    approvers:                    # your member id (profile, the ⋮ menu, Copy member ID),
+      U0123ABCD: alice            # and the name you approve as in allowed_signers
+    # The service's signing key and the two tokens. Outside the repository, so that
+    # nothing secret lands in a clone; the paths are the defaults' names.
+    key: ~/.config/holddown/slack_approver_key
+    bot_token_file: ~/.config/holddown/slack_bot_token     # xoxb-...
+    app_token_file: ~/.config/holddown/slack_app_token     # xapp-...
+
+# The routers and links the impact analysis places a change on: required.
+topology:
+  file: topology.yaml

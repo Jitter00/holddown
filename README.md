@@ -110,7 +110,8 @@ diff first, nobody is asked, and no rollback timer is running.
 
 To go further (approve the change yourself, watch the router roll back a change the agent
 did not confirm, try a change that would cut management access), see the
-[lab's README](lab/srlinux/README.md). When you are done:
+[lab's README](lab/srlinux/README.md). To approve with a button in Slack instead of a
+terminal, [docs/slack.md](docs/slack.md) sets it up on this lab. When you are done:
 
     containerlab destroy -t lab/srlinux/holddown.clab.yml --cleanup
 
@@ -231,7 +232,9 @@ writable only by whoever administers Holddown.
 
 `holddown approve` wants the approver at a terminal on the host that holds the approvals.
 For approvers who are not, `holddown slack` shows each request in a Slack channel, with
-what `holddown show` prints and two buttons, and takes the answer there:
+what `holddown show` prints and two buttons, and takes the answer there. To set it up for
+the first time, step by step on the SR Linux lab, follow [docs/slack.md](docs/slack.md).
+The section in the policy:
 
     approvals:
       slack:
@@ -273,6 +276,8 @@ File names that do not start at the root are beside the policy file. To set it u
 4. **The service**: `pip install 'holddown[slack]'`, then `holddown slack`, kept running
    (a systemd unit, for example) as a user that can write the approvals and the audit
    log. It connects out to Slack (Socket Mode): nothing has to reach it from outside.
+   `holddown slack --check` first goes through the setup step by step, says what to fix
+   where a step fails, and posts a test message to the channel.
 
 The tokens do not have to be in files. They can be given in the environment, or held by
 a proxy on the same host that puts them into the requests, such as
