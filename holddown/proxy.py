@@ -343,7 +343,39 @@ def build(upstream, policy, session, source=None):
         # Holddown's own tools, where the agent has the commit and the confirm tool.
         if {policy.commit, policy.confirm} <= {t.name for t in listed}:
             listed += [t for t in own_tools() if t.name not in policy.hidden]
+            listed += [template_tool(t) for t in await upstream_tools()
+                       if t.name == policy.template and t.name not in policy.hidden]
         return listed
+
+    # What an agent may give the template tool besides the template: what the commit tool
+    # takes with a dry run, and what a change set takes.
+    WITH_TEMPLATE = (pol.REASON, pol.EVIDENCE, pol.SUMMARY, pol.AFFECTED, pol.EXPECTED)
+    WITH_SET = ("change", "established", "reachable", "prefixes")
+
+    def template_tool(tool):
+        """The upstream's template tool as it is through Holddown: it renders and
+        dry-runs, and commits nothing."""
+        t, mine = s.template, {"type": "string"}
+        properties = {
+            t.content: mine, t.variables: mine, s.router: mine,
+            **({s.routers: {"type": "array", "items": mine}} if s.routers else {}),
+            **({s.format: mine} if s.format else {})}
+        upstream_properties = (tool.inputSchema or {}).get("properties") or {}
+        properties = {name: upstream_properties.get(name, schema)
+                      for name, schema in properties.items()}
+        return tool.model_copy(update={
+            "description": (
+                f"Render a template with its variables and dry-run the result. Through "
+                f"Holddown this tool commits nothing, whatever {t.apply} says. For one "
+                f"router the reply is the dry run of the rendered configuration: commit "
+                f"that configuration with {policy.commit}. For two or more routers the "
+                f"reply is a change set of one member per router, in the order given: "
+                f"commit it with {pol.SET_COMMIT} and confirm it with {pol.SET_CONFIRM}. "
+                f"It also takes what {pol.SET_TOOL} takes for a set "
+                f"({', '.join(WITH_SET)}) and `{pol.REASON}` with what goes with it. "
+                f"Without a router it renders and shows the configuration."),
+            "inputSchema": {"type": "object", "required": [t.content, t.variables],
+                            "properties": properties}})
 
     def own_tools():
         change = {"type": "object", "required": [s.router, s.config], "properties": {
@@ -1125,6 +1157,8 @@ def build(upstream, policy, session, source=None):
                    f"not look for another way to send the change; tell the human, who "
                    f"can put the router behind a server Holddown holds to its rules.",
                    pol.routers_of(s, args))
+        if policy.template:
+            own[policy.template] = from_template
         if name in own and name not in policy.hidden:
             return await own[name](name, args)
         if name != policy.commit:
@@ -1757,6 +1791,84 @@ def build(upstream, policy, session, source=None):
         content.append(types.TextContent(type="text",
                                          text=pol.set_forecast(policy, change_set)))
         return content
+
+    async def from_template(name, args):
+        """The upstream's template tool. The upstream renders the template and applies
+        nothing; what it rendered is then a change like any other: dry-run on one router
+        through the commit tool, or made into a change set of one member per router. So a
+        template has no way to a router that a change written by hand does not have."""
+        t = s.template
+        routers = [args[s.router]] if args.get(s.router) else []
+        listed = args.get(s.routers) if s.routers else None
+        extras = {key: args[key] for key in (*WITH_TEMPLATE, *WITH_SET) if key in args}
+        known = {t.content, t.variables, t.apply, s.router, s.routers, s.format,
+                 *t.ignored, *extras}
+        if (set(args) - known
+                or not all(isinstance(args.get(key), str) and args[key].strip()
+                           for key in (t.content, t.variables))
+                or not isinstance(args.get(s.router, ""), str)
+                or not (listed is None or isinstance(listed, list)
+                        and all(isinstance(r, str) and r for r in listed))
+                or not isinstance(args.get(s.format, ""), str)):
+            refuse(name, "bad-argument",
+                   f"{name} takes {t.content} and {t.variables}, the routers in "
+                   f"{s.router}" + (f" or {s.routers}" if s.routers else "")
+                   + (f", {s.format} where the format is not to be worked out" if s.format
+                      else "")
+                   + f", and optionally {', '.join((*WITH_SET, *WITH_TEMPLATE))}.", routers)
+        routers += [r for r in listed or () if r not in routers]
+        said = args.get(s.format) if s.format else None
+        try:
+            result = await upstream.call_tool(name, {
+                t.content: args[t.content], t.variables: args[t.variables],
+                **({s.format: said} if said else {})})
+        except Exception as error:      # the upstream's own validation of the arguments
+            refuse(name, "template-not-rendered",
+                   f"The server did not render the template, and nothing was dry-run or "
+                   f"committed: {error}", routers)
+        text = _text(result)
+        config = None if result.isError else t.rendered(text)
+        if not config or not config.strip():
+            refuse(name, "template-not-rendered",
+                   f"The server did not render the template, and nothing was dry-run or "
+                   f"committed. It answered: {text[:500]}", routers)
+        kind = said or (t.format_of(config) if t.format_of and s.format else None)
+        change = {s.config: config, **({s.format: kind} if kind else {})}
+        st.audit("template-rendered", tool=name, routers=routers, format=kind or "",
+                 lines=len(config.splitlines()))
+        shown = ("Holddown: the template rendered to this configuration"
+                 + (f" (format {kind})" if kind else "") + f":\n\n{config}\n\n")
+        if not routers:
+            if extras:
+                refuse(name, "bad-argument",
+                       f"{', '.join(extras)} go with a change, and no router was named.")
+            return [types.TextContent(type="text", text=shown + (
+                f"No router was named, so nothing was dry-run. Call {name} again with the "
+                f"routers, or dry-run this configuration with {policy.commit}."))]
+        as_set = len(routers) > 1 or "change" in extras
+        if not as_set and set(extras) & set(WITH_SET):
+            refuse(name, "bad-argument",
+                   f"{', '.join(sorted(set(extras) & set(WITH_SET)))} are for a change set: "
+                   f"two or more routers, or one with `change`.", routers)
+        if as_set:
+            reply = await make_set(pol.SET_TOOL, {
+                "changes": [{s.router: router, **change} for router in routers], **extras})
+            note = ("This tool commits nothing through Holddown. The configuration is "
+                    "now a change set of one member per router, dry-run on each:")
+        else:
+            reply = await forward(policy.commit, {s.router: routers[0], **change,
+                                                  a_dry_run(routers[0]): True, **extras})
+            reply = reply[0] if isinstance(reply, tuple) else reply
+            given = ", ".join(f"{key} {value!r}" if key != s.config else
+                              f"{key} the configuration above, to the letter"
+                              for key, value in {s.router: routers[0], **change}.items())
+            note = (f"This tool commits nothing through Holddown. The configuration was "
+                    f"dry-run on {routers[0]} as a change of {policy.commit}; to commit it, "
+                    f"call {policy.commit} with {given}. Its dry run:")
+        return [types.TextContent(type="text", text=shown + note), *reply]
+
+    def a_dry_run(router):
+        return policy.adapter_for(router).dry_run
 
     async def commit_set(name, args):
         """Commit every member of a change set, in its order, or all at once where the

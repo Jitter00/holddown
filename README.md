@@ -367,7 +367,15 @@ if the address is a secret.
 The tool and argument names below are junos-mcp-server's; the rules are the same for every
 adapter.
 
-- Hides `execute_junos_pfe_command` and `render_and_apply_j2_template`.
+- Hides `execute_junos_pfe_command`.
+- `render_and_apply_j2_template` renders and commits nothing. junos-mcp-server renders the
+  template, with no router named and `apply_config` left out, and Holddown takes the
+  result from there: for one router it is dry-run with `load_and_commit_config`, and the
+  agent commits that configuration with the same tool; for two or more it becomes a
+  change set of one member per router (see
+  [A change on more than one router](#a-change-on-more-than-one-router)). So a template
+  meets every rule a change written by hand does. A policy that lists the tool under
+  `hidden`, as the ones `holddown init` wrote before did, keeps it hidden.
 - CLI commands: `show` only, and after a `|` only `display` and `compare`. `save`, `append`
   and `tee` write a file on the router, and the router ignores `match`, `count` and the
   other filters when a command arrives over NETCONF, as it does from junos-mcp-server.

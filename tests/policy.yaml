@@ -15,7 +15,7 @@ devices:
   vsrx2: lab
 
 tools:
-  hidden: [execute_junos_pfe_command, render_and_apply_j2_template]
+  hidden: [execute_junos_pfe_command]
   read: [get_router_list, get_junos_config, junos_config_diff, gather_device_facts]
   command: [execute_junos_command, execute_junos_command_batch]
   commit: load_and_commit_config
