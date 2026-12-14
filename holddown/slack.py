@@ -429,12 +429,124 @@ def _token(path, variable, proxy=""):
     if value:
         return value
     try:
-        return Path(path).read_text().strip()
+        value, why = Path(path).read_text().strip(), "the file is empty"
     except OSError as error:
-        if proxy:
-            return "held-by-the-proxy"
-        raise SystemExit(f"holddown: no Slack token: set {variable} or write it to {path} "
-                         f"({error.strerror})") from None
+        value, why = "", error.strerror
+    if value:
+        return value
+    if proxy:
+        return "held-by-the-proxy"
+    raise SystemExit(f"holddown: no Slack token: set {variable} or write it to {path} "
+                     f"({why})")
+
+
+# What Slack's error codes mean for this setup, and what to do about them.
+HINTS = {
+    "invalid_auth": "the token is not one Slack knows: copy it again from the app's page",
+    "not_authed": "no token reached Slack: check the token file, the variable or the proxy",
+    "account_inactive": "the app was uninstalled or its token revoked: reinstall it",
+    "token_revoked": "the token was revoked: reinstall the app and copy the new one",
+    "not_allowed_token_type": "this is the other token: the bot token starts xoxb-, the "
+                              "app-level token xapp-",
+    "missing_scope": "the token lacks a scope: the bot needs chat:write, the app-level "
+                     "token connections:write",
+    "channel_not_found": "no channel with that id is visible to the bot: check the id (in "
+                         "the channel's details, starting C), and invite the bot",
+    "not_in_channel": "the bot is not in the channel: /invite @Holddown there",
+    "is_archived": "the channel is archived",
+}
+
+
+def _why(error):
+    """A Slack error as one line, with a hint where its code is a known one."""
+    data = getattr(getattr(error, "response", None), "data", None)
+    code = data.get("error", "") if isinstance(data, dict) else ""
+    return f"{code}: {HINTS[code]}" if code in HINTS else _plain(error)
+
+
+def check(policy, post=True):
+    """`holddown slack --check`: whether the setup works, one step at a time, without
+    connecting for good. The last step posts a test message to the channel. True when
+    every step passed."""
+    config, passed = policy.slack, True
+
+    def say(ok, what, detail=""):
+        nonlocal passed
+        passed = passed and ok
+        print(f"{'ok  ' if ok else 'FAIL'}  {what}" + (f": {detail}" if detail else ""))
+        return ok
+
+    if not say(config is not None, "the policy has an approvals: slack: section",
+               "" if config else "add one (README, Approving in Slack)"):
+        return False
+    try:
+        from slack_sdk.web import WebClient
+    except ImportError:
+        return say(False, "slack_sdk is installed", "install holddown[slack]")
+    say(True, "slack_sdk is installed")
+    say(True, f"{len(config.approvers)} approver(s)", ", ".join(
+        f"{name} ({member})" for member, name in config.approvers.items()))
+
+    # The signing key, and that the proxy would take what it signs as the service's.
+    signer_file = config.key
+    if say(signer_file.is_file(), "the service's signing key", str(signer_file)):
+        loose = signer_file.stat().st_mode & 0o077
+        say(not loose, "only its owner can read the signing key",
+            f"chmod 600 {signer_file}" if loose else "")
+        msg = b"holddown slack --check"
+        try:
+            principal, failed = signing.verify(policy.allowed_signers, msg,
+                                               signing.sign(signer_file, msg)), ""
+        except SystemExit as error:
+            principal, failed = None, str(error)
+        say(principal == config.signer,
+            f"allowed_signers lets it sign as {config.signer!r}",
+            "" if principal == config.signer else
+            failed or (f"it signs as {principal!r}" if principal else
+                       f"run: holddown allow-signer {config.signer} {signer_file}.pub "
+                       f"(the file is {policy.allowed_signers})"))
+    folder = st.state_dir()
+    say(os.access(folder, os.W_OK), "the approvals and the audit log can be written",
+        str(folder))
+
+    # The bot token: whose it is.
+    try:
+        web = WebClient(token=_token(config.bot_token_file, "HOLDDOWN_SLACK_BOT_TOKEN",
+                                     config.api),
+                        **({"base_url": config.api} if config.api else {}))
+        me = web.auth_test()
+    except SystemExit as error:
+        return say(False, "the bot token", str(error).removeprefix("holddown: "))
+    except Exception as error:      # noqa: BLE001
+        return say(False, "the bot token", _why(error))
+    say(True, "the bot token", f"bot {me.get('user')} in {me.get('team')}")
+
+    # The app-level token: that Socket Mode would open. The address it gives is not used.
+    try:
+        token = _token(config.app_token_file, "HOLDDOWN_SLACK_APP_TOKEN", config.app_api)
+        opener = WebClient(base_url=config.app_api) if config.app_api else WebClient()
+        opener.apps_connections_open(app_token=token)
+        say(True, "the app-level token opens a Socket Mode connection")
+    except SystemExit as error:
+        say(False, "the app-level token", str(error).removeprefix("holddown: "))
+    except Exception as error:      # noqa: BLE001
+        say(False, "the app-level token opens a Socket Mode connection",
+            _why(error) + "; Socket Mode has to be on in the app's settings")
+
+    if not post:
+        return passed
+    # With chat:write alone, posting is the one way to know the bot may write there.
+    names = ", ".join(f"<@{member}>" for member in config.approvers)
+    try:
+        web.chat_postMessage(channel=config.channel, text=(
+            f"Holddown: a test from `holddown slack --check`. Approval requests will appear "
+            f"in this channel, and these members may answer them: {names}. If a name here "
+            f"is not who you meant, its member id in the policy is wrong."))
+        say(True, f"a test message was posted to {config.channel}",
+            "check the names it shows")
+    except Exception as error:      # noqa: BLE001
+        say(False, f"a message can be posted to {config.channel}", _why(error))
+    return passed
 
 
 def run(policy, once=False):

@@ -310,3 +310,93 @@ def test_a_slack_section_names_its_files_beside_the_policy(tmp_path):
     assert slack._token(missing, "HOLDDOWN_NO_SUCH_TOKEN", held.api) == "held-by-the-proxy"
     with pytest.raises(SystemExit, match="no Slack token"):
         slack._token(tmp_path / "none", "HOLDDOWN_NO_SUCH_TOKEN")
+    # The bastion's installer leaves an empty file in place for each token.
+    empty = tmp_path / "empty"
+    empty.write_text("\n")
+    with pytest.raises(SystemExit, match="the file is empty"):
+        slack._token(empty, "HOLDDOWN_NO_SUCH_TOKEN")
+
+
+def test_the_labs_slack_policy_is_its_policy_with_a_slack_section():
+    import yaml
+    lab = Path(__file__).parent.parent / "lab" / "srlinux"
+    plain = yaml.safe_load((lab / "policy.yaml").read_text())
+    with_slack = yaml.safe_load((lab / "policy.slack.yaml").read_text())
+    section = with_slack["approvals"].pop("slack")
+    assert with_slack == plain
+    assert slack.load(section, lab).channel
+
+
+# holddown slack --check
+
+class Refused(Exception):
+    """A Slack API error as slack_sdk raises one: the code is in its response's data."""
+
+    def __init__(self, code):
+        super().__init__(f"The request to the Slack API failed. {code}")
+        self.response = type("Response", (), {"data": {"error": code}})()
+
+
+def checked(desk, monkeypatch, capsys, tmp_path, fails=None):
+    """Run the check against a stand-in for Slack whose calls fail as `fails` says
+    ({method: error code}). Returns (whether it passed, what it printed, what was posted)."""
+    policy, _, _ = desk
+    posted, fails = [], fails or {}
+
+    class Client:
+        def __init__(self, token=None, base_url=None):
+            pass
+
+        def _maybe(self, method):
+            if method in fails:
+                raise Refused(fails[method])
+
+        def auth_test(self):
+            self._maybe("auth_test")
+            return {"user": "holddown", "team": "lab"}
+
+        def apps_connections_open(self, app_token):
+            self._maybe("apps_connections_open")
+
+        def chat_postMessage(self, **message):
+            self._maybe("chat_postMessage")
+            posted.append(message)
+
+    import slack_sdk.web
+    monkeypatch.setattr(slack_sdk.web, "WebClient", Client)
+    monkeypatch.setenv("HOLDDOWN_SLACK_BOT_TOKEN", "xoxb-test")
+    monkeypatch.setenv("HOLDDOWN_SLACK_APP_TOKEN", "xapp-test")
+    st.state_dir().mkdir(parents=True, exist_ok=True)
+    ok = slack.check(policy)
+    return ok, capsys.readouterr().out, posted
+
+
+def test_a_setup_that_works_passes_every_step_and_posts_a_test(desk, monkeypatch, capsys,
+                                                               tmp_path):
+    pytest.importorskip("slack_sdk")
+    ok, out, posted = checked(desk, monkeypatch, capsys, tmp_path)
+    assert ok and "FAIL" not in out
+    assert "lets it sign as 'slack'" in out and "bot holddown in lab" in out
+    (message,) = posted
+    assert message["channel"] == CHANNEL and f"<@{ALICE}>" in message["text"]
+
+
+@pytest.mark.parametrize("fails, said", [
+    ({"chat_postMessage": "not_in_channel"}, "/invite @Holddown"),
+    ({"chat_postMessage": "channel_not_found"}, "check the id"),
+    ({"apps_connections_open": "invalid_auth"}, "Socket Mode has to be on"),
+    ({"auth_test": "not_allowed_token_type"}, "the bot token starts xoxb-"),
+])
+def test_a_failing_step_says_what_to_do(desk, monkeypatch, capsys, tmp_path, fails, said):
+    pytest.importorskip("slack_sdk")
+    ok, out, _ = checked(desk, monkeypatch, capsys, tmp_path, fails)
+    assert not ok and "FAIL" in out and said in out
+
+
+def test_a_signing_key_the_proxy_does_not_know_fails(desk, monkeypatch, capsys, tmp_path):
+    pytest.importorskip("slack_sdk")
+    policy, web_desk, web = desk
+    other = keypair(tmp_path, "unlisted")
+    policy = dataclasses.replace(policy, slack=dataclasses.replace(policy.slack, key=other))
+    ok, out, _ = checked((policy, web_desk, web), monkeypatch, capsys, tmp_path)
+    assert not ok and "run: holddown allow-signer slack" in out

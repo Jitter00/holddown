@@ -16,7 +16,11 @@
 #   /etc/holddown/topology.yaml   routers and links (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
 #   /var/lib/holddown             approvals, audit log, upstream log
+#   /etc/holddown/slack_*         the Slack service's signing key and tokens (owned by
+#                                 holddown-slack, mode 600)
 #   user  holddown                runs the proxy; owns the device credentials
+#   user  holddown-slack          runs `holddown slack` (holddown-slack.service); holds the
+#                                 Slack key and tokens, and nothing of the proxy's
 #   group holddown-approvers      people who may approve; can write approvals and the audit log
 set -eu
 
@@ -34,7 +38,8 @@ usermod -aG holddown-approvers holddown
 # Program
 install -d -m 755 /opt/holddown
 [ -x /opt/holddown/venv/bin/python ] || python3 -m venv /opt/holddown/venv
-/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO"
+# With the Slack extra: holddown-slack.service needs it, and it is small.
+/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO[slack]"
 chown -R root:root /opt/holddown
 
 cat > /usr/local/bin/holddown <<'EOF'
@@ -58,10 +63,13 @@ fi
 # A proxy guards one upstream server. Each further policy, /etc/holddown/NAME.yaml, gets its
 # own command, holddown-NAME, for an agent key to be tied to. Signers and state are shared, so
 # approvers see every request with plain `holddown pending`.
+# A policy is a file with an `upstream:` section; topology.yaml and the like are not.
+is_policy() { grep -qs '^upstream:' "$1"; }
 EXTRA=
 for extra in /etc/holddown/*.yaml; do
     name=$(basename "$extra" .yaml)
     case "$name" in policy|*[!a-z0-9-]*) continue ;; esac
+    is_policy "$extra" || continue
     cat > "/usr/local/bin/holddown-$name" <<EOF
 #!/bin/sh
 # Holddown on the bastion, for the upstream server in $extra.
@@ -84,7 +92,7 @@ fi
 REMOVED=
 for old in /usr/local/bin/holddown-*; do
     name=${old#/usr/local/bin/holddown-}
-    [ -e "/etc/holddown/$name.yaml" ] && continue
+    is_policy "/etc/holddown/$name.yaml" && continue
     [ "$name" = "$first" ] && continue
     if [ -L "$old" ] || grep -qs '^# Holddown on the bastion, for the upstream server in ' "$old"; then
         rm -f "$old"
@@ -110,6 +118,7 @@ cat > /usr/local/bin/holddown-sweep-all <<'EOF'
 umask 007
 status=0
 for policy in /etc/holddown/*.yaml; do
+    grep -qs '^upstream:' "$policy" || continue     # topology.yaml and the like
     HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
         /opt/holddown/venv/bin/holddown sweep || status=1
 done
@@ -145,6 +154,84 @@ EOF
     fi
 fi
 
+# Approvals in Slack: `holddown slack` as a service of its own. Its user is not the proxy's:
+# whoever can read its signing key or its tokens can approve as any listed approver, and
+# whoever is the proxy's user holds the routers' credentials. Neither gets the other's.
+id holddown-slack >/dev/null 2>&1 \
+    || useradd --system --no-create-home --shell /usr/sbin/nologin holddown-slack
+# It writes the answers and appends to the audit log, as approvers do.
+usermod -aG holddown-approvers holddown-slack
+SLACK_KEY=/etc/holddown/slack_approver_key
+if [ ! -e "$SLACK_KEY" ]; then
+    ssh-keygen -q -t ed25519 -N "" -C holddown-slack -f "$SLACK_KEY"
+    chown holddown-slack: "$SLACK_KEY"
+    chmod 600 "$SLACK_KEY"
+    chmod 644 "$SLACK_KEY.pub"
+fi
+# The service signs as `slack` unless the policy's approvals.slack.signer says otherwise.
+SLACK_SIGNER=$(HOLDDOWN_POLICY=/etc/holddown/policy.yaml /opt/holddown/venv/bin/python -c \
+    'from holddown import policy; s = policy.load().slack; print(s.signer if s else "slack")' \
+    2>/dev/null) || SLACK_SIGNER=slack
+# Written here rather than with `holddown allow-signer`, which needs a policy that loads.
+if ! grep -q "$(cut -d' ' -f2 "$SLACK_KEY.pub")" /etc/holddown/allowed_signers; then
+    /opt/holddown/venv/bin/python -c \
+        'import sys; from holddown import signing; print(signing.signer_line(sys.argv[1], open(sys.argv[2]).read()), end="")' \
+        "$SLACK_SIGNER" "$SLACK_KEY.pub" >> /etc/holddown/allowed_signers
+fi
+for token in slack_bot_token slack_app_token; do
+    [ -e "/etc/holddown/$token" ] \
+        || install -o holddown-slack -g holddown-slack -m 600 /dev/null "/etc/holddown/$token"
+done
+SLACK="not set up: the policy has no approvals: slack: section (docs/slack.md)"
+if [ -d /run/systemd/system ]; then
+    cat > /etc/systemd/system/holddown-slack.service <<'EOF'
+[Unit]
+Description=Holddown: approval requests in Slack
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=holddown-slack
+Group=holddown-slack
+SupplementaryGroups=holddown-approvers
+Environment=HOLDDOWN_POLICY=/etc/holddown/policy.yaml HOLDDOWN_STATE=/var/lib/holddown
+UMask=0007
+ExecStart=/opt/holddown/venv/bin/holddown slack
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/holddown
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    if ! grep -qE '^ +slack:' /etc/holddown/policy.yaml; then
+        :
+    elif systemctl is-enabled --quiet holddown-slack.service; then
+        systemctl restart holddown-slack.service    # the upgraded program
+        SLACK="holddown-slack.service, restarted (journalctl -u holddown-slack)"
+    else
+        # Enabled only once the setup passes; the check posts one test message.
+        SLACK_CHECK=$(runuser -u holddown-slack -- env HOLDDOWN_POLICY=/etc/holddown/policy.yaml \
+            HOLDDOWN_STATE=/var/lib/holddown /opt/holddown/venv/bin/holddown slack --check 2>&1) \
+            && systemctl enable --quiet --now holddown-slack.service \
+            && SLACK="holddown-slack.service, started (journalctl -u holddown-slack)" \
+            || SLACK="not started, the check failed:
+$(printf '%s\n' "$SLACK_CHECK" | grep FAIL)
+  Fix it, then run this script again (README, 'Slack on the bastion')."
+    fi
+fi
+
 echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: //p') installed."
 if [ "${NEW_POLICY:-0}" = 1 ]; then
     echo "Wrote a starter /etc/holddown/policy.yaml and topology.yaml: set the upstream command, the lab routers, and the routers and links in the topology."
@@ -154,4 +241,12 @@ if [ -n "$REMOVED" ]; then
     echo "Removed, their policies are gone:$REMOVED (agent keys tied to them: deploy/add-agent.sh -l)"
 fi
 echo "Sweep: $SWEEP"
+echo "Slack: $SLACK"
+# A policy the upgraded program does not load stops its proxy and the sweep: say so.
+for policy in /etc/holddown/*.yaml; do
+    is_policy "$policy" || continue
+    why=$(HOLDDOWN_POLICY=$policy /opt/holddown/venv/bin/python -c \
+        'from holddown import policy; policy.load()' 2>&1) \
+        || echo "Does not load, so its proxy and the sweep fail: $policy: $(printf '%s\n' "$why" | tail -n 1)"
+done
 echo "Next steps are in the README, under 'Bastion install'."
