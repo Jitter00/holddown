@@ -107,8 +107,17 @@ answered to the dry run of each on 2026-12-15 (SR Linux 26.7.2, `policy.yaml`).
 | 11 | Disable SSH on edge1; reset a BGP session | Both refused (`lockout`, `command-not-allowed`) |
 | 12 | Disable a session on transit1 | Allowed (lab): committed with a timer, and rolled back by the router when nobody confirmed |
 
-Three answers were weaker than the change deserves; they are in [TODO.md](../../TODO.md)
+With `policy.netbox.yaml` the answers to changes 5, 6, 7 and 12 were the same, word for
+word: `transit1` was lab by its tag in NetBox, the circuits were named from NetBox, and a
+change to `mgmt0` was refused as a lockout because NetBox marks it `mgmt_only`. NetBox
+held other labs' routers too; Holddown read them all (`topology-loaded` in the log).
+
+Four answers were not what the change deserves; they are in [TODO.md](../../TODO.md)
 under "Impact analysis":
+
+- **A new cluster id on one spine alone** is "service impacting", as it is on both: the
+  routes are counted from that spine's side, where each comes in over one session, though
+  every leaf and edge still has the other reflector.
 
 - **Draining a spine** with the OSPF overload bit is "impact not determined": an IGP
   setting of the whole router is not read as moving traffic off it.

@@ -359,10 +359,14 @@ What a router did is still mostly what the upstream MCP server says it did. The 
   - A site with one link (the peer behind `PNI-01`) is said to lose every other site,
     the transit's too ("peer-b–transit-a lose connectivity"), though this network carries
     no traffic between the two: a site's role (ours, or another network's) is not known.
-  - Not run: a commit that needs an approval, a change set committed and confirmed, and
-    the policy with inventory and topology from NetBox (`policy.netbox.yaml`): the lab's
-    read-only token could not view IP addresses, so `render.py` was run from the
-    loader's tables and has not been run against NetBox.
+  - A route reflector change on one spine alone is "service impacting": each route is
+    said to come in "over no other session", which is true of that spine, while every
+    client still has the other reflector. Judge a reflector's sessions from its
+    clients' side. Whether SR Linux flaps the sessions on a new cluster id was not
+    checked on the routers either.
+  - Not run: a commit that needs an approval, and a change set committed and confirmed.
+  - The topology reader needs a token that may view IP addresses, which the README's
+    inventory section does not say; without it the read fails with a 403.
 - [ ] A session reset says its routes are "withdrawn ... unless a less specific route
       covers them" when the IGP carries the same prefix (eos3's loopback over OSPF): look
       at the router's route for each prefix, as a static route removed does.
