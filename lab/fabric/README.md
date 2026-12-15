@@ -153,7 +153,7 @@ merged, see "The analysis in a model's words" in the main README). Added to a co
 For the change set that brought the leaf1–spine1 link back at cost 1000, the approver was
 shown this in place of five lines of analysis (`claude-opus-5-5`, about three seconds):
 
-    Holddown impact analysis (claude-opus-5-5 summary): Disruptive, with a redundant path.
+    Holddown impact analysis: Disruptive, with a redundant path.
       │ This change brings up leaf1's uplink to spine1 (ethernet-1/1 on both ends, one of
       │ leaf1's two uplinks), which is currently down on both routers, and sets its OSPF
       │ metric to 1000 on each side. Holddown rates it disruptive, with a redundant path:
