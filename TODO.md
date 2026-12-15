@@ -323,6 +323,25 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 ## Impact analysis
 
+- [ ] The analysis in a model's words (`impact_summary`, `holddown/reword.py`), tried
+      on the SR Linux fabric lab on 2026-12-15. Still open:
+  - The typed values a change sets (`effects.values`) were checked on hand-written
+    SR Linux, Junos and IOS XR lines only. Run them on real diffs of EOS, IOS, IOS XE
+    and Junos over NETCONF, and on a Junos diff with nested blocks.
+  - A value set inside a routing policy has no policy name with it, and a removed
+    setting has no old value where the diff does not show one: read the old value from
+    the running configuration at the dry run.
+  - The list of settings is short (metrics, preferences, timers, MTU, AS numbers, admin
+    state). Add what approvers miss; keep every value typed.
+  - The summary is shown in place of Holddown's lines. Offer the lines on request: a
+    `holddown show --lines`, and a thread reply or a button in Slack.
+  - Nothing measures how often a summary leaves out or misstates a line. Keep a set of
+    recorded analyses with what a summary must and must not say, and run it when the
+    instructions or the model change.
+  - Not tried: a model on this host (`api:` with a local server), a slow or failing API
+    in a real approval, and what a summary costs for a large change set.
+  - An opt-in to send the redacted diff as well was considered and left out: every
+    string in a diff is the agent's.
 - [x] Run the impact reads end to end through a dry run on a lab with an IGP. Done
       2026-12-13 through the real proxy on the cEOS lab (OSPF) and the SR Linux lab (IS-IS),
       each with a third router on two links and iBGP between loopbacks: an IGP link shut,
