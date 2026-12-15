@@ -676,9 +676,94 @@ def probe_text(kind, router, entry):
             + (f" with next hop {more}" if more else ""))
 
 
+# Three more things a change file can hold its change to, by router: OSPF neighbours
+# that have to be Full, interfaces that may not count more than so many new errors
+# after the commit, and interfaces whose traffic may not be above so many bits a second.
+MEASURES = ("ospf_full", "interface_errors", "traffic")
+MEASURES_MAX = 20
+# A physical interface as the router names it: the name goes into a show command.
+INTERFACE = re.compile(r"[A-Za-z][A-Za-z0-9/:_-]{0,39}")
+
+
+def _count(value, what):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{what} is a whole number, 0 or more")
+    return value
+
+
+def measure(entry, kind):
+    """One entry of a MEASURES section: a neighbour's address or router ID, or
+    [interface, the most it may show]. ValueError when it is not one."""
+    if kind == "ospf_full":
+        if not isinstance(entry, str) or not adapters.V4.match(entry):
+            raise ValueError(f"{entry!r} is not a neighbour's IPv4 address or router ID")
+        return entry
+    most = "max" if kind == "interface_errors" else "max_bps"
+    if isinstance(entry, str) and kind == "interface_errors":
+        entry = {"interface": entry}
+    if (not isinstance(entry, dict) or "interface" not in entry
+            or set(entry) - {"interface", most}
+            or (kind == "traffic" and most not in entry)):
+        raise ValueError(f"an entry is interface and {most}")
+    name = entry["interface"]
+    if not isinstance(name, str) or not INTERFACE.fullmatch(name):
+        raise ValueError(f"{name!r} is not the name of a physical interface (a unit, "
+                         f"such as ge-0/0/0.0, has no counters of its own)")
+    return [name, _count(entry.get(most, 0), most)]
+
+
+def measures(listed, kind):
+    """{router: [entries]} from a `router: [entries]` section of a change file;
+    ValueError when it is not one."""
+    if listed is None:
+        return {}
+    if not isinstance(listed, dict):
+        raise ValueError(f"{kind} is a list per router")
+    found = {}
+    for router, entries in listed.items():
+        entries = entries if isinstance(entries, list) else [entries]
+        if not 0 < len(entries) <= MEASURES_MAX:
+            raise ValueError(f"{kind}: {router} takes 1 to {MEASURES_MAX} entries")
+        try:
+            made = [measure(entry, kind) for entry in entries]
+        except ValueError as error:
+            raise ValueError(f"{kind}: {router}: {error}") from None
+        found[str(router)] = (list(dict.fromkeys(made)) if kind == "ospf_full"
+                              else merged([], made))
+        if kind != "ospf_full" and len({name for name, _ in found[str(router)]}) != len(
+                found[str(router)]):
+            raise ValueError(f"{kind}: {router} names an interface twice")
+    return found
+
+
+def measure_text(kind, router, entry):
+    """One of these checks as an approver is shown it."""
+    if kind == "ospf_full":
+        return f"on {router}, the OSPF neighbour {entry} has to be Full"
+    name, most = entry
+    if kind == "interface_errors":
+        return (f"on {router}, {name} may count "
+                + (f"at most {most} new errors" if most else "no new errors")
+                + " after the commit")
+    return f"on {router}, the traffic on {name} may not be above {most} bps, in or out"
+
+
+def measures_problem(adapter_for, change):
+    """Why the MEASURES of a change file cannot be read on the routers they name; ""
+    when they can."""
+    for kind in MEASURES:
+        for router in change.get(kind) or {}:
+            a = adapter_for(router)
+            if a is None or not (a.ospf_full if kind == "ospf_full" else a.counters):
+                return ("Holddown cannot read the "
+                        + ("OSPF neighbours" if kind == "ospf_full" else
+                           "interface counters") + f" of {router}")
+    return ""
+
+
 CHANGE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 CHANGE_FIELDS = {"summary", "routers", "established", "down", "timer_minutes",
-                 "check_seconds", "reachable", "prefixes"}
+                 "check_seconds", "reachable", "prefixes", *MEASURES}
 
 
 def read_change(policy, name):
@@ -700,6 +785,12 @@ def read_change(policy, name):
           vsrx1: [{address: 10.255.0.2, source: 10.255.0.1}]
         prefixes:                       # prefixes in a router's table, with a next hop
           vsrx1: [{prefix: 10.255.0.2/32, next_hop: 10.0.9.2}]
+        ospf_full:                      # OSPF neighbours that have to be Full
+          vsrx1: [10.255.0.2]
+        interface_errors:               # new errors an interface may count after the
+          vsrx1: [{interface: ge-0/0/1, max: 0}]            # commit
+        traffic:                        # the most traffic an interface may carry
+          vsrx1: [{interface: ge-0/0/1, max_bps: 100000}]
     """
     if not isinstance(name, str) or not CHANGE_NAME.fullmatch(name):
         return None, "`change` is the name of a change request, such as CR-1234."
@@ -728,7 +819,8 @@ def read_change(policy, name):
                   "established": sessions(raw.get("established"), "established"),
                   "down": sessions(raw.get("down"), "down"),
                   "reachable": probes(raw.get("reachable"), "reachable", "reachable"),
-                  "prefixes": probes(raw.get("prefixes"), "prefixes", "prefixes")}
+                  "prefixes": probes(raw.get("prefixes"), "prefixes", "prefixes"),
+                  **{kind: measures(raw.get(kind), kind) for kind in MEASURES}}
     except ValueError as error:
         return None, (f"The change file of {name} is not one Holddown can use ({error}). "
                       f"A person has to correct it; do not retry.")
@@ -738,8 +830,8 @@ def read_change(policy, name):
             return None, (f"The change file of {name} holds the change to BGP sessions of "
                           f"{router}, which Holddown cannot read. A person has to correct "
                           f"it; do not retry.")
-    problem = probes_problem(policy.adapter_for, change["reachable"],
-                             change["prefixes"])
+    problem = (probes_problem(policy.adapter_for, change["reachable"], change["prefixes"])
+               or measures_problem(policy.adapter_for, change))
     if problem:
         return None, (f"The change file of {name} is not one Holddown can use ({problem}). "
                       f"A person has to correct it; do not retry.")

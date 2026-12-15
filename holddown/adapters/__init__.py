@@ -148,6 +148,14 @@ class Platform:
     ping: Callable[[str, str], str] | None = None
     route: tuple | None = None
     route_hops: bool = True
+    # Two more things a change file can hold a change to. `ospf_full` is (the command
+    # that lists the OSPF neighbours, a parser giving {neighbour's address or router ID:
+    # Full}). `counters` is (the command that shows one physical interface by name, a
+    # parser of its output and the name giving {"errors", "in_bps", "out_bps"}: the
+    # errors counted so far, in and out together, and the traffic each way), the parser
+    # giving None when the output is not that interface's.
+    ospf_full: tuple | None = None
+    counters: tuple | None = None
     # The witness (holddown/witness.py): the show command that gives the router's own
     # account of its last commit, and the classifier of what it prints. witness_exact
     # says that this is the form the upstream's diff has, so that the two can be held
@@ -293,6 +301,46 @@ def ospf_neighbors(text):
         peer = fields[-2] if V4.match(fields[-2]) else fields[0]
         states[peer] = any(f.upper().startswith(("FULL", "2WAY", "2-WAY")) for f in fields[1:])
     return states
+
+
+def ospf_full(text):
+    """{neighbour: Full} from the OSPF neighbour table of Junos, IOS, IOS XE, IOS XR or
+    EOS, each neighbour under its address and under its router ID. 2-Way is not Full
+    here. A router ID met over several links is Full when it is on every one of them."""
+    states = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 5 or not V4.match(fields[0]):
+            continue
+        full = any(f.upper().startswith("FULL") for f in fields[1:])
+        for name in {f for f in fields if V4.match(f)}:
+            states[name] = states.get(name, True) and full
+    return states
+
+
+CISCO_RATE = re.compile(r"^\s*\d+ (?:minute|second)s? (input|output) rate ([\d.]+) ?"
+                        r"(bits/sec|[kMG]?bps)", re.M)
+CISCO_ERRORS = re.compile(r"^\s*(\d+) (input|output) errors\b", re.M)
+RATE_UNITS = {"bits/sec": 1, "bps": 1, "kbps": 10**3, "Mbps": 10**6, "Gbps": 10**9}
+
+
+def cisco_counters(text, name):
+    """{"errors", "in_bps", "out_bps"} of an interface from `show interfaces NAME` on IOS,
+    IOS XE, IOS XR or EOS: its input and output errors together, and its traffic each
+    way as the router averages it (EOS gives it in bps, kbps, Mbps or Gbps). None when
+    the output is not that interface's, named in full as the router prints it."""
+    if not re.search(rf"^{re.escape(name)} is ", text, re.M):
+        return None
+    rates = {way: float(value) * RATE_UNITS[unit]
+             for way, value, unit in CISCO_RATE.findall(text)}
+    errors = {way: int(count) for count, way in CISCO_ERRORS.findall(text)}
+    if set(rates) != {"input", "output"} or set(errors) != {"input", "output"}:
+        return None
+    return {"errors": errors["input"] + errors["output"],
+            "in_bps": round(rates["input"]), "out_bps": round(rates["output"])}
+
+
+CISCO_COUNTERS = (lambda name: f"show interfaces {name}", cisco_counters)
 
 
 def igp_key(interface, neighbour):

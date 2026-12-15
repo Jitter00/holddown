@@ -1409,6 +1409,94 @@ def build(upstream, policy, session, source=None):
                  problems=problems, **where)
         return problems
 
+    async def counters_of(router, name):
+        """What an interface has counted and carries now ({"errors", "in_bps",
+        "out_bps"}); None when it cannot be read."""
+        a = policy.adapter_for(router)
+        if a is None or not a.counters:
+            return None
+        text = await shown(router, a.counters[0](name))
+        try:
+            return None if text is None else a.counters[1](text, name)
+        except Exception:               # noqa: BLE001  output the parser does not know
+            return None
+
+    async def counted_before(change_set):
+        """{router: {interface: errors counted}} just before the first commit of a set
+        whose change file allows its interfaces only so many new errors. One that cannot
+        be read stops the commit: afterwards nobody could say which errors are new."""
+        found, unread = {}, []
+        for router, entries in change_set.interface_errors.items():
+            for name, _ in entries:
+                seen = await counters_of(router, name)
+                if seen is None:
+                    unread.append(f"{name} on {router}")
+                else:
+                    found.setdefault(router, {})[name] = seen["errors"]
+        st.audit("counters-read", change_set=change_set.id, counted=found, unread=unread)
+        if unread:
+            raise Refused(
+                f"Holddown refused this call (baseline-unread). Change request "
+                f"{change_set.change} allows only so many new interface errors after the "
+                f"commit, so Holddown reads the error counters before it, and it could "
+                f"not read {', '.join(unread)}. Nothing was committed. Try once more; if "
+                f"it fails again, tell the human: the change file may name an interface "
+                f"the router does not have.")
+        return found
+
+    async def measure_problems(change_set):
+        """{router: why it is not what the set's change file holds it to} for the OSPF
+        neighbours that have to be Full, the errors its interfaces may have counted
+        since the commit, and the traffic they may carry."""
+        if not (change_set.ospf_full or change_set.interface_errors or change_set.traffic):
+            return {}
+        found = {}
+        for router, peers in change_set.ospf_full.items():
+            a = policy.adapter_for(router)
+            text = await shown(router, a.ospf_full[0]) if a and a.ospf_full else None
+            try:
+                states = None if text is None else a.ospf_full[1](text)
+            except Exception:           # noqa: BLE001  output the parser does not know
+                states = None
+            found[router] = (["the OSPF neighbours could not be read"] if states is None
+                             else [f"the OSPF neighbour {peer} is not Full"
+                                   for peer in peers if not states.get(peer)])
+        seen = {}
+        for router in dict.fromkeys([*change_set.interface_errors, *change_set.traffic]):
+            problems = found.setdefault(router, [])
+            for name in dict.fromkeys(
+                    name for listed in (change_set.interface_errors, change_set.traffic)
+                    for name, _ in listed.get(router, ())):
+                seen[router, name] = await counters_of(router, name)
+                if seen[router, name] is None:
+                    problems.append(f"the counters of {name} could not be read")
+            for name, most in change_set.interface_errors.get(router, ()):
+                now = seen[router, name]
+                before = change_set.counted.get(router, {}).get(name)
+                if now is None:
+                    continue
+                if before is None:
+                    problems.append(f"the errors of {name} were not read before the commit")
+                elif now["errors"] - before > most:
+                    new = now["errors"] - before
+                    problems.append(
+                        f"{name} has counted {new} new error{'s' if new != 1 else ''} "
+                        f"since the commit, and {most or 'none'} "
+                        f"{'are' if most != 1 else 'is'} allowed")
+            for name, most in change_set.traffic.get(router, ()):
+                now = seen[router, name]
+                if now is not None and max(now["in_bps"], now["out_bps"]) > most:
+                    problems.append(
+                        f"the traffic on {name} is {now['in_bps']} bps in and "
+                        f"{now['out_bps']} bps out, above {most} bps")
+        st.audit("measures-checked", change_set=change_set.id,
+                 ospf_full=change_set.ospf_full, interface_errors=change_set.interface_errors,
+                 traffic=change_set.traffic,
+                 seen={f"{router} {name}": now for (router, name), now in seen.items()},
+                 problems={router: problems for router, problems in found.items()
+                           if problems})
+        return {router: problems for router, problems in found.items() if problems}
+
     # One confirm or one early rollback at a time in this proxy: the look at a change
     # when its checks are due does not run into the agent's confirm of it.
     acting = asyncio.Lock()
@@ -1603,6 +1691,8 @@ def build(upstream, policy, session, source=None):
                                             change_set=change_set.id)
             if problems:
                 unsettled[router] = [*unsettled.get(router, ()), *problems]
+        for router, problems in (await measure_problems(change_set)).items():
+            unsettled[router] = [*unsettled.get(router, ()), *problems]
         return [], unsettled
 
     def refuse(name, rule, reason, routers=(), label="", change_set=""):
@@ -1782,6 +1872,8 @@ def build(upstream, policy, session, source=None):
         if expected:
             about["expected"] = expected
         about.update({kind: listed for kind, listed in tried.items() if listed})
+        about.update({kind: request[kind] for kind in pol.MEASURES
+                      if request and request[kind]})
         if why:
             about.update(reason=why, evidence=proof, **brief)
             label = policy.label(next((r for r in routers
@@ -1970,6 +2062,9 @@ def build(upstream, policy, session, source=None):
                     if baseline_kinds(member["router"]):
                         snapshots[member["router"]] = await snapshot_before(
                             member["router"], member["hash"])
+                if change_set.interface_errors:
+                    change_set.counted = await counted_before(change_set)
+                    session.sets[change_set.hash] = change_set
             except Refused as refusal:
                 for member in change_set.members:
                     snapshots.pop(member["router"], None)

@@ -11,6 +11,7 @@ from . import (
     expectations,
     isis_adjacencies,
     ospf_adjacencies,
+    ospf_full,
     ospf_neighbors,
     received_prefixes,
 )
@@ -359,6 +360,26 @@ def ping(address, source=""):
 
 ROUTE = (lambda prefix: f"show route {prefix} exact active-path", route)
 
+RATE = re.compile(r"^\s*(Input|Output)\s+bytes\s*:\s*\d+\s+(\d+) bps", re.M)
+ERRORS = re.compile(r"^\s*(Input|Output) errors:\s*\n[^\n]*?\bErrors: (\d+)", re.M)
+
+
+def counters(text, name):
+    """{"errors", "in_bps", "out_bps"} of a physical interface from `show interfaces NAME
+    extensive`: its input and output errors together, and its traffic each way. None
+    when the output is not that interface's (a unit has no error counters)."""
+    if not re.search(rf"^Physical interface: {re.escape(name)}\b", text, re.M):
+        return None
+    rates, errors = dict(RATE.findall(text)), dict(ERRORS.findall(text))
+    if set(rates) != {"Input", "Output"} or set(errors) != {"Input", "Output"}:
+        return None
+    return {"errors": int(errors["Input"]) + int(errors["Output"]),
+            "in_bps": int(rates["Input"]), "out_bps": int(rates["Output"])}
+
+
+COUNTERS = (lambda name: f"show interfaces {name} extensive", counters)
+OSPF_FULL = ("show ospf neighbor", ospf_full)
+
 def group_members(text, group, vrf=""):
     """The neighbours of a group from `show bgp group NAME`: the lines that hold an
     address alone, with its port where the session is up; None when the output is not a
@@ -499,6 +520,8 @@ PLATFORM = Platform(
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
+    ospf_full=OSPF_FULL,
+    counters=COUNTERS,
     findings=findings,
     command_banned=(),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "

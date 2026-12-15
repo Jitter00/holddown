@@ -12,6 +12,7 @@ from . import (
     iosxe,
     isis_adjacencies,
     ospf_adjacencies,
+    ospf_full,
     ospf_neighbors,
     received_prefixes,
 )
@@ -258,6 +259,7 @@ PLATFORM = dataclasses.replace(
     bgp_group=(lambda group, vrf: "show running-config router bgp", group_members),
     ping=ping,
     route=(lambda prefix: f"show route {prefix}", cisco_route),
+    ospf_full=("show ospf neighbor", ospf_full),
     bgp_expect=bgp_expect,
     command_banned=("|",),
     command_refusal=("Only 'show' commands may be run, without a pipe ('| file' writes a "
