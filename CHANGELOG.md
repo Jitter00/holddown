@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.1](https://github.com/Jitter00/holddown/compare/v0.44.0...v0.44.1) (2026-12-15)
+
+
+### Bug fixes
+
+* one impact line for several routers, and the state set apart ([#100](https://github.com/Jitter00/holddown/issues/100)) ([a46cf31](https://github.com/Jitter00/holddown/commit/a46cf31dd31148a0c44e8852eef7ddbd3ab44ba4))
+
 ## [0.44.0](https://github.com/Jitter00/holddown/compare/v0.43.0...v0.44.0) (2026-12-15)
 
 
