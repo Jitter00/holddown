@@ -1,4 +1,4 @@
-# The routers, for the impact analysis (see "Impact analysis" in the README). Every policy
+# The routers, for the impact analysis (see docs/impact-analysis.md). Every policy
 # names a topology file. These two run in different emulators and share no link, so there
 # are no links: a change to a session or an interface between them reads as one with
 # nowhere else to go. Put in your own routers' addresses and links.

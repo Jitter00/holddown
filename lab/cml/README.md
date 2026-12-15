@@ -43,7 +43,7 @@ Holddown itself with its IOS server (`uv tool install ".[ios]"` in the repositor
        claude --mcp-config lab/cml/mcp.json --strict-mcp-config
 
 To approve changes, set up a signing key once (see
-[Approval setup](../../README.md#approval-setup)); the lab uses your common list of approvers
+[Approval setup](../../docs/approvals.md#approvals)); the lab uses your common list of approvers
 in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/cml/policy.yaml
@@ -70,4 +70,4 @@ straight to the server (`mcp.direct.json`).
 ## The adapter and the platform
 
 How a change is written, how the rollback works and how the platform behaved are in
-[docs/ios.md](../../docs/ios.md): none of that is particular to this lab.
+[docs/ios.md](../../docs/platforms/ios.md): none of that is particular to this lab.

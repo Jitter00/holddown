@@ -230,6 +230,8 @@ PLATFORM = dataclasses.replace(
     bgp_group=junos.BGP_GROUP,
     ping=junos.ping,
     route=junos.ROUTE,
+    ospf_full=junos.OSPF_FULL,
+    counters=junos.COUNTERS,
     # Over NETCONF the router drops most pipe stages without a word, so the server takes
     # no pipe at all and filters the output itself.
     command_banned=("|",),

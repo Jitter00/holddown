@@ -1,6 +1,6 @@
 # Cisco IOS over SSH: the `ios` adapter
 
-What the `ios` adapter expects of its upstream server, how a change is written and rolled back, and how IOS behaved when this was built. A lab to try it in is in [`lab/cml/`](../lab/cml/README.md). For IOS XE with NETCONF, where the router validates a change before it is committed, see [iosxe.md](iosxe.md).
+What the `ios` adapter expects of its upstream server, how a change is written and rolled back, and how IOS behaved when this was built. A lab to try it in is in [`lab/cml/`](../../lab/cml/README.md). For IOS XE with NETCONF, where the router validates a change before it is committed, see [iosxe.md](iosxe.md).
 
 ## The server
 

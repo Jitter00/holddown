@@ -1,6 +1,6 @@
 # Arista EOS over NETCONF: the `eos` adapter
 
-What the `eos` adapter expects of its upstream server, how a change is written and rolled back, and how EOS behaved when this was built. A lab to try it in is in [`lab/ceos/`](../lab/ceos/README.md).
+What the `eos` adapter expects of its upstream server, how a change is written and rolled back, and how EOS behaved when this was built. A lab to try it in is in [`lab/ceos/`](../../lab/ceos/README.md).
 
 ## The server
 

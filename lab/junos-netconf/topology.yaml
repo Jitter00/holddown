@@ -1,5 +1,5 @@
-# The routers and the link between them, for the impact analysis (see "Impact analysis"
-# in the README). Every policy names a topology file.
+# The routers and the link between them, for the impact analysis (see
+# docs/impact-analysis.md). Every policy names a topology file.
 devices:
   vsrx1:
     site: lab

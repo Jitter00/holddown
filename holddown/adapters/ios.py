@@ -7,6 +7,7 @@ from .. import effects as fx
 from .. import policy_use
 from . import (
     ADDRESS,
+    CISCO_COUNTERS,
     Platform,
     Server,
     cisco_route,
@@ -14,6 +15,7 @@ from . import (
     group_members,
     isis_adjacencies,
     ospf_adjacencies,
+    ospf_full,
     ospf_neighbors,
     received_prefixes,
 )
@@ -393,6 +395,8 @@ IGP = (("show ip ospf neighbor", ospf_adjacencies), ("show isis neighbors", isis
 BASELINE = {"interfaces": ("show ip interface brief", interfaces),
             "ospf": ("show ip ospf neighbor", ospf_neighbors),
             "routes": ("show ip route summary", routes)}
+OSPF_FULL = ("show ip ospf neighbor", ospf_full)
+COUNTERS = CISCO_COUNTERS
 
 
 def config_problem(text):
@@ -477,6 +481,8 @@ PLATFORM = Platform(
     bgp_group=(lambda group, vrf: f"show ip bgp peer-group {group}", group_members),
     ping=ping,
     route=ROUTE,
+    ospf_full=OSPF_FULL,
+    counters=COUNTERS,
     bgp_states=bgp_states,
     bgp_counts=(lambda vrf: (f"show ip bgp vpnv4 vrf {vrf} summary" if vrf
                              else "show ip bgp summary"), bgp_counts),

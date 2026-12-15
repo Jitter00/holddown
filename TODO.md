@@ -97,6 +97,17 @@ already listed further down, this names its section and the item stays there.
       returns concerns the routers of the change, which is the approver's to see today.
 - [ ] `holddown sweep` does not look when a check window ends: only the proxy that made
       the commit does.
+- [ ] `ospf_full`, `interface_errors` and `traffic` are a change file's only. Then: as
+      standing checks of the policy and as an agent's own on a change set; a least
+      traffic (`min_bps`) next to the most; IS-IS. Run through the proxy on the cEOS lab
+      (a change confirmed, one refused before its commit, one rolled back when its
+      window ended), and the parsers against a lab vSRX and SR Linux (SR Linux's OSPF
+      tree from the baseline's parser: that lab runs no OSPF). The same three changes
+      were run through the proxy on IOL 17.12 (`ios`), Catalyst 8000V 17.13 (`iosxe`)
+      and IOS XRv 9000 7.11 (`iosxr`) on 2026-12-15, and their parsers needed no
+      change. Not seen on a router: a neighbour that is not Full, and an interface
+      that counts new errors. Traffic rates on these virtual routers are not to be
+      trusted (a link with only hellos on it read 0 bits/sec on IOL and the 8000V).
 - [ ] Change files (`changes/CR-1234.yaml`) and standing checks were run against a
       stand-in server only. Then: `changes: required` for a commit of one change too;
       the change request's name in the commit comment; change requests read from
@@ -424,3 +435,33 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       the prefixes it refuses or holds back today are not read (received and advertised
       routes are after policy). Junos `show route receive-protocol ... hidden` and IOS
       soft-reconfiguration inbound would show the refused side.
+
+## From the first design, not built
+
+The high-level design of 2026-11-25 promised these. None is built, and none was on this
+list until the design was checked against the project on 2026-12-15. Each is to be built
+or dropped.
+
+- [ ] Replayable verdicts and a tamper-evident audit log: every decision reproducible
+      from the record of its inputs, and the log hash-chained so that a removed or
+      altered line shows. Today the log is a plain file on the bastion (see "send the
+      log off the bastion" above).
+- [ ] `holddown doctor`: a command that tests the deployment itself (is the proxy the
+      only way to the routers, are the keys and permissions as the bastion model wants
+      them) and says where it is only advisory. With it, a label on a verdict given by a
+      deployment that cannot enforce it.
+- [ ] The OpenClaw integration (Holddown as its trusted tool policy, in place of a proxy
+      in front of each server) and an export of the audit trail to GAIT.
+- [ ] A team service over HTTP: one Holddown for several engineers and agents, in place
+      of a proxy started per agent over SSH.
+- [ ] An operator's break-glass for when Holddown itself is down: a way to the routers
+      that is on the record and ends by itself. The break-glass that exists is the way
+      round the four-eyes rule, which is another thing.
+- [ ] The evasion and false-block test suites: changes written to get past the findings,
+      and ordinary changes that must not be refused, each with a pass bar, run on every
+      release.
+- [ ] Tools whose effect is not in their arguments (Ansible, Terraform, a script by
+      name): Holddown judges a diff it is given, and such a tool gives none before it
+      runs.
+- [ ] More inventories: ServiceNow CMDB, a generic HTTP source and Infrahub, next to
+      NetBox and Nautobot.

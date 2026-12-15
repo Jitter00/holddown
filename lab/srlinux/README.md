@@ -37,7 +37,7 @@ your agent with the lab's MCP configuration, for example:
     claude --mcp-config lab/srlinux/mcp.json --strict-mcp-config
 
 To approve changes, set up a signing key once (see
-[Approval setup](../../README.md#approval-setup)); the lab uses your common list of approvers
+[Approval setup](../../docs/approvals.md#approvals)); the lab uses your common list of approvers
 in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/srlinux/policy.yaml
@@ -70,4 +70,4 @@ deploying the lab again.
 ## The adapter and the platform
 
 How a change is written, how the rollback works and how the platform behaved are in
-[docs/srlinux.md](../../docs/srlinux.md): none of that is particular to this lab.
+[docs/srlinux.md](../../docs/platforms/srlinux.md): none of that is particular to this lab.

@@ -3,7 +3,7 @@
 From nothing to approving an agent's change with a button in Slack, in about fifteen
 minutes. It uses the SR Linux lab, so you can see it work before you point it at your own
 routers. What the service does and what a Slack approval proves is in the README,
-[Approving in Slack](../README.md#approving-in-slack).
+[Approving in Slack](approvals.md#approving-in-slack).
 
 You need:
 
@@ -174,7 +174,7 @@ next to the user the agent runs as.
 |---|---|---|
 | Your own machine, in a terminal | `holddown slack`, as above; Ctrl-C stops it | Trying it, on a lab. Not a real control: the agent runs as you, so its shell can read the key and the tokens in `~/.config/holddown` and approve its own changes |
 | Your own machine, as a user service | the unit below, `systemctl --user` | The same, without a terminal held open, restarted when it fails. Still the agent's user: no safer |
-| A bastion | `holddown-slack.service`, set up by `deploy/install-bastion.sh` under a user of its own ([Slack on the bastion](../README.md#bastion-install)) | Real approvals. The agent reaches the bastion only through its proxy command, and the key and tokens are readable only by `holddown-slack` |
+| A bastion | `holddown-slack.service`, set up by `deploy/install-bastion.sh` under a user of its own ([Slack on the bastion](deployment.md#bastion-install)) | Real approvals. The agent reaches the bastion only through its proxy command, and the key and tokens are readable only by `holddown-slack` |
 
 For real approvals, run it on the bastion, or anywhere the agent has no shell as the
 service's user.

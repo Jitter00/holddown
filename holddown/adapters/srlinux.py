@@ -255,6 +255,45 @@ def ospf(text):
     return states
 
 
+def ospf_full(text):
+    """{neighbour's router ID: Full} from the state tree. A router ID met over several
+    links is Full when it is on every one of them."""
+    if _state(text, "network-instance") is None:
+        return None
+    states = {}
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "adjacency-state" in node and "router-id" in node:
+                name = str(node["router-id"])
+                states[name] = (states.get(name, True)
+                                and str(node["adjacency-state"]).lower() == "full")
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+    walk(json.loads(text))
+    return states
+
+
+def counters(text, name):
+    """{"errors", "in_bps", "out_bps"} of an interface from its state tree: the packets in
+    error it has counted, in and out together, and its traffic each way. None when the
+    reply is not that interface's (one the router does not have gives an empty tree)."""
+    try:
+        found = json.loads(text)
+        if isinstance(found, dict) and "interface" in found:
+            found = found["interface"][0]
+        if found.get("name") != name:
+            return None
+        counted, rate = found["statistics"], found["traffic-rate"]
+        return {"errors": int(counted["in-error-packets"]) + int(counted["out-error-packets"]),
+                "in_bps": int(rate["in-bps"]), "out_bps": int(rate["out-bps"])}
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
 def igp(text):
     """{"interface neighbour": adjacent} from the OSPF or IS-IS state tree: an OSPF
     neighbour by its router ID, an IS-IS adjacency by its neighbour's system ID (as SR
@@ -338,6 +377,10 @@ BASELINE = {
              "interface * neighbor * adjacency-state | as json", ospf),
     "routes": ("info from state / network-instance * route-table ipv4-unicast statistics "
                "active-routes | as json", routes)}
+
+
+OSPF_FULL = (BASELINE["ospf"][0], ospf_full)
+COUNTERS = (lambda name: f"info from state / interface {name} | as json", counters)
 
 
 def config_problem(text):
@@ -436,6 +479,8 @@ PLATFORM = Platform(
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
+    ospf_full=OSPF_FULL,
+    counters=COUNTERS,
     route_hops=False,
     bgp_expect=bgp_expect,
     command_banned=(">", "'"),

@@ -1,0 +1,137 @@
+# Platforms and upstream servers
+
+Each adapter has a page in this folder that says how a change is written for it, how
+its rollback works and how the platform behaved: [srlinux](srlinux.md),
+[ios](ios.md), [iosxe](iosxe.md), [iosxr](iosxr.md),
+[junos_netconf](junos-netconf.md), [eos](eos.md), [pyats](pyats.md). How each platform locks, dry-runs and rolls
+back, and what that risks when somebody else configures the router at the same time, is in
+[commit-safety](commit-safety.md).
+
+What Holddown knows about an upstream server and the routers behind it is in
+`holddown/adapters/`, in two parts. A server is the names of an MCP server's arguments and how
+its replies read. A platform is one kind of router as that server shows it: how its diff is
+classified into findings, which commands are never allowed, how its BGP sessions read. An
+adapter is one server with one platform, and a policy for routers of one kind names it with
+`upstream.adapter`.
+
+| Adapter | Upstream server | Rollback |
+|---|---|---|
+| `junos` | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
+| `srlinux` | `holddown-srlinux-mcp`, which comes with Holddown | `commit confirmed`, in seconds |
+| `ios` | `holddown-ios-mcp`, which comes with Holddown | `configure terminal revert timer`, in minutes |
+| `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
+| `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
+| `junos_netconf` (default) | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
+| `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
+| `pyats` | [pyATS_MCP](https://github.com/automateyournetwork/pyATS_MCP) | none: read-only through Holddown, which passes its show commands and hides its configure tools ([why](pyats.md)) |
+
+Findings have the same names in all of them, so the `production:` section of a policy reads
+the same for any vendor. A finding is a family or a kind of one (`family.kind`). A policy
+that names a family takes in all of its kinds: `deny_findings: [lockout]` denies
+`lockout.aaa`, and `allow_findings: [system.time]` allows NTP changes and nothing else under
+`system`. A name Holddown does not know is refused when the policy is loaded.
+
+| Family | Kinds | What it covers |
+|---|---|---|
+| `lockout` | `mgmt`, `aaa`, `access`, `filter`, `automation` | the management interface and VRF; users and AAA; SSH, NETCONF, HTTP, SNMP that can write or answer anyone, and other ways in; every access list, firewall filter, zone and control-plane policy; what runs commands later (event policies, scripts, kron, aliases) |
+| `description` | | an interface description |
+| `interface` | `admin`, `address`, `l2`, `physical` | shut or enabled; IP addresses; VLANs, switchports and LAGs; MTU, speed and duplex |
+| `bgp` | | BGP |
+| `routing` | `static`, `igp`, `policy`, `mpls`, `instance` | static routes; OSPF, IS-IS, EIGRP and RIP; prefix lists, route maps and policies; MPLS, LDP and RSVP; routing instances |
+| `system` | `time`, `logging`, `name`, `discovery`, `snmp` | NTP and the clock; syslog; host name and DNS; LLDP and CDP; SNMP that only reads (a read-only community, traps, location and contact) |
+| `other` | | a line that no rule knows, which is never ignored |
+
+SNMP is split by what it grants. A read-only community (on Junos and IOS, one that does
+not say otherwise), traps, location and contact are `system.snmp`. A read-write community,
+an SNMPv3 user, group or view, the clients or access list of a community, and a community
+line written in a form Holddown does not read are `lockout.access`. On IOS, a community
+line taken away with its access list is `lockout.access`: what is left may answer anyone.
+SR Linux answers SNMP reads only, so all of its SNMP is `system.snmp`. EOS is configured
+through OpenConfig, which has no SNMP, so there it is `other`.
+
+The management interface is always `lockout.mgmt`, whatever is changed on it. A family can
+also appear on its own, as `routing` does for a part of the routing configuration that no
+kind names.
+
+## Two built-in MCP servers
+
+For convenience, Holddown comes with two small MCP servers of its own, for platforms where
+no published server offered a dry run with the device's own diff and a commit the device
+undoes by itself:
+
+| Command | For | Talks to the router over |
+|---|---|---|
+| `holddown-srlinux-mcp -f devices.json` | Nokia SR Linux | its JSON-RPC interface |
+| `holddown-ios-mcp -f devices.json` | Cisco IOS and IOS XE without NETCONF | SSH (netmiko) |
+
+Both are installed with Holddown. The IOS one needs netmiko, which Holddown itself does not:
+install Holddown as `holddown[ios]` to get it. They are upstreams like any other: Holddown
+starts one as its own process and guards it through the `srlinux` or `ios` adapter. Neither
+applies any rules. Connected to an agent directly, it commits whatever it is given. [docs/srlinux.md](srlinux.md) and [docs/ios.md](ios.md) say what each takes in
+`devices.json` and how it behaves.
+
+There are two adapters for Junos. With `junos_netconf`, the default, the change list is the
+configuration compared as XML, one line per leaf with its path, as for IOS XE and IOS XR; a
+change may be XML or set commands. See [docs/junos-netconf.md](junos-netconf.md). `junos`
+is for those who run Juniper's own junos-mcp-server: there the change list is the text of
+`show | compare`, and the findings are read from that text.
+
+The Cisco adapters differ in how a change is written and checked:
+
+- `ios` takes command lines over SSH. IOS has no candidate configuration there, so the dry run
+  is weaker: the server works out the changed lines against the running configuration, and
+  the router first sees the change at the commit. Use it for classic IOS and for routers
+  without NETCONF. See [docs/ios.md](ios.md).
+- `iosxe` takes XML in the router's own model over NETCONF. The router validates the change
+  in its candidate configuration before anything is committed. See
+  [docs/iosxe.md](iosxe.md).
+- `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
+  See [docs/iosxr.md](iosxr.md).
+
+`eos` is for Arista EOS, through the same server, with changes written as XML in the OpenConfig
+models. EOS has no confirmed commit over NETCONF, so the timer is a job the server sets in the
+switch's own scheduler, in the same commit as the change: the switch still rolls back by
+itself. See [docs/eos.md](eos.md).
+
+## Routers of more than one kind behind one server
+
+multivendor-netconf-mcp serves IOS XE, IOS XR, Junos and EOS from one device list, so one
+proxy can guard a network that mixes them. Name the server in place of an adapter, and give
+each router its platform:
+
+    upstream:
+      server: netconf_mcp
+      command: uvx
+      args: [--from, "multivendor-netconf-mcp==0.5.1", multivendor-netconf-mcp, -f, devices.json]
+    devices:
+      edge1: {platform: iosxe, env: production}
+      edge2: {platform: junos, env: lab}
+    commands:
+      allow_prefixes: [show]
+      platforms:
+        junos: {allow_prefixes: [show, ping]}    # optional: a platform's own list
+
+| `server` | Platforms |
+|---|---|
+| `netconf_mcp` | `iosxe`, `iosxr`, `junos`, `eos` |
+| `junos_mcp_server` | `junos` |
+| `holddown_ios_mcp` | `ios` |
+| `holddown_srlinux_mcp` | `srlinux` |
+| `pyats_mcp` (read-only) | `ios` |
+
+- **Each router is judged by its own platform**: its diff classifier, its command rules, its
+  BGP check, and how long it is given to roll back. A command sent to several routers has
+  to pass the rules of each.
+- **A router that is not listed has no platform**, and a command, commit or confirm for it
+  is refused (`unknown-platform`). Holddown does not guess: the wrong platform would read a
+  diff with the wrong classifier. Reads are still forwarded. `env` is `production` when it
+  is left out.
+- **The platform comes from the policy file**, also where an inventory gives the
+  environment and the management interfaces.
+- **Policies of this kind for one server share their records** of unconfirmed commits, dry
+  runs and approval requests. A policy with `upstream.adapter` keeps its own, as before.
+- A policy with `upstream.adapter` can also give single routers another of the server's
+  platforms, with the same `{platform: ...}` entry; every other router has the adapter's.
+
+Routers behind two different servers still need two proxies. [`lab/mixed/`](../../lab/mixed/README.md)
+has a policy of this kind and what it did on a Junos and an IOS XE router.

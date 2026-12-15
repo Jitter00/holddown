@@ -1,6 +1,6 @@
 # Cisco IOS XE over NETCONF: the `iosxe` adapter
 
-What the `iosxe` adapter expects of its upstream server, how a change is written and rolled back, and how IOS XE behaved when this was built. A lab to try it in is in [`lab/cml-iosxe/`](../lab/cml-iosxe/README.md).
+What the `iosxe` adapter expects of its upstream server, how a change is written and rolled back, and how IOS XE behaved when this was built. A lab to try it in is in [`lab/cml-iosxe/`](../../lab/cml-iosxe/README.md).
 
 ## The server
 

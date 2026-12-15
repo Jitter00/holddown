@@ -39,7 +39,7 @@ TEMPLATE = """\
 # srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown;
 # pyats: pyATS_MCP, which Holddown only reads through).
 # For routers of more than one kind behind one server, give `server:` in place of
-# `adapter:` and a platform for each router (see "Vendors" in the README).
+# `adapter:` and a platform for each router (see docs/platforms/README.md).
 upstream:
   adapter: {adapter}
   command: {command}
@@ -94,7 +94,7 @@ production:
   # recheck_diff: false           # do not dry-run again just before a commit
 
 # The routers and links a change is placed on, to say what it does to the network (see
-# "Impact analysis" in the README). Required: `holddown init` writes a topology.yaml next
+# docs/impact-analysis.md). Required: `holddown init` writes a topology.yaml next
 # to this file with your routers and no links; put in their sites, addresses and links.
 topology:
   file: topology.yaml
@@ -144,7 +144,7 @@ topology:
 # The witness: after a commit Holddown reads the router itself, on a read-only login that
 # is not the upstream's, and does not confirm a commit that is not the change of its dry
 # run. The program is run with the router's name and a show command after it. Junos only
-# so far (see "A second look at a commit" in the README).
+# so far (see docs/enforcement.md, "A second look at a commit").
 # witness:
 #   command: [ssh, -F, ~/.config/holddown/witness_ssh_config]
 #   required: false               # confirm also when the witness could not read the router
@@ -172,7 +172,7 @@ approvals:
   #                     # not approve that agent's requests
   # break_glass: true   # ... except with `holddown approve ID --alone "reason"`, logged
   # Approvals can also be given in a Slack channel, by the members listed here. The
-  # service that shows the requests and takes the answers is `holddown slack` (README,
+  # service that shows the requests and takes the answers is `holddown slack` (docs/approvals.md,
   # "Approving in Slack").
   # slack:
   #   channel: C0123ABCD
@@ -184,7 +184,7 @@ TOPOLOGY = """\
 # The routers, their sites, loopbacks and interface addresses, and the links between them.
 # Holddown places a change's effects here: which link a BGP session runs over, and what
 # can still reach what with it gone. A router or link not listed is "impact not
-# determined". See "Impact analysis" in the README.
+# determined". See docs/impact-analysis.md.
 #
 # devices:
 #   vsrx1:

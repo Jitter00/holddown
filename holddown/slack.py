@@ -477,7 +477,7 @@ def check(policy, post=True):
         return ok
 
     if not say(config is not None, "the policy has an approvals: slack: section",
-               "" if config else "add one (README, Approving in Slack)"):
+               "" if config else "add one (docs/approvals.md, Approving in Slack)"):
         return False
     try:
         from slack_sdk.web import WebClient

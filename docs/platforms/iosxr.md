@@ -1,6 +1,6 @@
 # Cisco IOS XR over NETCONF: the `iosxr` adapter
 
-What the `iosxr` adapter expects of its upstream server, how a change is written and rolled back, and how IOS XR behaved when this was built. A lab to try it in is in [`lab/cml-iosxr/`](../lab/cml-iosxr/README.md).
+What the `iosxr` adapter expects of its upstream server, how a change is written and rolled back, and how IOS XR behaved when this was built. A lab to try it in is in [`lab/cml-iosxr/`](../../lab/cml-iosxr/README.md).
 
 ## The server
 

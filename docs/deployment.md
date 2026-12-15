@@ -1,0 +1,140 @@
+# Reference deployment: agent separate from the Holddown bastion
+
+Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same
+user, so it can read the device credentials and reach the routers directly. The model to
+deploy puts the AI agent and Holddown on different machines:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/deployment-dark.svg">
+  <img src="img/deployment-light.svg" alt="The agent machine reaches the Holddown proxy on the bastion over SSH; the proxy sits in front of the MCP server, which holds the device logins and talks to the routers. An approver signs an answer on the bastion with their own SSH key, or presses Approve or Deny in a Slack channel, where a service on the bastion posts each request and signs the answers. The bastion reads an optional source of truth, NetBox or Nautobot, read-only." width="760">
+</picture>
+
+- **Only the bastion reaches the routers.** Laptops can SSH to the bastion and nothing else.
+- **Only the `holddown` user holds device credentials.** They never leave the bastion.
+- **The agent starts the proxy over SSH.** Each engineer has an agent key that the bastion
+  restricts to that one command, so it gives no shell and no forwarding.
+- **Approvals stay with a person.** The engineer logs in to the bastion with their own account
+  and runs `holddown approve`, signing with their approval key ([Approvals](approvals.md)). Or they
+  answer in Slack: a service on the bastion, under a user of its own, posts each request to
+  one channel and signs the answers of the people the policy lists
+  ([Approving in Slack](approvals.md#approving-in-slack)). It connects out to Slack, so nothing has to
+  reach the bastion from the internet.
+- **The policy does not change.** `policy.yaml` is the same on a laptop and on a bastion; only
+  its location and the MCP client entry differ.
+
+What remains the engineer's responsibility is their own access: an agent on the laptop runs as
+the engineer and could use their bastion login or a loaded ssh-agent. A hardware-backed login
+key, or running the agent in a container with no keys and no route except the bastion, closes
+that.
+
+## Bastion install
+
+On the bastion, from a checkout of this repository:
+
+    sudo deploy/install-bastion.sh
+
+It needs OpenSSH and Python 3 with `venv` (on Debian and Ubuntu: `apt install python3-venv`),
+and stops with a message when one is missing.
+
+It creates the `holddown` and `holddown-slack` users and the `holddown-approvers` group and
+lays the files out as:
+
+| Path | What | Who can change it |
+|---|---|---|
+| `/opt/holddown/venv` | the program | root |
+| `/usr/local/bin/holddown` | wrapper that selects the shared policy and state | root |
+| `/etc/holddown/policy.yaml` | policy | root |
+| `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |
+| `/etc/holddown/allowed_signers` | approvers' signing keys | root |
+| `/etc/holddown/slack_approver_key`, `slack_bot_token`, `slack_app_token` | the Slack service's signing key and tokens (mode 600) | `holddown-slack` |
+| `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`), the proxy's own record of dry runs and approval requests (`plans/`, `requests/`) | `holddown`, and approvers for approvals and the audit log |
+
+Running it again upgrades the program and leaves the policy, signers and state alone.
+
+It also schedules `holddown sweep` once a minute, as the `holddown` user, with a systemd
+timer (`holddown-sweep.timer`). When the timer of an unconfirmed commit has run out, a
+proxy asks the router at an agent's next call whether it rolled back; the sweep asks when
+no agent is connected. It starts an upstream server only when there is a router to look
+at, writes what it finds to the audit log, tells whoever the policy's `notify` section
+names, and exits with an error when a change was not rolled back, so that
+`systemctl --failed` shows it. Without systemd the installer says so: run
+`/usr/local/bin/holddown-sweep-all` from cron instead. Then:
+
+1. **Upstream server.** Install junos-mcp-server under the `holddown` user (apply
+   `patches/` if the routers run Junos 20.4), with its device list and a router login key
+   readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it and list
+   the lab routers under `devices`.
+2. **Router login.** Give the routers a login for that key. Holddown denies `system login`
+   changes on production routers, so this is done by hand.
+3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
+   proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
+
+       sudo deploy/add-agent.sh alice-laptop-junos holddown-junos 'ssh-ed25519 AAAA...' alice
+
+   which adds this line to `~holddown/.ssh/authorized_keys`:
+
+       restrict,command="/usr/local/bin/holddown-junos proxy --user alice" ssh-ed25519 AAAA... alice-laptop-junos
+
+   The last argument is whose agent it is; see
+   [Requester and approver as two people](approvals.md#requester-and-approver-as-two-people).
+
+   Every proxy has a command of its own for this, `holddown-<name>`: the first policy's is
+   named after its adapter (`holddown-junos`) and is the same program as plain `holddown`,
+   which people use for `pending`, `approve` and `log`.
+
+   `add-agent.sh -l` lists the keys and what each may start; `-r LABEL` removes one.
+
+   A proxy guards one server. For a second one (another vendor), write its policy as
+   `/etc/holddown/<name>.yaml` and run the installer again: it adds the command
+   `holddown-<name>`. Tie a second agent key to `holddown-<name> proxy` and give the MCP
+   client a second entry that uses that key. Signers and state are shared, so approvers use
+   plain `holddown pending` and `holddown approve` for every server.
+4. **Approvers.** Add each approver's own bastion account to `holddown-approvers`
+   (`usermod -aG holddown-approvers alice`) and register their signing key
+   (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run
+   `holddown pending`, `approve`, `deny` and `log` from their own account.
+5. **Slack on the bastion** (optional). The installer also sets up `holddown slack` as a
+   service, `holddown-slack.service`, under a user of its own, `holddown-slack`: it holds the
+   Slack signing key and tokens, and nothing of the proxy's, so neither user can act as the
+   other. It is in `holddown-approvers`, to write answers and the audit log. The installer
+   makes its signing key (`/etc/holddown/slack_approver_key`), allows it to sign as `slack`
+   in `/etc/holddown/allowed_signers`, and leaves an empty `slack_bot_token` and
+   `slack_app_token` in `/etc/holddown`, owned by that user with mode 600. To start it:
+   1. create the Slack app and copy the two tokens into those files
+      ([docs/slack.md](slack.md), steps 1 to 3);
+   2. add the `approvals: slack:` section to `/etc/holddown/policy.yaml` (channel and
+      approvers; the file names are the defaults) and to every further
+      `/etc/holddown/<name>.yaml`, since each proxy checks Slack answers with its own policy;
+   3. run the installer again. It runs `holddown slack --check` as `holddown-slack`, which
+      posts one test message, and starts the service only when every step passes; when one
+      fails, it prints what to fix. After that, running it again restarts the service on
+      the upgraded program.
+
+   `journalctl -u holddown-slack` shows what the service does. The unit restarts it on
+   failure and gives it no write access outside `/var/lib/holddown`.
+
+## Agent machine
+
+The machine the agent runs on can be a laptop, a VM or a container. It needs an SSH client and
+a route to the bastion's SSH port, and nothing else: no Holddown, no router credentials and no
+route to the routers. As the user the agent runs as, from a checkout of this repository (or
+with only the script copied over):
+
+    deploy/setup-agent.sh bastion.example.net junos ios iosxe
+
+Each name is one proxy on the bastion (the command `holddown-<name>` there; the installer
+prints the names it has) and becomes one entry of that name in the MCP client configuration.
+The script
+
+1. shows the bastion's host key for you to compare, and records it (the MCP client starts
+   `ssh` with nobody to answer a question, so an unknown host key would make it fail);
+2. creates one key per name, `~/.ssh/holddown_agent_<name>`, without a passphrase;
+3. writes `.mcp.json` in the current folder, or prints the entries if one exists;
+4. prints the `add-agent.sh` commands for the bastion's administrator.
+
+Nothing works until the administrator has run those commands: the agent machine cannot give
+itself access. A key that is not tied to a proxy on the bastion opens nothing there, and one
+that is opens only that proxy: no shell, no port forwarding, no other command.
+
+In a container, run the script in the image or mount its results: the keys, `known_hosts` and
+the MCP configuration.
