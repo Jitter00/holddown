@@ -120,9 +120,9 @@ RECORD = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "l
 
 def test_the_approver_reads_the_models_summary_under_holddowns_verdict():
     found = {label: (value, more) for label, value, more in cli.fields(RECORD)[0]}
-    assert found["Holddown impact analysis (claude-opus-5-5 summary)"] == (
+    assert found["Holddown impact analysis"] == (
         "Disruptive, with a redundant path.", [GOOD])
-    assert "Holddown impact analysis" not in found and IMPACT["lines"][0] not in str(found)
+    assert "claude-opus-5-5" not in str(found) and IMPACT["lines"][0] not in str(found)
     # Without a summary, Holddown's own lines; without an analysis, no wording of one.
     plain = {k: v for k, v in RECORD.items() if k != "impact_summary"}
     found = {label: more for label, _, more in cli.fields(plain)[0]}

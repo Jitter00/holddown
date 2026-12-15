@@ -343,10 +343,11 @@ def fields(record):
     analysis = record.get("impact")
     reworded = record.get("impact_summary") or {}
     if analysis and reworded.get("text"):
-        # With a model's summary the approver reads that, under Holddown's own verdict;
-        # the lines it was written from stay in the record and are what is signed.
-        field(f"Holddown impact analysis ({reworded.get('model', 'a model')} summary)",
-              im.HEADLINE.get(analysis.get("verdict"), ""), [reworded["text"]])
+        # With a model's summary the approver reads that, under Holddown's own verdict
+        # and the same label; the lines it was written from stay in the record and are
+        # what is signed, and the record names the model.
+        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
+              [reworded["text"]])
     elif analysis:
         does, now = im.effects_and_state(analysis.get("lines") or ())
         field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""), does)

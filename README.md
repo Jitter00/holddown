@@ -1308,15 +1308,17 @@ key or a model that runs locally; give such a server's own model name as `model`
 With a summary, the approver is shown it in place of Holddown's lines, under Holddown's
 own verdict:
 
-    Holddown impact analysis (claude-opus-5-5 summary): Traffic may shift; nothing is cut.
+    Holddown impact analysis: Traffic may shift; nothing is cut.
       │ This change enables ethernet-1/1 on leaf1, its uplink to spine1 (one of its two),
       │ which is currently down at both ends. It also changes the IGP metric on that link
       │ on both leaf1 and spine1. Traffic may move to other paths while the IGP
       │ converges, but nothing is cut.
 
-The verdict on the first line is Holddown's, not the model's. The lines the summary was
-written from are kept in the request's record (`impact.lines`) and are still what is
-signed; without a summary they are what is shown.
+The verdict on the first line is Holddown's, not the model's. The message does not say
+that a model wrote the text below it: with `impact_summary` in the policy, that is how
+every analysis is shown. The request's record names the model (`impact_summary.model`)
+and keeps the lines the summary was written from (`impact.lines`), which are still what
+is signed; without a summary they are what is shown.
 
 What holds for it:
 

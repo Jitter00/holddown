@@ -224,11 +224,13 @@ production, an unknown tool is refused.
   a prefix list, a BGP group), so a
   name can be written to read like an instruction to the model. What limits the damage:
   the model's words reach nobody but the approver, change no verdict, finding or rule,
-  are not signed, are shown under Holddown's own verdict with the model's name, and are
+  are not signed, are shown under Holddown's own verdict, and are
   dropped if they hold a link or an address the model was not sent or run past 900
   characters. What is left: a summary that plays a change down in plain words. The
   summary is shown in place of Holddown's lines, so an approver can be misled by it:
-  the verdict above it and the diff below it are what the model cannot change. Whoever runs the model, or the server `api` names, reads what is sent, that part of the topology
+  the verdict above it and the diff below it are what the model cannot change. The
+  message does not mark the text as a model's; whoever turns `impact_summary` on has to
+  tell the approvers. Whoever runs the model, or the server `api` names, reads what is sent, that part of the topology
   included, and can write the summary.
 - **The lockout list is a list.** Since 2026-12-01 it covers, per vendor, the management
   interface, logins and AAA, the management servers, every packet filter and where one is
