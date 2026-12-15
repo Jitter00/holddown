@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/Jitter00/holddown/compare/v0.43.0...v0.44.0) (2026-12-15)
+
+
+### Features
+
+* the impact analysis in a model's words, for the approver ([#99](https://github.com/Jitter00/holddown/issues/99)) ([aeac170](https://github.com/Jitter00/holddown/commit/aeac170bcbb662b97ce6af1d8721a7a5b00ee81c))
+
 ## [0.43.0](https://github.com/Jitter00/holddown/compare/v0.42.0...v0.43.0) (2026-12-15)
 
 
