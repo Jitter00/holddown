@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/Jitter00/holddown/compare/v0.44.1...v0.45.0) (2026-12-15)
+
+
+### Features
+
+* a verdict for a change that moves traffic and cuts nothing ([#104](https://github.com/Jitter00/holddown/issues/104)) ([6e324c0](https://github.com/Jitter00/holddown/commit/6e324c0ed1cc8e9b4de9eba1cdfe67f41dba20a9))
+
 ## [0.44.1](https://github.com/Jitter00/holddown/compare/v0.44.0...v0.44.1) (2026-12-15)
 
 
