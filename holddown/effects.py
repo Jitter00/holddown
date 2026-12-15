@@ -186,6 +186,73 @@ def routing_effect(sign, finding, text):
     return None
 
 
+# Settings whose value says what a change is, and what a value may look like: a number,
+# an address or prefix, or one of a few fixed words. Nothing else is taken as a value, so
+# free text an agent writes (a description, a name) never is one.
+VALUE_WORDS = {
+    "metric": "metric", "cost": "metric", "local-preference": "local-preference",
+    "local-pref": "local-preference", "med": "med", "preference": "preference",
+    "weight": "weight", "priority": "priority", "prepend": "as-path prepend",
+    "repeat-n": "as-path prepend count", "hello-interval": "hello-interval",
+    "dead-interval": "dead-interval", "hold-time": "hold-time", "keepalive": "keepalive",
+    "mtu": "mtu", "admin-state": "admin-state", "peer-as": "peer-as", "remote-as": "peer-as",
+    "local-as": "local-as", "maximum-paths": "maximum-paths", "max-prefix": "maximum-prefix",
+    "maximum-prefix": "maximum-prefix", "interface-type": "network-type",
+    "network-type": "network-type", "cluster-id": "cluster-id", "router-id": "router-id",
+    "next-hop": "next-hop", "area": "area", "level": "level"}
+_VALUE = re.compile(rf"\d{{1,10}}|{_V4}(?:/\d{{1,2}})?|enable|disable|enabled|disabled|true|"
+                    rf"false|up|down|point-to-point|broadcast|level-[12]|level-1-2")
+_FILLER = ("value", "set", "operation", "as-number")
+_FREE_TEXT = ("description", "comment", "annotate", "remark", "banner", "contact", "location",
+              "authentication-key", "password", "secret", "key")
+_PROTOCOLS = {"ospf": "ospf", "ospfv2": "ospf", "ospf3": "ospf", "ospfv3": "ospf",
+              "isis": "isis", "bgp": "bgp"}
+
+
+def values(diff, most=40):
+    """The typed values in a diff, for telling a person what a change sets: [{change,
+    setting, value, on, protocol}], each key only where it was found. `change` is "set"
+    or "removed"; `on` is the interface or neighbour address the line is under; a value
+    is a number, an address or one of a few fixed words (see _VALUE). A line whose form
+    is not known gives nothing: this describes a change and judges nothing."""
+    found, context = [], ""
+    for line in diff.splitlines():
+        bare = line.strip()
+        if bare.startswith("[edit") and bare.endswith("]"):
+            context = bare[5:-1]
+            continue
+        sign, _, rest = bare.partition(" ")
+        change = {"+": "set", "insert": "set", "replace": "set", "-": "removed",
+                  "delete": "removed"}.get(sign)
+        if change is None or not rest:
+            continue
+        words = [w for w in re.split(r"[\s\[\]=;{}]+", f"{context} {rest}") if w and w != "/"]
+        # What follows a word that takes free text is that text, whatever it looks like.
+        free = next((i for i, w in enumerate(words) if w.lower() in _FREE_TEXT), len(words))
+        words = words[:free]
+        at = next((i for i in reversed(range(len(words)))
+                   if words[i].lower() in VALUE_WORDS), None)
+        if at is None:
+            continue
+        after = [w.strip('"\',') for w in words[at + 1:at + 4]]
+        while after and after[0] in _FILLER:
+            after = after[1:]
+        value = after[0] if after and _VALUE.fullmatch(after[0]) else ""
+        if change == "set" and not value:
+            continue                    # set to something that is not a typed value
+        before = words[:at]
+        on = next((w for w in reversed(before) if INTERFACE_NAME.match(w)), "") or next(
+            (w for w in reversed(before) if re.fullmatch(_V4, w)), "")
+        protocol = next((_PROTOCOLS[w.lower()] for w in before
+                         if w.lower() in _PROTOCOLS), "")
+        one = {key: text for key, text in (
+            ("change", change), ("setting", VALUE_WORDS[words[at].lower()]),
+            ("value", value), ("on", on), ("protocol", protocol)) if text}
+        if one not in found:
+            found.append(one)
+    return found[:most]
+
+
 def peer_key(address, vrf=""):
     """How a BGP neighbour is named in what a router shows (its state), in what a change
     expects of it and in what an agent or a change file names: its address, and

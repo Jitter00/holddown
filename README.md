@@ -1273,6 +1273,71 @@ A finding with no action changes nothing. The same rules hold a change set, judg
 analysis of the whole set. The findings are listed with the change's own in the approval
 request and the audit log.
 
+### The analysis in a model's words (optional)
+
+The lines of the analysis are exact and, for a change that touches many links, long. A
+policy can ask for a language model to say the same in two to four sentences for the
+approver:
+
+    impact_summary:
+      model: claude-opus-5-5          # the default
+      # key_file: ~/.config/holddown/anthropic_key
+      # api: http://127.0.0.1:8080/   # another server that speaks Anthropic's Messages API
+      # effort: low
+      # timeout_seconds: 20
+
+It needs the `summary` extra (`pip install 'holddown[summary]'`) and is off without the
+section. `impact_summary: true` takes the defaults. The key is the one in `key_file`, or
+what the `anthropic` package finds by itself (`ANTHROPIC_API_KEY` in the proxy's
+environment, or a sign-in made with `ant auth login`). With `api`, requests go to that
+address instead: an https one, or an http one on this host, such as a proxy that holds the
+key or a model that runs locally; give such a server's own model name as `model`, and
+`effort: ""` if it has no such setting.
+
+With a summary, the approver is shown it in place of Holddown's lines, under Holddown's
+own verdict:
+
+    Holddown impact analysis (claude-opus-5-5 summary): Disruptive, with a redundant path.
+      │ This change enables ethernet-1/1 on leaf1, its uplink to spine1 (one of its two),
+      │ which is currently down at both ends. It also changes the IGP metric on that link
+      │ on both leaf1 and spine1. Holddown rates it disruptive, with a redundant path:
+      │ traffic may move to other paths while the IGP converges, but nothing is cut.
+
+The verdict on the first line is Holddown's, not the model's. The lines the summary was
+written from are kept in the request's record (`impact.lines`) and are still what is
+signed; without a summary they are what is shown.
+
+What holds for it:
+
+- **It is written once**, when the approval request is made, and kept with the request:
+  `holddown show`, `holddown approve` and the Slack message show the same words.
+- **The model is sent what Holddown worked out, and not the diff**: the verdict and lines
+  of the analysis, the change's findings, the effects Holddown read out of the diff (a
+  kind such as `link.down` or `igp.link`, a target and the keyword that changed), the
+  typed values in it (for a known setting such as a metric, a local preference, a peer
+  AS or an MTU: a number, an address or a fixed word such as `enable`, with the
+  interface or neighbour it is on; for OSPF, IS-IS and BGP alike, never free text, and
+  nothing from a line that holds a description or comment), and the routers of the change with their sites and links from the topology,
+  so that it can say "leaf1's uplink to spine1, one of its two". The diff itself, and
+  the agent's reason, summary and `affected`, are not sent: a description or comment the
+  agent wrote never reaches the model. The policy file names where the rest goes; with
+  Anthropic's API, those names, addresses and links leave your network.
+- **It decides nothing.** The verdict, the findings and the policy's rules are worked out
+  before the model is asked. Its words are not part of what an approver signs, and they
+  are never sent to the agent.
+- **It is checked before it is shown**: plain text of at most 900 characters, with no
+  link and no IP address or prefix that the model was not sent. What fails is
+  dropped.
+- **No summary is not an error.** If the model cannot be reached, takes longer than
+  `timeout_seconds`, declines or fails the check, the request is made without one and
+  `impact-summary` in the audit log says why. With the default model on Anthropic's API, a
+  request the model declines is retried by the API on another model (`fallbacks`).
+- The request for approval waits for the model, for at most `timeout_seconds`.
+
+The model can leave something out or put it wrongly, and the approver then sees only its
+words and the verdict. Turn this on where that trade is acceptable; the diff below the
+analysis is always shown as it is.
+
 ## Reference deployment: agent separate from the Holddown bastion
 
 Run on the same machine as the agent, Holddown is advisory: the agent's shell runs as the same
