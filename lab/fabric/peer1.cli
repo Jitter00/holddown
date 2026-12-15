@@ -1,0 +1,25 @@
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 description "to edge2 (PNI-01)"
+set / interface ethernet-1/1 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 address 192.0.2.5/31
+set / network-instance default interface ethernet-1/1.0
+set / interface lo0 admin-state enable
+set / interface lo0 subinterface 0 ipv4 admin-state enable
+set / interface lo0 subinterface 0 ipv4 address 198.18.0.1/32
+set / network-instance default interface lo0.0
+set / network-instance default next-hop-groups group BLACKHOLE blackhole
+set / network-instance default static-routes route 198.18.0.0/24 next-hop-group BLACKHOLE
+set / routing-policy prefix-set ORIGINATED prefix 198.18.0.0/24 mask-length-range exact
+set / routing-policy policy PEER-IN default-action policy-result reject
+set / routing-policy policy PEER-IN statement 10 action policy-result accept
+set / routing-policy policy PEER-OUT default-action policy-result reject
+set / routing-policy policy PEER-OUT statement 10 match prefix prefix-set ORIGINATED
+set / routing-policy policy PEER-OUT statement 10 action policy-result accept
+set / network-instance default protocols bgp autonomous-system 64497
+set / network-instance default protocols bgp router-id 198.18.0.1
+set / network-instance default protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance default protocols bgp group PEER peer-as 65000
+set / network-instance default protocols bgp group PEER export-policy [ PEER-OUT ]
+set / network-instance default protocols bgp group PEER import-policy [ PEER-IN ]
+set / network-instance default protocols bgp neighbor 192.0.2.4 peer-group PEER
+set / network-instance default protocols bgp neighbor 192.0.2.4 description "PNI-01"

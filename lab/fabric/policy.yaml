@@ -1,0 +1,46 @@
+# Holddown policy for the fabric lab, with the routers' environment and the topology from
+# files. Paths are relative to the repository root, so start the proxy there:
+#     HOLDDOWN_POLICY=lab/fabric/policy.yaml holddown proxy
+# policy.netbox.yaml is the same with both read from NetBox.
+
+upstream:
+  adapter: srlinux
+  command: holddown-srlinux-mcp
+  args: [-f, lab/fabric/devices.json]
+
+# Environment label per router. A router not listed here is production. The transit and
+# the peer stand for other networks' routers: an agent may break them to stage a failure.
+devices:
+  leaf1: production
+  leaf2: production
+  spine1: production
+  spine2: production
+  edge1: production
+  edge2: production
+  transit1: lab
+  peer1: lab
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show, info]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+  impact:
+    no_redundant_path: approve    # even where the findings alone would not need one
+
+approvals:
+  ttl_minutes: 15
+
+# The routers and links the impact analysis places a change on: required.
+topology:
+  file: topology.yaml

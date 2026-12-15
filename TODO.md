@@ -344,6 +344,40 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       `ip ospf cost`) as an address change; IOS XE read OSPF passive-interface as
       undetermined, a static route's mask as its next hop, and a prefix-list as a policy
       named "prefixes" that nothing uses.
+- [ ] From the dry runs on the fabric lab (`lab/fabric/`, eight SR Linux routers,
+      2026-12-15):
+  - Another path is judged by links alone. With edge2's transit session down and its
+    link up, shutting edge1's transit session still "has another path": read the far
+    routers' sessions to the same neighbour AS at the dry run (this is the state at
+    request under "Gaps in the proxy").
+  - The OSPF overload bit (`overload active true`), the usual way to drain a router, is
+    "impact not determined": read it as every adjacency of the router carrying no
+    transit traffic, with the paths that remain.
+  - A term added to an export policy that accepts every BGP route reads like any policy
+    change, with the prefixes sent today. Say when a change makes an export policy accept
+    routes by protocol alone, and count what the router holds that would then be sent.
+  - A site with one link (the peer behind `PNI-01`) is said to lose every other site,
+    the transit's too ("peer-b–transit-a lose connectivity"), though this network carries
+    no traffic between the two: a site's role (ours, or another network's) is not known.
+  - A route reflector change on one spine alone is "service impacting": each route is
+    said to come in "over no other session", which is true of that spine, while every
+    client still has the other reflector. Judge a reflector's sessions from its
+    clients' side. Whether SR Linux flaps the sessions on a new cluster id was not
+    checked on the routers either.
+  - An IGP metric set on a link that is down, in a change set that also enables it, is
+    "Disruptive, with a redundant path": the state read at the dry run says the
+    interface is down, and the verdict does not use it.
+  - A fifth verdict, between "No forwarding path impact" and "Disruptive, with a
+    redundant path", for a change that moves traffic and cuts nothing (an IGP metric,
+    timers that match on both ends): "Traffic may shift; nothing is cut". An approver
+    stopped twice on "Disruptive" for a cost change on one leaf uplink. It changes the
+    text that is signed and the levels `production.impact` rules can name, so it is a
+    change of its own.
+  - Run the same day: an approved commit (a leaf uplink shut, signed in a terminal) and a
+    change set over a spine and a leaf approved in Slack, committed, checked and
+    confirmed; both iBGP sessions of the leaf stayed up throughout.
+  - The topology reader needs a token that may view IP addresses, which the README's
+    inventory section does not say; without it the read fails with a 403.
 - [ ] A session reset says its routes are "withdrawn ... unless a less specific route
       covers them" when the IGP carries the same prefix (eos3's loopback over OSPF): look
       at the router's route for each prefix, as a static route removed does.

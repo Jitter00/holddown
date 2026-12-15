@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "fabric": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/fabric/policy.netbox.yaml"}
+    }
+  }
+}
