@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/Jitter00/holddown/compare/v0.46.0...v0.47.0) (2026-12-15)
+
+
+### Bug fixes
+
+* a Junos block deactivated as a whole reads as going down, not as a flap ([#115](https://github.com/Jitter00/holddown/issues/115)) ([f5dd336](https://github.com/Jitter00/holddown/commit/f5dd3364a01a11217e7df34a7c3ae21847a7c0b8))
+
 ## [0.46.0](https://github.com/Jitter00/holddown/compare/v0.45.3...v0.46.0) (2026-12-15)
 
 
