@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/Jitter00/holddown/compare/v0.45.3...v0.46.0) (2026-12-15)
+
+
+### Features
+
+* a change file can hold a change to OSPF, interface errors and traffic ([#112](https://github.com/Jitter00/holddown/issues/112)) ([8642a26](https://github.com/Jitter00/holddown/commit/8642a26b12afd2c953ac557f8a3dfc9c1602ea56))
+
 ## [0.45.3](https://github.com/Jitter00/holddown/compare/v0.45.2...v0.45.3) (2026-12-15)
 
 
