@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.1](https://github.com/Jitter00/holddown/compare/v0.45.0...v0.45.1) (2026-12-15)
+
+
+### Bug fixes
+
+* an approval request without the evidence, and Category for Findings ([#106](https://github.com/Jitter00/holddown/issues/106)) ([86fcac4](https://github.com/Jitter00/holddown/commit/86fcac447aa2bd27c510e44ab0ec4092cb703386))
+
 ## [0.45.0](https://github.com/Jitter00/holddown/compare/v0.44.1...v0.45.0) (2026-12-15)
 
 
