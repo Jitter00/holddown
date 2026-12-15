@@ -279,7 +279,8 @@ def _detail(policy, record):
         return ""
     from . import cli  # cli starts the proxy, so it is not imported at the top
     try:
-        return cli.described(st.read_approval(record.get("request", "")))
+        # Without its title and "asked by": the notice it goes into says both.
+        return cli.described(st.read_approval(record.get("request", ""))).split("\n\n", 1)[-1]
     except Exception:       # noqa: BLE001
         return ""
 

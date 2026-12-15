@@ -381,12 +381,31 @@ def fields(record):
 
 
 def _describe(record):
+    """Print an approval record the way the Slack message lays it out: the title and who
+    asked, each field with its label in bold (in a terminal), what belongs to a field set
+    off with a bar, then the diff."""
+    from . import notify
     found, heading, diff = fields(record)
+    plain = not sys.stdout.isatty()
+    try:
+        "│".encode(sys.stdout.encoding or "utf-8")
+        bar = "│"
+    except (UnicodeError, LookupError):
+        bar = "|"
+
+    def bold(text):
+        return text if plain else f"\033[1m{text}\033[0m"
+
+    print(bold(notify.WAITING if record["status"] == "pending" else
+               f"Holddown: request {_rid(record)} is {record['status']}"))
+    if record.get("requester"):
+        print(f"asked by {record['requester']}'s agent")
+    print()
     for label, value, more in found:
-        print(f"{label}:" + (f" {value}" if value else ""))
+        print(bold(f"{label}:") + (f" {value}" if value else ""))
         for line in more:
-            print(f"    {line}")
-    print(f"{heading}:\n")
+            print(f"  {bar} {line}")
+    print(bold(f"{heading}:") + "\n")
     print("    " + diff.replace("\n", "\n    ") + "\n")
 
 

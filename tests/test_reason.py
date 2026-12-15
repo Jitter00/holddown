@@ -66,7 +66,7 @@ def test_the_approver_is_shown_the_agents_reason_next_to_the_diff(signed, monkey
     assert events("approval-requested")[0]["reason"] == WHY
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert "Agent reason:\n    " in shown
+    assert "Agent reason:\n  │ " in shown
     assert shown.index(WHY) < shown.index(ADDRESS)
     session, results = steps(policy, routers, [(COMMIT, {**one, **TIMER})], session)
     assert not results[0][0]
@@ -303,7 +303,7 @@ def test_the_policys_validator_judges_the_reason_and_can_refuse_it(tmp_path, sig
     (record,) = st.list_approvals()
     assert record["validator"] == "matches open alert 4711"
     approve(monkeypatch, policy, alice, record["id"])
-    assert "accepted the reason, and said:\n    matches open alert 4711" in (
+    assert "accepted the reason, and said:\n  │ matches open alert 4711" in (
         capsys.readouterr().out)
     session, results = steps(policy, routers, [(COMMIT, {**one, **TIMER})], session)
     assert not results[0][0]
@@ -581,3 +581,30 @@ def test_holddown_lists_the_parts_of_the_configuration_a_junos_diff_touches():
         "system services"]
     assert cli._touched("[edit system]\n+  host-name lab1;") == ["system host-name"]
     assert cli._touched(ADDRESS) == []
+
+
+def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
+    """The title Slack shows, who asked, and a field's own lines behind a bar; labels are
+    bold in a terminal only, so what is piped or sent in a notice stays plain text."""
+    import io
+    import sys
+
+    from holddown import cli
+    record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1",
+              "label": "production", "findings": ["bgp"], "diff": "+ x", "requester": "alice",
+              "reason": "the session flaps", "requested_at": 0, "proxy_pid": 0}
+    shown = cli.described(record)
+    assert shown.startswith(f"{notify.WAITING}\nasked by alice's agent\n\nRequest: ab12cd34")
+    assert "Agent reason:\n  │ the session flaps\n" in shown
+    assert "\033[" not in shown and shown.endswith("Dry-run diff on r1:\n\n    + x\n\n")
+    assert cli.described({**record, "status": "approved"}).startswith(
+        "Holddown: request ab12cd34 is approved\n")
+
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+    out = Terminal()
+    monkeypatch.setattr(sys, "stdout", out)
+    cli._describe(record)
+    assert out.getvalue().startswith(f"\033[1m{notify.WAITING}\033[0m\n")
+    assert "\033[1mFindings:\033[0m bgp\n" in out.getvalue()

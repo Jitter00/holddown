@@ -198,7 +198,7 @@ class Desk:
                                                + self.policy.approval_ttl)
         asked = record.get("requester")
         # The request id is the first field below: not repeated here.
-        head = ("*Holddown: a change waits for approval*"
+        head = (f"*{notify.WAITING}*"
                 + (f"\nasked by {escape(asked)}'s agent" if asked else ""))
         blocks = [{"type": "section", "text": _text(head)},
                   {"type": "section", "text": _text(piece)}]
@@ -247,7 +247,7 @@ class Desk:
         note = "" if buttons else (
             f"Too long to show here in full: read it with `holddown show {escape(rid)}` and "
             f"answer with `holddown approve {escape(rid)}`.")
-        words = "Holddown: a change waits for approval"
+        words = notify.WAITING
         posted = self.web.chat_postMessage(
             channel=self.config.channel, text=words,
             blocks=self._blocks(record, pieces[0], note))
