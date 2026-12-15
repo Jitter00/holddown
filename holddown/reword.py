@@ -177,6 +177,9 @@ def ask(config, impact, client=None):
             reply = client.messages.create(**request)
     except OSError as error:                        # the key file
         return "", f"the key file cannot be read ({error.strerror})"
+    except anthropic.CredentialsError:
+        return "", ("no key for the model's API: set impact_summary.key_file or "
+                    "ANTHROPIC_API_KEY, or sign in with `ant auth login`")
     except anthropic.APITimeoutError:
         return "", f"no answer within {config.timeout:g} seconds"
     except anthropic.APIConnectionError:

@@ -86,6 +86,7 @@ def _status(kind, code):
     (Client(error=_status(anthropic.AuthenticationError, 401)), "refused the key"),
     (Client(error=_status(anthropic.RateLimitError, 429)), "rate limit"),
     (Client(error=_status(anthropic.InternalServerError, 500)), "answered 500"),
+    (Client(error=anthropic.CredentialsError("none")), "no key"),
     (Client(error=RuntimeError("boom")), "RuntimeError"),
 ])
 def test_no_summary_is_never_an_error(client, why):
