@@ -1292,14 +1292,18 @@ address instead: an https one, or an http one on this host, such as a proxy that
 key or a model that runs locally; give such a server's own model name as `model`, and
 `effort: ""` if it has no such setting.
 
-    Holddown impact analysis: Disruptive, with a redundant path.
-      │ leaf1: ethernet-1/1 is enabled.
-      │ ...
-    In a model's words: claude-opus-5-5 reworded the analysis above; this is not Holddown's finding and is not signed:
+With a summary, the approver is shown it in place of Holddown's lines, under Holddown's
+own verdict:
+
+    Holddown impact analysis (claude-opus-5-5 summary): Disruptive, with a redundant path.
       │ This change enables ethernet-1/1 on leaf1, its uplink to spine1 (one of its two),
       │ which is currently down at both ends. It also changes the IGP metric on that link
       │ on both leaf1 and spine1. Holddown rates it disruptive, with a redundant path:
       │ traffic may move to other paths while the IGP converges, but nothing is cut.
+
+The verdict on the first line is Holddown's, not the model's. The lines the summary was
+written from are kept in the request's record (`impact.lines`) and are still what is
+signed; without a summary they are what is shown.
 
 What holds for it:
 
@@ -1325,8 +1329,9 @@ What holds for it:
   request the model declines is retried by the API on another model (`fallbacks`).
 - The request for approval waits for the model, for at most `timeout_seconds`.
 
-Read Holddown's own lines before you answer: the model can leave something out or put it
-wrongly, and the lines above it are what you sign.
+The model can leave something out or put it wrongly, and the approver then sees only its
+words and the verdict. Turn this on where that trade is acceptable; the diff below the
+analysis is always shown as it is.
 
 ## Reference deployment: agent separate from the Holddown bastion
 

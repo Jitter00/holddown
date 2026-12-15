@@ -118,15 +118,17 @@ RECORD = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "l
           "impact_summary": {"model": "claude-opus-5-5", "text": GOOD}}
 
 
-def test_the_approver_sees_it_under_holddowns_lines_named_as_a_models():
-    labels = [label for label, _, _ in cli.fields(RECORD)[0]]
-    at = labels.index("In a model's words")
-    assert labels[at - 1] == "Holddown impact analysis"
-    _, value, more = cli.fields(RECORD)[0][at]
-    assert "claude-opus-5-5" in value and "not signed" in value and more == [GOOD]
-    # No analysis, no wording of one, whatever the record holds.
+def test_the_approver_reads_the_models_summary_under_holddowns_verdict():
+    found = {label: (value, more) for label, value, more in cli.fields(RECORD)[0]}
+    assert found["Holddown impact analysis (claude-opus-5-5 summary)"] == (
+        "Disruptive, with a redundant path.", [GOOD])
+    assert "Holddown impact analysis" not in found and IMPACT["lines"][0] not in str(found)
+    # Without a summary, Holddown's own lines; without an analysis, no wording of one.
+    plain = {k: v for k, v in RECORD.items() if k != "impact_summary"}
+    found = {label: more for label, _, more in cli.fields(plain)[0]}
+    assert found["Holddown impact analysis"] == IMPACT["lines"]
     bare = {k: v for k, v in RECORD.items() if k != "impact"}
-    assert "In a model's words" not in [label for label, _, _ in cli.fields(bare)[0]]
+    assert not any("impact analysis" in label for label, _, _ in cli.fields(bare)[0])
 
 
 def test_it_is_not_part_of_what_is_signed():

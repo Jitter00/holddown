@@ -341,14 +341,15 @@ def fields(record):
               [f"- {line}" for router, its in by_router.items()
                for line in pol.expected_text(its, router)])
     analysis = record.get("impact")
-    if analysis:
-        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
-              analysis.get("lines") or ())
     reworded = record.get("impact_summary") or {}
     if analysis and reworded.get("text"):
-        field("In a model's words", f"{reworded.get('model', 'a model')} reworded the "
-              f"analysis above; this is not Holddown's finding and is not signed:",
-              [reworded["text"]])
+        # With a model's summary the approver reads that, under Holddown's own verdict;
+        # the lines it was written from stay in the record and are what is signed.
+        field(f"Holddown impact analysis ({reworded.get('model', 'a model')} summary)",
+              im.HEADLINE.get(analysis.get("verdict"), ""), [reworded["text"]])
+    elif analysis:
+        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
+              analysis.get("lines") or ())
     touched = _touched(record.get("diff", ""))
     if touched:
         field("Configuration touched", "", touched)

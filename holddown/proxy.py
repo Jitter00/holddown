@@ -164,7 +164,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"affected": plan.affected} if plan.affected else {}),
             **({"expected_down": plan.expected} if plan.expected else {}),
             **({"impact": plan.impact} if plan.impact else {}),
-            # A model's wording of the impact: shown under it, not signed, not for the agent.
+            # A model's wording of the impact: shown for its lines, not signed, not for the agent.
             **({"impact_summary": reworded} if reworded else {}),
             **({"change": change} if change else {}),
             **({"change_set": members} if members else {})})

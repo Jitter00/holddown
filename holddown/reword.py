@@ -21,7 +21,8 @@ What this is, and is not:
   writes is checked before it is shown.
 - What it writes never reaches the agent and decides nothing: the verdict, the findings
   and what a policy makes of them are worked out before it is asked.
-- It is shown under Holddown's own lines, named as a model's wording, and is not part of
+- It is shown in place of Holddown's lines, under Holddown's own verdict and with the
+  model's name, and is not part of
   what an approver signs. If the model cannot be reached, is too slow, declines or
   writes something that fails the check, there is no summary and the request is as it
   was without one.
