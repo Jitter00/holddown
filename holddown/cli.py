@@ -348,8 +348,10 @@ def fields(record):
         field(f"Holddown impact analysis ({reworded.get('model', 'a model')} summary)",
               im.HEADLINE.get(analysis.get("verdict"), ""), [reworded["text"]])
     elif analysis:
-        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
-              analysis.get("lines") or ())
+        does, now = im.effects_and_state(analysis.get("lines") or ())
+        field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""), does)
+        if now:
+            field("The network at the dry run", "", now)
     touched = _touched(record.get("diff", ""))
     if touched:
         field("Configuration touched", "", touched)

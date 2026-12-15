@@ -394,12 +394,47 @@ def analyse(topo, changes, state=None):
         an.lines.append(f"{said}: no forwarding impact.")
     if not an.lines:
         an.lines.append("No change found.")
+    an.lines, an.touches = _merged(an.lines, an.touches, {router for router, _ in changes})
     if state:
         an.lines += igp_lines(an, state)
         an.lines += state_lines(state, topo, _bearing(topo, sessions, started, removed,
                                                       disrupted))
     touches = an.touches + [()] * (len(an.lines) - len(an.touches))
     return Impact(an.verdict, tuple(an.lines), tuple(touches))
+
+
+STATE = "Now on "       # how a line of state_lines starts
+
+
+def _merged(lines, touches, routers):
+    """Lines that say the same of several routers of the change, as one line each: a
+    link's metric changed on both of its ends reads `a and b: ...` once. The names a
+    line touches are those of the lines it stands for."""
+    touches = [*touches, *[()] * (len(lines) - len(touches))]
+    at, out, names, who = {}, [], [], []
+    for line, touched in zip(lines, touches, strict=True):
+        router, colon, rest = line.partition(": ")
+        if not colon or router not in routers:
+            out.append(line), names.append(touched), who.append(None)
+        elif rest in at:
+            who[at[rest]].append(router)
+            names[at[rest]] = tuple(dict.fromkeys([*names[at[rest]], *touched]))
+        else:
+            at[rest] = len(out)
+            out.append(rest), names.append(touched), who.append([router])
+    for index, routers_of in enumerate(who):
+        if routers_of:
+            first = ", ".join(routers_of[:-1])
+            out[index] = (f"{first} and {routers_of[-1]}" if first else routers_of[0]
+                          ) + f": {out[index]}"
+    return out, names
+
+
+def effects_and_state(lines):
+    """The lines of an analysis in two: what the change does, and what the routers showed
+    at the dry run (without the words every such line starts with)."""
+    return ([line for line in lines if not line.startswith(STATE)],
+            [line[len(STATE):] for line in lines if line.startswith(STATE)])
 
 
 def igp_lines(an, state):
@@ -480,7 +515,7 @@ def state_lines(state, topo=None, bearing=None):
         if unread:
             said.append(f"not read: {', '.join(unread)}")
         if said:
-            lines.append(f"Now on {router}: {'; '.join(said)}.")
+            lines.append(f"{STATE}{router}: {'; '.join(said)}.")
     return lines
 
 

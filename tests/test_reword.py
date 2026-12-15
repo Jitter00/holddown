@@ -126,7 +126,8 @@ def test_the_approver_reads_the_models_summary_under_holddowns_verdict():
     # Without a summary, Holddown's own lines; without an analysis, no wording of one.
     plain = {k: v for k, v in RECORD.items() if k != "impact_summary"}
     found = {label: more for label, _, more in cli.fields(plain)[0]}
-    assert found["Holddown impact analysis"] == IMPACT["lines"]
+    assert found["Holddown impact analysis"] == IMPACT["lines"][:2]
+    assert found["The network at the dry run"] == [IMPACT["lines"][2][len("Now on "):]]
     bare = {k: v for k, v in RECORD.items() if k != "impact"}
     assert not any("impact analysis" in label for label, _, _ in cli.fields(bare)[0])
 

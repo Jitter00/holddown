@@ -240,3 +240,46 @@ def test_what_went_down_since_the_dry_run():
     assert im.state_changes(before, {"bgp": {}, "interfaces": None}) == [
         "BGP session 10.0.1.2 was up and is gone now"]
     assert im.state_changes(before, before) == []
+
+
+def test_what_is_said_of_several_routers_is_said_once():
+    lines = ["leaf1: ethernet-1/1 is enabled.",
+             "spine1: IGP metric on leaf1:e1–spine1:e1 changes; nothing is cut.",
+             "A link will go down.",
+             "leaf1: IGP metric on leaf1:e1–spine1:e1 changes; nothing is cut.",
+             "edge1: IGP metric on leaf1:e1–spine1:e1 changes; nothing is cut.",
+             "other: ethernet-1/1 is enabled."]          # not a router of this change
+    touches = [(), ("spine1",), ("x",), ("leaf1", "spine1"), ("edge1",)]
+    merged, names = im._merged(lines, touches, {"leaf1", "spine1", "edge1"})
+    assert merged == [
+        "leaf1: ethernet-1/1 is enabled.",
+        "spine1, leaf1 and edge1: IGP metric on leaf1:e1–spine1:e1 changes; nothing is cut.",
+        "A link will go down.",
+        "other: ethernet-1/1 is enabled."]
+    assert names == [(), ("spine1", "leaf1", "edge1"), ("x",), ()]
+
+
+def test_an_analysis_keeps_one_set_of_names_for_each_line():
+    impact = im.analyse(None, [("r1", None), ("r2", None)])
+    assert impact.lines == ("r1 and r2: Holddown cannot read what this platform's changes "
+                            "do: impact not determined.",)
+    assert len(impact.touches) == len(impact.lines) and impact.verdict == im.UNKNOWN
+
+
+def test_the_state_at_the_dry_run_is_shown_apart_from_what_the_change_does():
+    from holddown import cli
+
+    record = {"id": "r1", "hash": "h" * 64, "status": "pending", "router": "leaf1",
+              "label": "production", "findings": ["igp"], "diff": "+ x",
+              "impact": {"verdict": im.REDUNDANT, "touches": [], "lines": [
+                  "leaf1 and spine1: IGP metric changes.",
+                  "Now on spine1: IGP up: ethernet-1/2.0 10.0.0.2.",
+                  "Now on leaf1: interfaces down: ethernet-1/1."]}}
+    found = cli.fields(record)[0]
+    labels = [label for label, _, _ in found]
+    at = labels.index("Holddown impact analysis")
+    assert found[at][2] == ["leaf1 and spine1: IGP metric changes."]
+    assert found[at + 1] == ("The network at the dry run", "", [
+        "spine1: IGP up: ethernet-1/2.0 10.0.0.2.", "leaf1: interfaces down: ethernet-1/1."])
+    record["impact"]["lines"] = record["impact"]["lines"][:1]
+    assert "The network at the dry run" not in [label for label, _, _ in cli.fields(record)[0]]
