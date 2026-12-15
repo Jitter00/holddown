@@ -24,3 +24,7 @@ lab/mixed/devices.json
 lab/ceos/clab-holddown-eos/
 # an approver added while trying the cEOS lab
 lab/ceos/allowed_signers
+# containerlab's runtime directory for the fabric lab
+lab/fabric/clab-holddown-fabric/
+# an approver added while trying the fabric lab
+lab/fabric/allowed_signers

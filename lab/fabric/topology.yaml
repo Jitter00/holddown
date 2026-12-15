@@ -1,0 +1,113 @@
+# Written by render.py from NetBox: change the design there, not here.
+# The routers and links the impact analysis places a change on.
+devices:
+  edge1:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.8/31
+      ethernet-1/2:
+      - 10.1.0.10/31
+      ethernet-1/3:
+      - 192.0.2.0/31
+    loopbacks:
+    - 10.0.0.5/32
+  edge2:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.12/31
+      ethernet-1/2:
+      - 10.1.0.14/31
+      ethernet-1/3:
+      - 192.0.2.2/31
+      ethernet-1/4:
+      - 192.0.2.4/31
+    loopbacks:
+    - 10.0.0.6/32
+  leaf1:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.0/31
+      ethernet-1/2:
+      - 10.1.0.2/31
+    loopbacks:
+    - 10.0.0.1/32
+  leaf2:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.4/31
+      ethernet-1/2:
+      - 10.1.0.6/31
+    loopbacks:
+    - 10.0.0.2/32
+  peer1:
+    site: peer-b
+    interfaces:
+      ethernet-1/1:
+      - 192.0.2.5/31
+    loopbacks:
+    - 198.18.0.1/32
+  spine1:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.1/31
+      ethernet-1/2:
+      - 10.1.0.5/31
+      ethernet-1/3:
+      - 10.1.0.9/31
+      ethernet-1/4:
+      - 10.1.0.13/31
+    loopbacks:
+    - 10.0.0.3/32
+  spine2:
+    site: dc1
+    interfaces:
+      ethernet-1/1:
+      - 10.1.0.3/31
+      ethernet-1/2:
+      - 10.1.0.7/31
+      ethernet-1/3:
+      - 10.1.0.11/31
+      ethernet-1/4:
+      - 10.1.0.15/31
+    loopbacks:
+    - 10.0.0.4/32
+  transit1:
+    site: transit-a
+    interfaces:
+      ethernet-1/1:
+      - 192.0.2.1/31
+      ethernet-1/2:
+      - 192.0.2.3/31
+    loopbacks:
+    - 198.51.100.1/32
+links:
+- a: edge1:ethernet-1/1
+  b: spine1:ethernet-1/3
+- a: edge1:ethernet-1/2
+  b: spine2:ethernet-1/3
+- a: edge1:ethernet-1/3
+  b: transit1:ethernet-1/1
+  circuit: TRANSIT-01
+- a: edge2:ethernet-1/1
+  b: spine1:ethernet-1/4
+- a: edge2:ethernet-1/2
+  b: spine2:ethernet-1/4
+- a: edge2:ethernet-1/3
+  b: transit1:ethernet-1/2
+  circuit: TRANSIT-02
+- a: edge2:ethernet-1/4
+  b: peer1:ethernet-1/1
+  circuit: PNI-01
+- a: leaf1:ethernet-1/1
+  b: spine1:ethernet-1/1
+- a: leaf1:ethernet-1/2
+  b: spine2:ethernet-1/1
+- a: leaf2:ethernet-1/1
+  b: spine1:ethernet-1/2
+- a: leaf2:ethernet-1/2
+  b: spine2:ethernet-1/2

@@ -344,6 +344,25 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       `ip ospf cost`) as an address change; IOS XE read OSPF passive-interface as
       undetermined, a static route's mask as its next hop, and a prefix-list as a policy
       named "prefixes" that nothing uses.
+- [ ] From the dry runs on the fabric lab (`lab/fabric/`, eight SR Linux routers,
+      2026-12-15):
+  - Another path is judged by links alone. With edge2's transit session down and its
+    link up, shutting edge1's transit session still "has another path": read the far
+    routers' sessions to the same neighbour AS at the dry run (this is the state at
+    request under "Gaps in the proxy").
+  - The OSPF overload bit (`overload active true`), the usual way to drain a router, is
+    "impact not determined": read it as every adjacency of the router carrying no
+    transit traffic, with the paths that remain.
+  - A term added to an export policy that accepts every BGP route reads like any policy
+    change, with the prefixes sent today. Say when a change makes an export policy accept
+    routes by protocol alone, and count what the router holds that would then be sent.
+  - A site with one link (the peer behind `PNI-01`) is said to lose every other site,
+    the transit's too ("peer-b–transit-a lose connectivity"), though this network carries
+    no traffic between the two: a site's role (ours, or another network's) is not known.
+  - Not run: a commit that needs an approval, a change set committed and confirmed, and
+    the policy with inventory and topology from NetBox (`policy.netbox.yaml`): the lab's
+    read-only token could not view IP addresses, so `render.py` was run from the
+    loader's tables and has not been run against NetBox.
 - [ ] A session reset says its routes are "withdrawn ... unless a less specific route
       covers them" when the IGP carries the same prefix (eos3's loopback over OSPF): look
       at the router's route for each prefix, as a static route removed does.

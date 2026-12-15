@@ -1,0 +1,43 @@
+# Holddown policy for the fabric lab, with the routers' environment, their management
+# interfaces and the topology read from NetBox, where netbox_load.py put the design.
+#     HOLDDOWN_POLICY=lab/fabric/policy.netbox.yaml holddown proxy
+# policy.yaml is the same from files, for a run without NetBox.
+
+upstream:
+  adapter: srlinux
+  command: holddown-srlinux-mcp
+  args: [-f, lab/fabric/devices.json]
+
+# The environment is the device's tag in NetBox (env:production, env:lab), so there is no
+# `devices` list here. The settings file holds NETBOX_URL and NETBOX_TOKEN: a read-only
+# token that may view devices, interfaces, tags and IP addresses.
+inventory:
+  source: netbox
+  env_file: ~/.config/holddown/inventory.env
+  refresh_minutes: 5
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+commands:
+  allow_prefixes: [show, info]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+  impact:
+    no_redundant_path: approve    # even where the findings alone would not need one
+
+approvals:
+  ttl_minutes: 15
+
+# Sites, links, circuits and addresses come from NetBox with the inventory. The file is
+# what Holddown uses until the first read.
+topology:
+  source: inventory
+  file: topology.yaml

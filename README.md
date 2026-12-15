@@ -121,6 +121,8 @@ The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md))
 ([`lab/ceos/`](lab/ceos/README.md)) in containerlab, and Junos over NETCONF
 ([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
 [`lab/mixed/`](lab/mixed/README.md) puts a Junos and an IOS XE router behind one proxy.
+[`lab/fabric/`](lab/fabric/README.md) is a larger network of eight SR Linux routers (leaves,
+spines, edges, a transit and a peer), designed in NetBox and built from it.
 
 ## Use
 

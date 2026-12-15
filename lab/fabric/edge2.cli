@@ -1,0 +1,75 @@
+set / interface ethernet-1/1 admin-state enable
+set / interface ethernet-1/1 description "to spine1"
+set / interface ethernet-1/1 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/1 subinterface 0 ipv4 address 10.1.0.12/31
+set / network-instance default interface ethernet-1/1.0
+set / interface ethernet-1/2 admin-state enable
+set / interface ethernet-1/2 description "to spine2"
+set / interface ethernet-1/2 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/2 subinterface 0 ipv4 address 10.1.0.14/31
+set / network-instance default interface ethernet-1/2.0
+set / interface ethernet-1/3 admin-state enable
+set / interface ethernet-1/3 description "to transit1 (TRANSIT-02)"
+set / interface ethernet-1/3 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/3 subinterface 0 ipv4 address 192.0.2.2/31
+set / network-instance default interface ethernet-1/3.0
+set / interface ethernet-1/4 admin-state enable
+set / interface ethernet-1/4 description "to peer1 (PNI-01)"
+set / interface ethernet-1/4 subinterface 0 ipv4 admin-state enable
+set / interface ethernet-1/4 subinterface 0 ipv4 address 192.0.2.4/31
+set / network-instance default interface ethernet-1/4.0
+set / interface lo0 admin-state enable
+set / interface lo0 subinterface 0 ipv4 admin-state enable
+set / interface lo0 subinterface 0 ipv4 address 10.0.0.6/32
+set / network-instance default interface lo0.0
+set / network-instance default protocols ospf instance main version ospf-v2
+set / network-instance default protocols ospf instance main admin-state enable
+set / network-instance default protocols ospf instance main router-id 10.0.0.6
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/1.0 interface-type point-to-point
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 interface-type point-to-point
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface lo0.0 passive true
+set / network-instance default next-hop-groups group BLACKHOLE blackhole
+set / network-instance default static-routes route 203.0.113.0/24 next-hop-group BLACKHOLE
+set / routing-policy prefix-set ORIGINATED prefix 203.0.113.0/24 mask-length-range exact
+set / routing-policy policy IBGP-IN default-action policy-result accept
+set / routing-policy policy IBGP-OUT default-action policy-result reject
+set / routing-policy policy IBGP-OUT statement 10 match prefix prefix-set ORIGINATED
+set / routing-policy policy IBGP-OUT statement 10 action policy-result accept
+set / routing-policy policy IBGP-OUT statement 20 match protocol bgp
+set / routing-policy policy IBGP-OUT statement 20 action policy-result accept
+set / routing-policy policy TRANSIT-IN default-action policy-result reject
+set / routing-policy policy TRANSIT-IN statement 10 action policy-result accept
+set / routing-policy policy TRANSIT-IN statement 10 action bgp local-preference operation set
+set / routing-policy policy TRANSIT-IN statement 10 action bgp local-preference value 100
+set / routing-policy policy TRANSIT-OUT default-action policy-result reject
+set / routing-policy policy TRANSIT-OUT statement 10 match prefix prefix-set ORIGINATED
+set / routing-policy policy TRANSIT-OUT statement 10 action policy-result accept
+set / routing-policy policy PEER-IN default-action policy-result reject
+set / routing-policy policy PEER-IN statement 10 action policy-result accept
+set / routing-policy policy PEER-IN statement 10 action bgp local-preference operation set
+set / routing-policy policy PEER-IN statement 10 action bgp local-preference value 200
+set / routing-policy policy PEER-OUT default-action policy-result reject
+set / routing-policy policy PEER-OUT statement 10 match prefix prefix-set ORIGINATED
+set / routing-policy policy PEER-OUT statement 10 action policy-result accept
+set / network-instance default protocols bgp autonomous-system 65000
+set / network-instance default protocols bgp router-id 10.0.0.6
+set / network-instance default protocols bgp afi-safi ipv4-unicast admin-state enable
+set / network-instance default protocols bgp group IBGP peer-as 65000
+set / network-instance default protocols bgp group IBGP transport local-address 10.0.0.6
+set / network-instance default protocols bgp group IBGP next-hop-self true
+set / network-instance default protocols bgp group IBGP export-policy [ IBGP-OUT ]
+set / network-instance default protocols bgp group IBGP import-policy [ IBGP-IN ]
+set / network-instance default protocols bgp group TRANSIT peer-as 64496
+set / network-instance default protocols bgp group TRANSIT export-policy [ TRANSIT-OUT ]
+set / network-instance default protocols bgp group TRANSIT import-policy [ TRANSIT-IN ]
+set / network-instance default protocols bgp group PEER peer-as 64497
+set / network-instance default protocols bgp group PEER export-policy [ PEER-OUT ]
+set / network-instance default protocols bgp group PEER import-policy [ PEER-IN ]
+set / network-instance default protocols bgp neighbor 10.0.0.3 peer-group IBGP
+set / network-instance default protocols bgp neighbor 10.0.0.3 description "spine1"
+set / network-instance default protocols bgp neighbor 10.0.0.4 peer-group IBGP
+set / network-instance default protocols bgp neighbor 10.0.0.4 description "spine2"
+set / network-instance default protocols bgp neighbor 192.0.2.3 peer-group TRANSIT
+set / network-instance default protocols bgp neighbor 192.0.2.3 description "TRANSIT-02"
+set / network-instance default protocols bgp neighbor 192.0.2.5 peer-group PEER
+set / network-instance default protocols bgp neighbor 192.0.2.5 description "PNI-01"

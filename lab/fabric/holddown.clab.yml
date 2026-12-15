@@ -1,0 +1,78 @@
+# Written by render.py from NetBox: change the design there, not here.
+#     containerlab deploy -t lab/fabric/holddown.clab.yml
+name: holddown-fabric
+mgmt:
+  network: holddown-fabric-mgmt
+  ipv4-subnet: 172.31.97.0/24
+topology:
+  kinds:
+    nokia_srlinux:
+      image: ghcr.io/nokia/srlinux:26.7.2
+      type: ixr-d2l
+  nodes:
+    edge1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.15
+      startup-config: edge1.cli
+    edge2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.16
+      startup-config: edge2.cli
+    leaf1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.11
+      startup-config: leaf1.cli
+    leaf2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.12
+      startup-config: leaf2.cli
+    peer1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.18
+      startup-config: peer1.cli
+    spine1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.13
+      startup-config: spine1.cli
+    spine2:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.14
+      startup-config: spine2.cli
+    transit1:
+      kind: nokia_srlinux
+      mgmt-ipv4: 172.31.97.17
+      startup-config: transit1.cli
+  links:
+  - endpoints:
+    - edge1:e1-1
+    - spine1:e1-3
+  - endpoints:
+    - edge1:e1-2
+    - spine2:e1-3
+  - endpoints:
+    - edge2:e1-1
+    - spine1:e1-4
+  - endpoints:
+    - edge2:e1-2
+    - spine2:e1-4
+  - endpoints:
+    - leaf1:e1-1
+    - spine1:e1-1
+  - endpoints:
+    - leaf1:e1-2
+    - spine2:e1-1
+  - endpoints:
+    - leaf2:e1-1
+    - spine1:e1-2
+  - endpoints:
+    - leaf2:e1-2
+    - spine2:e1-2
+  - endpoints:
+    - edge1:e1-3
+    - transit1:e1-1
+  - endpoints:
+    - edge2:e1-3
+    - transit1:e1-2
+  - endpoints:
+    - edge2:e1-4
+    - peer1:e1-1

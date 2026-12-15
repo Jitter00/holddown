@@ -1,0 +1,42 @@
+{
+  "edge1": {
+    "host": "172.31.97.15",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "edge2": {
+    "host": "172.31.97.16",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "leaf1": {
+    "host": "172.31.97.11",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "leaf2": {
+    "host": "172.31.97.12",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "peer1": {
+    "host": "172.31.97.18",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "spine1": {
+    "host": "172.31.97.13",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "spine2": {
+    "host": "172.31.97.14",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  },
+  "transit1": {
+    "host": "172.31.97.17",
+    "username": "admin",
+    "password": "NokiaSrl1!"
+  }
+}
