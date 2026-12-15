@@ -319,7 +319,7 @@ def fields(record):
     else:
         field("Change", record["hash"][:8])
         field("Router", f"{record['router']}{_env(record['label'])}")
-        field("Findings", ", ".join(record["findings"]))
+        field("Category", ", ".join(record["findings"]))
     request = record.get("change") or {}
     if request:
         field("For", f"change request {request.get('name')}, on file"
@@ -355,22 +355,8 @@ def fields(record):
     touched = _touched(record.get("diff", ""))
     if touched:
         field("Configuration touched", "", touched)
-    if record.get("evidence"):
-        lines = []
-        for piece in record["evidence"]:
-            if "source" in piece:
-                more = piece.get("total", 0) - len(piece["lines"])
-                lines.append(f"{piece['source']} ({piece.get('kind', 'events')}), "
-                             f"`{piece['query']}`, returns:")
-            else:
-                more = 0
-                lines.append(f"{piece['router']}, `{piece['command']}`, "
-                             f"holds \"{piece['shows']}\":")
-            lines += [f"    {line}" for line in piece["lines"]]
-            if more > 0:
-                lines.append(f"    and {more} more")
-        field("Evidence", "read by Holddown itself at the dry run; it shows that this was "
-              "there to read, not that the change is the right answer to it:", lines)
+    # Evidence is not shown: Holddown has read it and refused the dry run if it was not
+    # there, and it stays in the request's record and in what is signed.
     if record.get("validator"):
         field("Validator", "the policy's program accepted the reason, and said:",
               [record["validator"]])

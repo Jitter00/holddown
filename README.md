@@ -764,14 +764,15 @@ rests on.
         shows: input errors
 
 Holddown runs each command itself, under the command rules, before the dry run. If a
-line of the output holds the text, that line is kept and shown to the approver; if none
-does, or the command cannot be run, the dry run is refused (`evidence-not-found`,
-`evidence-not-read`) and nothing is put on record.
+line of the output holds the text, that line is kept; if none does, or the command cannot
+be run, the dry run is refused (`evidence-not-found`, `evidence-not-read`) and nothing is
+put on record.
 
-    evidence  read by Holddown itself at the dry run; it shows that this was there to read,
-              not that the change is the right answer to it:
-                  xe1, `show interfaces GigabitEthernet2`, holds "input errors":
-                      1234 input errors, 1200 CRC
+The lines kept are in the request's record (`evidence` in its file under `approvals/` in
+the state folder) and are part of what is signed. They are not shown in the approval
+message: Holddown has already checked that the text was there, and the message is for
+what the change does. Evidence shows that a text was there to read, not that the change
+is the right answer to it.
 
 An agent that acts on an alert, a metric or a log line cites that instead. The policy
 lists the monitoring systems Holddown may ask, Prometheus and Loki for now:

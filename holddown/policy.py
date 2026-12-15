@@ -473,8 +473,8 @@ EVIDENCE_HELP = ("What the reason rests on, as something Holddown can read for i
                  "you have run there) and `shows` (a piece of text from its output that "
                  "proves your point, such as an error counter or a session's state). "
                  "Holddown runs each command again and refuses the dry run if the output "
-                 "does not hold that text; the lines that do are shown to the human with "
-                 "the reason.")
+                 "does not hold that text; the lines that do are kept on record with the "
+                 "request.")
 EVENTS_HELP = (" Or, for an alert, a metric or a log line you acted on, an entry is "
                "`source` (one of: {sources}) and `query`: Holddown runs the query there "
                "itself and refuses the dry run if it returns nothing right now, so put "

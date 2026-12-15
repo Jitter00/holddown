@@ -210,9 +210,8 @@ def test_evidence_is_read_by_holddown_and_shown_to_the_approver(signed, monkeypa
     assert events("evidence-checked")[0]["found"] is True
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert "read by Holddown itself at the dry run" in shown
-    assert 'xe1, `show interfaces GigabitEthernet2`, holds "input errors"' in shown
-    assert "1234 input errors, 1200 CRC" in shown
+    # Read, checked and kept on record; the approval message does not repeat it.
+    assert "Evidence" not in shown and "1234 input errors" not in shown
     # The signature is over the evidence the signer saw: other lines, and it does not count.
     record = st.list_approvals()[0]
     record["evidence"][0]["lines"] = ["0 input errors"]
@@ -406,9 +405,7 @@ def test_an_alert_and_a_log_line_are_read_from_their_source_by_holddown(
     assert [e["found"] for e in events("evidence-checked")] == [True, True]
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert f"prometheus (prometheus), `{ALERT}`, returns:" in shown
-    assert f"logs (loki), `{FLAPS}`, returns:" in shown
-    assert "changed state to down" in shown
+    assert "Evidence" not in shown and "changed state to down" not in shown
     session, results = steps(policy, routers, [(COMMIT, {**one, **TIMER})], session)
     assert not results[0][0]
 
@@ -607,4 +604,4 @@ def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
     monkeypatch.setattr(sys, "stdout", out)
     cli._describe(record)
     assert out.getvalue().startswith(f"\033[1m{notify.WAITING}\033[0m\n")
-    assert "\033[1mFindings:\033[0m bgp\n" in out.getvalue()
+    assert "\033[1mCategory:\033[0m bgp\n" in out.getvalue()

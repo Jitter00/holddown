@@ -190,8 +190,9 @@ production, an unknown tool is refused.
   diff touches, is read from the router's own diff.
 - **Evidence shows that a text is on the router, and no more.** Holddown runs the
   commands of an agent's `evidence` itself and keeps the lines that hold the text the
-  agent named, so the approver reads the router's output and not the agent's account of
-  it. The agent still chooses the command and the text: it can cite something true and
+  agent named, so what is on record is the router's output and not the agent's account
+  of it. The approval message does not show those lines; an approver who wants them reads
+  the request's record. The agent still chooses the command and the text: it can cite something true and
   beside the point, and it can only cite what a show command prints, which an attacker
   with another way onto the network may have caused. The commands are held to the
   command rules; they are read-only, and they are run without being asked for by a
