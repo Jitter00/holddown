@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.3](https://github.com/Jitter00/holddown/compare/v0.45.2...v0.45.3) (2026-12-15)
+
+
+### Bug fixes
+
+* a model's summary is shown under the plain impact analysis label ([#108](https://github.com/Jitter00/holddown/issues/108)) ([6438444](https://github.com/Jitter00/holddown/commit/643844470bcc50c10b186baaa4253c8684167649))
+
 ## [0.45.2](https://github.com/Jitter00/holddown/compare/v0.45.1...v0.45.2) (2026-12-15)
 
 
