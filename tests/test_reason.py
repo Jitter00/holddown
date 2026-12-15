@@ -604,4 +604,4 @@ def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
     monkeypatch.setattr(sys, "stdout", out)
     cli._describe(record)
     assert out.getvalue().startswith(f"\033[1m{notify.WAITING}\033[0m\n")
-    assert "\033[1mFindings:\033[0m bgp\n" in out.getvalue()
+    assert "\033[1mCategory:\033[0m bgp\n" in out.getvalue()

@@ -319,7 +319,7 @@ def fields(record):
     else:
         field("Change", record["hash"][:8])
         field("Router", f"{record['router']}{_env(record['label'])}")
-        field("Findings", ", ".join(record["findings"]))
+        field("Category", ", ".join(record["findings"]))
     request = record.get("change") or {}
     if request:
         field("For", f"change request {request.get('name')}, on file"
