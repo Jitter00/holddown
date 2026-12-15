@@ -134,9 +134,11 @@ under "Impact analysis":
   the one on edge1 still has "another path": the other path is judged by the link
   `TRANSIT-02`, which is up, and the state of edge2's session is not read at edge1's dry run.
 
-- **A cost change reads as "Disruptive"**. Putting the leaf1–spine1 link back at a high
+- **A cost change read as "Disruptive"**. Putting the leaf1–spine1 link back at a high
   OSPF cost, and taking that cost off again, were both "Disruptive, with a redundant
-  path", the same headline as shutting the link. Nothing is cut by either.
+  path", the same headline as shutting the link, though nothing is cut by either. Since
+  then a change of IGP metric has a verdict of its own, "Traffic may shift; nothing is
+  cut"; the answers quoted here are the ones given on the day.
 
 ### The analysis in a model's words
 

@@ -112,7 +112,16 @@ def test_an_interface_taken_out_of_the_igp():
 
 def test_a_metric_moves_traffic_and_cuts_nothing():
     impact = im.analyse(SINGLE, [("ams1", (E(fx.IGP_LINK, "ge-0/0/0", fx.IGP_METRIC),))])
-    assert impact.verdict == im.REDUNDANT and "nothing is cut" in impact.lines[0]
+    assert impact.verdict == im.SHIFT and "nothing is cut" in impact.lines[0]
+    assert impact.headline == "Traffic may shift; nothing is cut."
+    assert impact.touches[0]                 # still something `affected` has to name
+    # Worse than a description, better than a link that goes down with another path.
+    quiet = E(fx.NONE, "interface", "description")
+    down = E(fx.LINK_DOWN, "ge-0/0/0")
+    metric = E(fx.IGP_LINK, "ge-0/0/0", fx.IGP_METRIC)
+    assert im.analyse(SINGLE, [("ams1", (quiet, metric))]).verdict == im.SHIFT
+    assert im.RANK.index(im.analyse(TRIANGLE, [("ams1", (down, metric))]).verdict) > (
+        im.RANK.index(im.SHIFT))
 
 
 def test_the_igp_removed_takes_its_adjacencies():
