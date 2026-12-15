@@ -1296,21 +1296,28 @@ key or a model that runs locally; give such a server's own model name as `model`
       │ leaf1: ethernet-1/1 is enabled.
       │ ...
     In a model's words: claude-opus-5-5 reworded the analysis above; this is not Holddown's finding and is not signed:
-      │ The change enables ethernet-1/1 on leaf1 and raises the IGP metric of its link to
-      │ spine1. Nothing is cut: leaf1 keeps its adjacency through spine2.
+      │ This change enables ethernet-1/1 on leaf1, its uplink to spine1 (one of its two),
+      │ which is currently down at both ends. It also changes the IGP metric on that link
+      │ on both leaf1 and spine1. Holddown rates it disruptive, with a redundant path:
+      │ traffic may move to other paths while the IGP converges, but nothing is cut.
 
 What holds for it:
 
 - **It is written once**, when the approval request is made, and kept with the request:
   `holddown show`, `holddown approve` and the Slack message show the same words.
-- **The model is sent Holddown's verdict and lines and nothing else**: not the diff, not
-  the agent's reason, summary or `affected`. The policy file names where that goes; with
-  Anthropic's API, the names and addresses in those lines leave your network.
+- **The model is sent what Holddown worked out, and not the diff**: the verdict and lines
+  of the analysis, the change's findings, the effects Holddown read out of the diff (a
+  kind such as `link.down` or `igp.link`, a target and the keyword that changed, never a
+  value), and the routers of the change with their sites and links from the topology,
+  so that it can say "leaf1's uplink to spine1, one of its two". The diff itself, and
+  the agent's reason, summary and `affected`, are not sent: a description or comment the
+  agent wrote never reaches the model. The policy file names where the rest goes; with
+  Anthropic's API, those names, addresses and links leave your network.
 - **It decides nothing.** The verdict, the findings and the policy's rules are worked out
   before the model is asked. Its words are not part of what an approver signs, and they
   are never sent to the agent.
 - **It is checked before it is shown**: plain text of at most 900 characters, with no
-  link and no IP address or prefix that the analysis itself does not hold. What fails is
+  link and no IP address or prefix that the model was not sent. What fails is
   dropped.
 - **No summary is not an error.** If the model cannot be reached, takes longer than
   `timeout_seconds`, declines or fails the check, the request is made without one and

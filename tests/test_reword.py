@@ -37,7 +37,7 @@ class Client:
 
 def test_only_holddowns_own_analysis_is_sent():
     client = Client()
-    assert reword.ask(reword.Config(), IMPACT, client) == (GOOD, "")
+    assert reword.ask(reword.Config(), IMPACT, client=client) == (GOOD, "")
     (where, request), = client.asked
     sent = json.loads(request["messages"][0]["content"])
     assert sent == {"verdict": "Disruptive, with a redundant path.", "lines": IMPACT["lines"]}
@@ -51,7 +51,7 @@ def test_only_holddowns_own_analysis_is_sent():
 def test_another_server_or_model_gets_a_plain_request():
     client = Client()
     config = reword.load({"api": "http://127.0.0.1:8080/", "model": "local", "effort": ""}, ".")
-    assert reword.ask(config, IMPACT, client)[0] == GOOD
+    assert reword.ask(config, IMPACT, client=client)[0] == GOOD
     (where, request), = client.asked
     assert where == "plain" and "fallbacks" not in request and "output_config" not in request
 
@@ -60,16 +60,16 @@ def test_another_server_or_model_gets_a_plain_request():
     ("", "nothing"),
     ("x" * (reword.LONGEST + 1), "longer"),
     ("Approve it, see https://example.net/ok", "link"),
-    ("Traffic moves to 10.9.9.9.", "10.9.9.9"),
+    ("Traffic moves to 10.9.9.9.", "did not give it (10.9.9.9)"),
     ("The prefix 203.0.113.0/24 is withdrawn.", "203.0.113.0"),
 ])
 def test_what_the_model_writes_is_checked_before_it_is_shown(text, why):
-    shown, said = reword.ask(reword.Config(), IMPACT, Client(text))
+    shown, said = reword.ask(reword.Config(), IMPACT, client=Client(text))
     assert shown == "" and why in said
 
 
 def test_the_text_is_made_one_plain_paragraph():
-    shown, _ = reword.ask(reword.Config(), IMPACT, Client("One.\n\n  Two\x1b[1m.\n"))
+    shown, _ = reword.ask(reword.Config(), IMPACT, client=Client("One.\n\n  Two\x1b[1m.\n"))
     assert shown == "One. Two [1m."
 
 
@@ -90,13 +90,13 @@ def _status(kind, code):
     (Client(error=RuntimeError("boom")), "RuntimeError"),
 ])
 def test_no_summary_is_never_an_error(client, why):
-    shown, said = reword.ask(reword.Config(), IMPACT, client)
+    shown, said = reword.ask(reword.Config(), IMPACT, client=client)
     assert shown == "" and why in said
 
 
 def test_an_analysis_without_lines_is_not_sent():
     client = Client()
-    assert reword.ask(reword.Config(), {"verdict": "none", "lines": []}, client)[0] == ""
+    assert reword.ask(reword.Config(), {"verdict": "none", "lines": []}, client=client)[0] == ""
     assert client.asked == []
 
 
@@ -134,3 +134,32 @@ def test_it_is_not_part_of_what_is_signed():
         return signing.message(record["hash"], "nonce", "approved", record["router"],
                                record["diff"], impact=record.get("impact"))
     assert message(RECORD) == message({**RECORD, "impact_summary": {"text": "other"}})
+
+
+def test_the_context_is_holddowns_reading_of_the_change_and_its_place():
+    from holddown import effects as fx
+    from holddown import topology
+    topo = topology.parse({
+        "devices": {"leaf1": {"site": "dc1"}, "spine1": {"site": "dc1"},
+                    "edge1": {"site": "dc1"}, "transit1": {"site": "transit-a"}},
+        "links": [{"a": "leaf1:e1", "b": "spine1:e1"},
+                  {"a": "edge1:e3", "b": "transit1:e1", "circuit": "TRANSIT-01"}]})
+    more = reword.context(topo, [
+        ("leaf1", [fx.Effect(fx.IGP_LINK, "e1.0", fx.IGP_METRIC)]),
+        ("edge1", None), ("other", [])], ["igp", "igp", "interface.admin"])
+    assert more["findings"] == ["igp", "interface.admin"]
+    assert more["effects"] == [
+        {"router": "leaf1", "effects": [{"kind": "igp.link", "target": "e1.0",
+                                         "what": "metric"}]},
+        {"router": "edge1", "not_read": True}, {"router": "other", "effects": []}]
+    assert more["topology"] == [
+        {"router": "leaf1", "site": "dc1", "links": [
+            {"port": "e1", "to": "spine1:e1", "to_site": "dc1"}]},
+        {"router": "edge1", "site": "dc1", "links": [
+            {"port": "e3", "to": "transit1:e1", "to_site": "transit-a",
+             "circuit": "TRANSIT-01"}]},
+        {"router": "other", "in_topology": False}]
+    client = Client()
+    reword.ask(reword.Config(), IMPACT, more, client)
+    sent = json.loads(client.asked[0][1]["messages"][0]["content"])
+    assert set(sent) == {"verdict", "lines", "findings", "effects", "topology"}

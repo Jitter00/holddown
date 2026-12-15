@@ -215,17 +215,19 @@ production, an unknown tool is refused.
   its answer is shown to the approver as that program's and not as Holddown's.
 - **A model's wording of the impact analysis is shown, not trusted.** With
   `impact_summary` in the policy, a language model rewords Holddown's analysis for the
-  approver. It is sent the verdict and the lines of the analysis only, never the diff or
-  the agent's text. Those lines still hold names the agent can choose (a routing policy,
+  approver. It is sent what Holddown worked out: the verdict and lines of the analysis,
+  the findings, the effects read out of the diff (kind, target, keyword; no values) and
+  the routers of the change with their links from the topology. It is never sent the
+  diff or the agent's text. What it is sent still holds names the agent can choose (a routing policy,
   a prefix list, a BGP group), so a
   name can be written to read like an instruction to the model. What limits the damage:
   the model's words reach nobody but the approver, change no verdict, finding or rule,
   are not signed, are shown under Holddown's own lines with the model's name, and are
-  dropped if they hold a link or an address the analysis lacks or run past 900
+  dropped if they hold a link or an address the model was not sent or run past 900
   characters. What is left: a summary that plays a change down in plain words. An
   approver who reads only the summary can be misled by it; the lines above it are the
-  finding. Whoever runs the model, or the server `api` names, reads those lines and can
-  write the summary.
+  finding. Whoever runs the model, or the server `api` names, reads what is sent, that part of the topology
+  included, and can write the summary.
 - **The lockout list is a list.** Since 2026-12-01 it covers, per vendor, the management
   interface, logins and AAA, the management servers, every packet filter and where one is
   applied, control-plane policing, security zones (Junos), VRFs and the management routing

@@ -591,8 +591,10 @@ def test_a_models_wording_of_the_impact_is_for_the_approver_only(tmp_path, monke
 
     from holddown import reword
     name, asked, words = NAMES[0], [], ["A MODEL'S WORDS."]
-    monkeypatch.setattr(reword, "ask", lambda config, impact: (
-        asked.append(impact) or ((words[0], "") if words[0] else ("", "no answer"))))
+    sent = []
+    monkeypatch.setattr(reword, "ask", lambda config, impact, more: (
+        asked.append(impact) or sent.append(more)
+        or ((words[0], "") if words[0] else ("", "no answer"))))
     policy = dataclasses.replace(load(name), reword=reword.Config(model="some-model"))
     a, case = policy.adapter, CASES[name]
     dry, timed = change(policy, name, **{a.dry_run: True}), change(policy, name, **case["timer"])
@@ -600,7 +602,12 @@ def test_a_models_wording_of_the_impact_is_for_the_approver_only(tmp_path, monke
     assert results[1][0] and "(approval-required)" in results[1][1]
     assert not any(words[0] in text for _, text in results)
     (record,) = st.list_approvals()
-    assert asked == [record["impact"]]                       # asked once, with the analysis only
+    assert asked == [record["impact"]]                       # asked once
+    # With the analysis goes what Holddown read from the diff, and not the diff.
+    assert set(sent[0]) == {"findings", "effects", "topology"}
+    assert sent[0]["findings"] == sorted(record["findings"])
+    assert [one["router"] for one in sent[0]["effects"]] == [record["router"]]
+    assert record["diff"] not in json.dumps(sent[0])
     assert record["impact_summary"] == {"model": "some-model", "text": words[0]}
     assert words[0] in cli.described(record)
     assert audited("impact-summary")[0]["characters"] == len(words[0])

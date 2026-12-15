@@ -35,19 +35,27 @@ def _text(result):
     return "\n".join(c.text for c in result.content if getattr(c, "text", None))
 
 
-def _reworded(policy, impact, request):
+def _reworded(policy, impact, request, changes, findings):
     """The impact analysis of a new approval request in a model's words, where the policy
-    asks for that: {"model", "text"}, or None. What it could not write goes to the log."""
+    asks for that: {"model", "text"}, or None. `changes` is [(router, diff)]: the model is
+    sent what Holddown read out of each diff, not the diff. What it could not write goes
+    to the log."""
     if not policy.reword or not impact:
         return None
     from . import reword
-    text, why = reword.ask(policy.reword, impact)
+    effects = []
+    for router, diff in changes:
+        a = policy.adapter_for(router)
+        effects.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
+    context = reword.context(policy.topology, effects, findings)
+    text, why = reword.ask(policy.reword, impact, context)
     st.audit("impact-summary", request=request, model=policy.reword.model,
              **({"note": why} if why else {"characters": len(text)}))
     return {"model": policy.reword.model, "text": text} if text else None
 
 
-def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change=None):
+def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change=None,
+                   parts=None):
     """Turn an `ask` verdict into allow (signed approval, used once) or a refusal.
 
     The request's nonce, router and diff come from this proxy's memory, never from the
@@ -138,7 +146,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
     if request is None:
         request = st.Request(secrets.token_hex(16), now, timer)
         session.requests[digest] = request
-        reworded = _reworded(policy, plan.impact, request.id)
+        reworded = _reworded(policy, plan.impact, request.id,
+                             parts or [(plan.router, plan.diff)], verdict.findings)
         st.write_approval(request.id, {
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
@@ -193,7 +202,8 @@ def _set_gate(verdict, session, policy, timer):
                if change_set.change else None)
     members = [{"router": m["router"], "label": policy.label(m["router"]),
                 "findings": list(m["findings"])} for m in change_set.members]
-    answer = _approval_gate(verdict, whole, session, policy, timer, members, request)
+    answer = _approval_gate(verdict, whole, session, policy, timer, members, request,
+                            [(m["router"], m["diff"]) for m in change_set.members])
     return dataclasses.replace(answer, change_set=change_set.hash)
 
 
