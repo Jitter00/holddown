@@ -35,6 +35,13 @@ def test_md5_on_a_neighbor_resets_it_and_keeps_no_value():
      "+    }\n", (E(fx.SESSION_UP, "10.0.2.9"),)),
     ("[edit protocols bgp group EBGP neighbor 10.0.2.2]\n+      shutdown;\n",
      (E(fx.SESSION_DOWN, "10.0.2.2"),)),
+    # Switched off or on as a whole, as Junos shows it: folded.
+    ("[edit protocols bgp group EBGP]\n!      inactive: neighbor 10.0.2.2 { ... }\n",
+     (E(fx.SESSION_DOWN, "10.0.2.2"),)),
+    ("[edit protocols bgp group EBGP]\n!      active: neighbor 10.0.2.2 { ... }\n",
+     (E(fx.SESSION_UP, "10.0.2.2"),)),
+    ("[edit protocols bgp]\n!    inactive: group EBGP { ... }\n",
+     (E(fx.GROUP_DOWN, "EBGP"),)),
     ("[edit protocols bgp group EBGP]\n+    authentication-key \"$9$x\";\n",
      (E(fx.GROUP_RESET, "EBGP", "authentication-key"),)),
     ("[edit protocols bgp group EBGP]\n+    export NEXT;\n-    export OLD;\n",

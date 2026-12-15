@@ -121,7 +121,9 @@ def _statements(diff):
         if sign == "!":
             sign = "-" if raw.startswith(("inactive:", "protect: inactive:")) else "+"
         block = body.endswith("{")
-        name = body[:-1].strip() if block else body.rstrip(";")
+        # A block switched off or on is shown folded (`inactive: neighbor 10.0.2.2 { ... }`):
+        # the change is to the block as a whole, and no lines of it follow.
+        name = body[:-1].strip() if block else body.removesuffix("{ ... }").strip().rstrip(";")
         # A statement inside a group is judged as the statement it becomes where the group
         # is applied.
         yield sign, GROUP.sub("", " ".join([path, *stack, name]).strip()), block
