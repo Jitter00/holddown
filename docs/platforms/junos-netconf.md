@@ -1,6 +1,6 @@
 # Junos over NETCONF: the `junos_netconf` adapter
 
-What the `junos_netconf` adapter expects of its upstream server, how a change is written and rolled back, and how Junos behaved when this was built. A lab to try it in is in [`lab/junos-netconf/`](../lab/junos-netconf/README.md). The `junos` adapter, for Juniper's junos-mcp-server, is described in the [README](../README.md#vendors).
+What the `junos_netconf` adapter expects of its upstream server, how a change is written and rolled back, and how Junos behaved when this was built. A lab to try it in is in [`lab/junos-netconf/`](../../lab/junos-netconf/README.md). The `junos` adapter, for Juniper's junos-mcp-server, is described in the [README](README.md).
 
 ## What Holddown reads
 

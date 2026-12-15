@@ -49,7 +49,7 @@ rendered files are in the repository, so the lab runs without NetBox:
 
 The routers take about half a minute to start, OSPF and iBGP another half, and the eBGP
 sessions about a minute more. To approve changes, set up a signing key once (see
-[Approval setup](../../README.md#approval-setup)), then point your own terminal at the lab's
+[Approval setup](../../docs/approvals.md#approvals)), then point your own terminal at the lab's
 policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/fabric/policy.yaml
@@ -84,7 +84,7 @@ When you are done:
 3. **Deploy**, and start the agent with `mcp.netbox.json`. Holddown then takes each
    router's environment from its `env:` tag, its management interface from `mgmt_only`,
    and the sites, links, circuits and addresses of the impact analysis from NetBox:
-   see [Inventory](../../README.md#inventory-device-facts-from-a-source-of-truth). Its
+   see [Inventory](../../docs/inventory.md#inventory-device-facts-from-a-source-of-truth). Its
    token needs to view tags as well.
 
 ## What to try
@@ -173,4 +173,4 @@ a path that no line names.
 ## The adapter and the platform
 
 How a change is written, how the rollback works and how the platform behaved are in
-[docs/srlinux.md](../../docs/srlinux.md): none of that is particular to this lab.
+[docs/srlinux.md](../../docs/platforms/srlinux.md): none of that is particular to this lab.

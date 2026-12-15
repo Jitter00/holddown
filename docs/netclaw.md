@@ -55,9 +55,9 @@ The agent's skills and tools stay as they are: no NetClaw or OpenClaw file is ch
            /home/you/netclaw/mcp-servers/junos-mcp-server/jmcp.py \
            -f /home/you/netclaw/mcp-servers/junos-mcp-server/devices.json -t stdio
 
-   Then fill in `~/.config/holddown/topology.yaml` (see [Impact analysis](../README.md#impact-analysis-what-a-change-does-to-the-network)).
+   Then fill in `~/.config/holddown/topology.yaml` (see [Impact analysis](impact-analysis.md#impact-analysis-what-a-change-does-to-the-network)).
 
-4. **Set up an approver key**, as in [Approval setup](../README.md#approval-setup).
+4. **Set up an approver key**, as in [Approval setup](approvals.md#approvals).
 
 5. **Point OpenClaw at Holddown.** Keep a copy of the entry from step 2, then replace it:
 
@@ -114,7 +114,7 @@ A policy written by an earlier `holddown init` lists the tool under `hidden`, an
 
 ## Cisco, through pyATS
 
-NetClaw reaches Cisco routers through pyATS_MCP. Holddown reads through that server and does not write: [pyats.md](pyats.md) says why, how to set it up as a second proxy next to this one, and what a run with NetClaw showed.
+NetClaw reaches Cisco routers through pyATS_MCP. Holddown reads through that server and does not write: [pyats.md](platforms/pyats.md) says why, how to set it up as a second proxy next to this one, and what a run with NetClaw showed.
 
 ## Junos 20.4 and older
 
@@ -126,7 +126,7 @@ Until [junos-mcp-server PR #40](https://github.com/Juniper/junos-mcp-server/pull
 
 Holddown does not replace a change process, a ticket system or the access rules of the agent platform. Those decide who may ask for a change and who approved it. Holddown works at the router: it reads what the router says the change is, has the router take it back by itself unless it is confirmed, and reads the router again before the confirm.
 
-A change request number can be given to Holddown too, as the reason of a change or as a change file ([Why a change is made](../README.md#why-a-change-is-made-a-change-request-or-the-agents-reason)). Holddown does not look it up in the ticket system.
+A change request number can be given to Holddown too, as the reason of a change or as a change file ([Why a change is made](enforcement.md#why-a-change-is-made-a-change-request-or-the-agents-reason)). Holddown does not look it up in the ticket system.
 
 ## Not run
 

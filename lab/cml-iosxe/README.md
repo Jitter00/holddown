@@ -44,7 +44,7 @@ root).
        claude --mcp-config lab/cml-iosxe/mcp.json --strict-mcp-config
 
 To approve changes, set up a signing key once (see
-[Approval setup](../../README.md#approval-setup)); the lab uses your common list of approvers
+[Approval setup](../../docs/approvals.md#approvals)); the lab uses your common list of approvers
 in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 
     export HOLDDOWN_POLICY=$PWD/lab/cml-iosxe/policy.yaml
@@ -89,4 +89,4 @@ case.
 ## The adapter and the platform
 
 How a change is written, how the rollback works and how the platform behaved are in
-[docs/iosxe.md](../../docs/iosxe.md): none of that is particular to this lab.
+[docs/iosxe.md](../../docs/platforms/iosxe.md): none of that is particular to this lab.

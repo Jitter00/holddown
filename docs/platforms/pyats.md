@@ -40,7 +40,7 @@ through a server Holddown can hold to its rules: [ios](ios.md), [iosxe](iosxe.md
 
 Passwords, keys and SNMP communities in what a router shows are replaced before the text
 reaches the agent, inside the server's JSON as anywhere else
-([Secrets in what a router shows](../README.md#secrets-in-what-a-router-shows)).
+([Secrets in what a router shows](../enforcement.md#secrets-in-what-a-router-shows)).
 
 A policy cannot undo this. One that lists a configure tool under `read` or `command`, or
 names a `commit` or a `confirm` tool, does not load. A tool taken out of `hidden` is still
@@ -121,7 +121,7 @@ found on the machine. That failed, because that file did not have the router in 
 
 An agent that has a shell on the machine that holds the routers' logins can go around any
 proxy. Keep the testbed and its logins where the agent cannot read them: see
-[Reference deployment](../README.md#reference-deployment-agent-separate-from-the-holddown-bastion).
+[Reference deployment](../deployment.md#reference-deployment-agent-separate-from-the-holddown-bastion).
 
 ## Not run
 

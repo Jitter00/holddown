@@ -6,7 +6,7 @@ has reviewed it, and the statements below marked "not tried" follow from reading
 not from a test.
 
 [SECURITY.md](SECURITY.md) says what to report and how. The README's
-[Limits](README.md#limits) is the short list; this is the reasoning behind it.
+[Limits](docs/limits.md#limits) is the short list; this is the reasoning behind it.
 
 ## What is protected
 

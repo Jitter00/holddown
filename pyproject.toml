@@ -37,7 +37,8 @@ dev = [
 ]
 
 # The README as PyPI shows it: a link to a file of the repository is made a link to that
-# file on GitHub, at the release's tag. On PyPI there is no repository to follow it into.
+# file on GitHub, at the release's tag, and a picture of the repository is loaded from
+# there. On PyPI there is no repository to follow either into.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 
@@ -47,6 +48,10 @@ path = "README.md"
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '\]\((?!https?://|#|mailto:)([^)\s]+)\)'
 replacement = '](https://github.com/Jitter00/holddown/blob/v$HFPR_VERSION/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(src|srcset)="(?!https?://)([^"]+)"'
+replacement = '\1="https://raw.githubusercontent.com/Jitter00/holddown/v$HFPR_VERSION/\2"'
 
 [tool.ruff]
 line-length = 100

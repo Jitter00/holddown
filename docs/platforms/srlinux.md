@@ -1,6 +1,6 @@
 # Nokia SR Linux: the `srlinux` adapter
 
-What the `srlinux` adapter expects of its upstream server, how a change is written and rolled back, and how SR Linux behaved when this was built. A lab to try it in is in [`lab/srlinux/`](../lab/srlinux/README.md).
+What the `srlinux` adapter expects of its upstream server, how a change is written and rolled back, and how SR Linux behaved when this was built. A lab to try it in is in [`lab/srlinux/`](../../lab/srlinux/README.md).
 
 ## The server
 

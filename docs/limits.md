@@ -1,0 +1,61 @@
+# Limits
+
+**Status: proof of concept.** Do not rely on it for a production network yet. Whoever puts it
+in front of a production network is responsible for validating it there first, with their own
+tests. Open work is in [TODO.md](../TODO.md). Not affiliated with Juniper Networks, Nokia, Cisco
+or Arista.
+
+- **Advisory on a single machine.** The agent's shell can still reach the routers, the device
+  credentials and the policy file. See the [reference deployment](deployment.md).
+- **Seven adapters.** Junos through junos-mcp-server or multivendor-netconf-mcp; SR Linux and
+  Cisco IOS through Holddown's own two servers; IOS XE, IOS XR and Arista EOS through
+  multivendor-netconf-mcp. Any other server needs an adapter.
+- **With the `ios` adapter the dry run is not the router's.** The change list is worked out by
+  the lab server, the router does not check the syntax until the commit, and what the router
+  then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not
+  have this limit.
+- **With the `iosxe` adapter the rollback of some changes is the lab server's, not the
+  router's.** On IOS XE 17.13 the router leaves an unconfirmed BGP change in place when its
+  timer runs out, so the lab server restores the earlier configuration itself (see
+  `lab/cml-iosxe/README.md`). That depends on the machine running it staying up.
+- **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
+- **The rules are simple.** Changes are classified by a short list of patterns; the list of
+  changes treated as a lockout is long (management interfaces, logins, management servers,
+  every packet filter, VRFs) but is not every way to lose management access: a route towards
+  the management network only needs approval. Before a confirm the proxy checks the BGP sessions
+  and nothing else; for any other kind of change, any `show` command by the agent satisfies
+  the check.
+- **Redaction knows the secrets it has a pattern for.** A secret in a statement or a show
+  command that `holddown/redact.py` does not know reaches the agent; addresses, names and
+  topology always do. Now and then it replaces a word that is not a secret: the word after
+  "password" in a line of prose, the text of an XML element named `key`. The patterns were written from the
+  configuration syntax of each platform and run against made-up values in the tests.
+- **On Junos, anybody's commit confirms Holddown's change.** A commit by an engineer while a
+  change waits for its confirm makes it permanent, whatever Holddown's checks would have
+  said. Neither Holddown nor the server can stop it ([junos-netconf](platforms/junos-netconf.md)).
+- **A rollback limits how long a bad change lasts, not whether it happens.** An approved change
+  is live until it is confirmed or rolled back, and a router can roll back up to a minute late.
+- **A change set is confirmed router by router.** There is no commit across routers. All
+  the checks pass before the first confirm is sent, but the confirms then go out one at a
+  time: a router that cannot be reached at that moment rolls back while the others keep
+  the change. Holddown reports the split (`change-set-split`) and a second call tries the
+  rest; it does not undo what was confirmed. Holddown does not know how the routers
+  are connected: the commit order is the caller's (or the policy commits them all at
+  once), a wrong one makes the set fail and roll back, and the only checks across routers are that each one answers and the BGP sessions
+  the caller listed. A commit that takes longer than the 30 seconds the timers allow for
+  eats into the time for the checks.
+- **Another user's commit confirms a pending change.** On Junos any commit confirms a pending
+  `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
+  change again, and reports a change that is still on the router to the agent and in the
+  audit log. SR Linux refuses other commits while one is unconfirmed.
+- **State is per person, on one machine.** Unconfirmed commits are kept on disk and hold
+  across agent connections and engineers (`holddown pending` lists them). Dry-run plans and
+  approval requests are kept on disk per person: after a dropped connection the agent
+  retries the commit with the dry run and the approval it had. Nothing is shared between
+  two bastions.
+- **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
+  there, so `confirm_commit` fails without `patches/`.
+
+What Holddown is meant to stop, what it relies on and where it falls short is set out in
+[THREAT_MODEL.md](../THREAT_MODEL.md). Reports of ways around the rules are welcome: see
+[SECURITY.md](../SECURITY.md).

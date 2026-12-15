@@ -4,7 +4,7 @@ One [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mc
 Junos router and a Cisco IOS XE router in its device list, and one Holddown proxy in front
 of it. The policy names the server (`upstream.server: netconf_mcp`) and gives each router
 its platform, so each is judged by its own rules: see
-[Routers of more than one kind behind one server](../../README.md#routers-of-more-than-one-kind-behind-one-server).
+[Routers of more than one kind behind one server](../../docs/platforms/README.md#routers-of-more-than-one-kind-behind-one-server).
 Not affiliated with Juniper or Cisco.
 
 There is no emulator topology file here, because the two routers do not run in one emulator
@@ -28,7 +28,7 @@ the routers is not needed for that.
 Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `"password"` the login is by SSH key, and the server looks up the router's host key in
 `known_hosts`. A Junos release that does not mark a pending confirmed commit (20.4 is one)
-needs `"legacy_pending": true`: see [docs/junos-netconf.md](../../docs/junos-netconf.md).
+needs `"legacy_pending": true`: see [docs/junos-netconf.md](../../docs/platforms/junos-netconf.md).
 
     uvx --from "multivendor-netconf-mcp==0.5.1" \
           multivendor-netconf-mcp -f lab/mixed/devices.json --models
@@ -37,7 +37,7 @@ needs `"legacy_pending": true`: see [docs/junos-netconf.md](../../docs/junos-net
 The first command reads the routers' YANG modules once, about a minute per software
 release. The second starts an agent with Holddown in front of the server, from the
 repository root. To approve changes, set up a signing key once (see
-[Approval setup](../../README.md#approval-setup)), then:
+[Approval setup](../../docs/approvals.md#approvals)), then:
 
     export HOLDDOWN_POLICY=$PWD/lab/mixed/policy.yaml
     holddown pending

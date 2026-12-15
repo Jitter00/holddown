@@ -32,7 +32,7 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 The first command reads the routers' YANG modules once, for the keys of their lists; it
 takes about a minute per software release. The second starts an agent with Holddown in
 front of the server, from the repository root. To approve changes, set up a signing key
-once (see [Approval setup](../../README.md#approval-setup)), then:
+once (see [Approval setup](../../docs/approvals.md#approvals)), then:
 
     export HOLDDOWN_POLICY=$PWD/lab/junos-netconf/policy.yaml
     holddown pending
@@ -40,4 +40,4 @@ once (see [Approval setup](../../README.md#approval-setup)), then:
 ## The adapter and the platform
 
 How a change is written, how the rollback works and how the platform behaved are in
-[docs/junos-netconf.md](../../docs/junos-netconf.md): none of that is particular to this lab.
+[docs/junos-netconf.md](../../docs/platforms/junos-netconf.md): none of that is particular to this lab.
