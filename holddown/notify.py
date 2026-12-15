@@ -29,6 +29,9 @@ DEFAULT = EVENTS[:6]
 TIMEOUT = 10        # seconds a webhook or a command gets
 DETAIL = 3000       # characters of an approval request's description a message carries
 
+# The first line of an approval request, in Slack and in `holddown show` alike.
+WAITING = "Holddown: a change waits for approval"
+
 
 def _plain(value, limit=200):
     """A value from an audit record as it can go into a message: one line of printable
