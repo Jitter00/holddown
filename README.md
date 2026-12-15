@@ -1044,6 +1044,9 @@ For example:
       (authentication-key changed on both ends). No redundant path: ams–lon lose
       connectivity while it is down.
 
+A line that holds for several routers of the change is given once, with their names: a
+metric changed on both ends of a link reads `leaf1 and spine1: IGP metric on ... changes`.
+
 The verdict is the worst of: **No forwarding path impact**, **Disruptive, with a redundant
 path**, **Impact not determined**, **Service impacting: no redundant path**. Below it,
 **Configuration touched** lists the parts of the configuration the diff changes (in `holddown
@@ -1071,10 +1074,14 @@ How it is worked out:
    interfaces and OSPF neighbours, with the same show commands as its other checks. A
    session that is already down does not "go down" (the change is no impact on it), a
    link that is already down loses nothing more, and a path round a change counts only
-   when its links are up now. The approver is shown what bears on the change, as the
-   last lines of the analysis:
+   when its links are up now. The approver is shown what bears on the change, under the
+   analysis:
 
-       Now on srl1: BGP up: 10.0.1.2; BGP already down: 10.0.2.2.
+       The network at the dry run:
+         srl1: BGP up: 10.0.1.2; BGP already down: 10.0.2.2.
+
+   (In the record, and in the answer to the agent's dry run, these are the last lines of
+   the analysis and start `Now on`.)
 
    The BGP sessions listed are the ones the change changes and the others between the
    same two routers or over the links it changes; a session to a router it has nothing to
