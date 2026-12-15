@@ -9,6 +9,7 @@ and signed by the approver.
 
 The verdict is the worst of:
     NONE        nothing that forwards traffic changes
+    SHIFT       traffic may move to other paths and nothing goes down (an IGP metric)
     REDUNDANT   something goes down or flaps, and there is another path round it
     UNKNOWN     Holddown cannot tell (not in the topology, an unknown statement, routing policy)
     SERVICE     something goes down or flaps with no other path: sites or routers are cut off
@@ -34,10 +35,11 @@ from . import policy_use
 from .adapters import MOST_RECEIVED
 from .topology import End, Link, _port, _short
 
-NONE, REDUNDANT, UNKNOWN, SERVICE = "none", "redundant", "unknown", "service"
-RANK = (NONE, REDUNDANT, UNKNOWN, SERVICE)
+NONE, SHIFT, REDUNDANT, UNKNOWN, SERVICE = "none", "shift", "redundant", "unknown", "service"
+RANK = (NONE, SHIFT, REDUNDANT, UNKNOWN, SERVICE)
 HEADLINE = {
     NONE: "No forwarding path impact.",
+    SHIFT: "Traffic may shift; nothing is cut.",
     REDUNDANT: "Disruptive, with a redundant path.",
     UNKNOWN: "Impact not determined.",
     SERVICE: "Service impacting: no redundant path.",
@@ -619,8 +621,8 @@ def _igp(an, router, e, removed):
         return
     text = _link_text(topo, link)
     if what == fx.IGP_METRIC:
-        an.say(REDUNDANT, f"{router}: IGP metric on {text} changes: traffic may move to "
-                          f"other paths while the IGP converges; nothing is cut.")
+        an.say(SHIFT, f"{router}: IGP metric on {text} changes: traffic may move to "
+                      f"other paths while the IGP converges; nothing is cut.")
     elif what == fx.IGP_TIMERS:
         an.judge([link], f"{router}: IGP timers on {text} change: the adjacency may flap.")
     elif what == fx.IGP_PASSIVE:
