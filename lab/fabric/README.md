@@ -134,6 +134,37 @@ under "Impact analysis":
   the one on edge1 still has "another path": the other path is judged by the link
   `TRANSIT-02`, which is up, and the state of edge2's session is not read at edge1's dry run.
 
+- **A cost change reads as "Disruptive"**. Putting the leaf1–spine1 link back at a high
+  OSPF cost, and taking that cost off again, were both "Disruptive, with a redundant
+  path", the same headline as shutting the link. Nothing is cut by either.
+
+### The analysis in a model's words
+
+On the same day the lab was used to try the optional summary of the impact analysis by a
+language model (`impact_summary` in the policy; in Holddown once pull request #99 is
+merged, see "The analysis in a model's words" in the main README). Added to a copy of
+`policy.yaml`, with the model reached through a local proxy that holds the key:
+
+    impact_summary:
+      api: http://127.0.0.1:8787/anthropic
+
+For the change set that brought the leaf1–spine1 link back at cost 1000, the approver was
+shown this in place of five lines of analysis (`claude-opus-5-5`, about three seconds):
+
+    Holddown impact analysis (claude-opus-5-5 summary): Disruptive, with a redundant path.
+      │ This change brings up leaf1's uplink to spine1 (ethernet-1/1 on both ends, one of
+      │ leaf1's two uplinks), which is currently down on both routers, and sets its OSPF
+      │ metric to 1000 on each side. Holddown rates it disruptive, with a redundant path:
+      │ as the IGP converges on the new metric, traffic may move to other paths for a
+      │ time. Nothing is cut, and leaf1's other uplink, to spine2 on ethernet-1/2, is up
+      │ in the IGP today.
+
+A second change set, taking the cost off again on both routers, was shown in Slack with
+its summary and denied there: the routers kept the cost. What was seen on the way: asked
+for the first time about a shut uplink, the model said the other path was "presumably"
+the second uplink, which Holddown's lines do not say; its instructions now forbid naming
+a path that no line names.
+
 `holddown log` shows the decision for every call.
 
 ## The adapter and the platform

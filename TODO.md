@@ -366,8 +366,13 @@ What a router did is still mostly what the upstream MCP server says it did. The 
     checked on the routers either.
   - An IGP metric set on a link that is down, in a change set that also enables it, is
     "Disruptive, with a redundant path": the state read at the dry run says the
-    interface is down, and the verdict does not use it. "Disruptive" is also a strong
-    headline for "traffic may move, nothing is cut".
+    interface is down, and the verdict does not use it.
+  - A fifth verdict, between "No forwarding path impact" and "Disruptive, with a
+    redundant path", for a change that moves traffic and cuts nothing (an IGP metric,
+    timers that match on both ends): "Traffic may shift; nothing is cut". An approver
+    stopped twice on "Disruptive" for a cost change on one leaf uplink. It changes the
+    text that is signed and the levels `production.impact` rules can name, so it is a
+    change of its own.
   - Run the same day: an approved commit (a leaf uplink shut, signed in a terminal) and a
     change set over a spine and a leaf approved in Slack, committed, checked and
     confirmed; both iBGP sessions of the leaf stayed up throughout.
