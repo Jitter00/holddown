@@ -369,9 +369,12 @@ What a router did is still mostly what the upstream MCP server says it did. The 
     link up, shutting edge1's transit session still "has another path": read the far
     routers' sessions to the same neighbour AS at the dry run (this is the state at
     request under "Gaps in the proxy").
-  - The OSPF overload bit (`overload active true`), the usual way to drain a router, is
-    "impact not determined": read it as every adjacency of the router carrying no
-    transit traffic, with the paths that remain.
+  - [x] The OSPF overload bit, the usual way to drain a router, was "impact not
+    determined" on SR Linux and, on Junos, "the IGP is started: no forwarding path
+    impact" (found on the vSRX copy of the lab, 2026-12-15). It is read as a drain now:
+    "Traffic may shift; nothing is cut". Still open: with IS-IS a drained router carries
+    no transit traffic at all, so what is reached only through it is cut; the analysis
+    does not tell the two IGPs apart, nor does it name the paths that remain.
   - A term added to an export policy that accepts every BGP route reads like any policy
     change, with the prefixes sent today. Say when a change makes an export policy accept
     routes by protocol alone, and count what the router holds that would then be sent.

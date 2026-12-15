@@ -599,6 +599,19 @@ def _igp(an, router, e, removed):
         an.say(NONE, f"{router}: the IGP is {'started' if what == fx.IGP_ADDED else 'made active'}"
                      f" {where}".rstrip() + ": adjacencies can come up; nothing is cut.")
         return
+    if not e.target and what in (fx.IGP_OVERLOAD, fx.IGP_OVERLOAD_OFF):
+        links = _igp_links_of(an, router) or []
+        over = (f" over {', '.join(_link_text(topo, link) for link in links)}"
+                if links else "")
+        if what == fx.IGP_OVERLOAD:
+            an.say(SHIFT, f"{router}: the IGP overload is set (the router is drained): other "
+                          f"routers stop sending traffic through {router} where they have "
+                          f"another path; its adjacencies{over} stay up; nothing is cut.")
+        else:
+            an.say(SHIFT, f"{router}: the IGP overload is removed (the router is put back): "
+                          f"traffic may move back onto its links{over} while the IGP "
+                          f"converges; nothing is cut.")
+        return
     if not e.target:
         links = _igp_links_of(an, router)
         if links is None:

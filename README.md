@@ -1048,8 +1048,9 @@ A line that holds for several routers of the change is given once, with their na
 metric changed on both ends of a link reads `leaf1 and spine1: IGP metric on ... changes`.
 
 The verdict is the worst of: **No forwarding path impact**, **Traffic may shift; nothing
-is cut** (an IGP metric changed: nothing goes down, traffic may take other paths while
-the IGP converges), **Disruptive, with a redundant path** (something goes down or flaps),
+is cut** (an IGP metric changed, or a router drained in the IGP with OSPF's overload or
+maximum metric or the IS-IS overload bit: nothing goes down, traffic may take other
+paths while the IGP converges), **Disruptive, with a redundant path** (something goes down or flaps),
 **Impact not determined**, **Service impacting: no redundant path**. Below it,
 **Configuration touched** lists the parts of the configuration the diff changes (in `holddown
 show`; the Slack message leaves it out, since the diff follows it).
@@ -1206,8 +1207,8 @@ Limits, so that nobody reads more into the words than is there:
   none where the router was not using it (its route to the prefix, read at the dry run,
   goes another way) and is "impact not determined" where it was. An interface taken out of
   the IGP, made passive, or given other authentication, area or network type is judged as
-  that link going down; a metric changed is "disruptive, with a redundant path": traffic
-  moves, nothing is cut; the IGP removed as a whole takes every adjacency the router
+  that link going down; a metric changed, or the whole router drained (the overload or
+  maximum metric), is "traffic may shift; nothing is cut"; the IGP removed as a whole takes every adjacency the router
   showed. A routing policy, prefix list or route map that nothing in the running
   configuration uses has no impact, nor has one the change brings in new. One that
   something uses is "impact not determined", bounded: each BGP neighbour it reaches
