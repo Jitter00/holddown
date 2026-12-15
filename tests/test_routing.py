@@ -296,3 +296,38 @@ def test_ios_networks_without_a_length_are_read_by_their_class():
              "\nTotal number of prefixes 4 \n")
     assert adapters.received_prefixes(table) == [
         "10.255.0.1/32", "198.51.100.0/24", "10.0.0.0/8", "172.16.0.0/16"]
+
+
+@pytest.mark.parametrize("sign, text, what", [
+    ("+", "protocols ospf overload", fx.IGP_OVERLOAD),                     # Junos
+    ("+", "protocols ospf overload timeout 300", fx.IGP_OVERLOAD),
+    ("-", "protocols ospf overload", fx.IGP_OVERLOAD_OFF),
+    ("+", "protocols isis overload", fx.IGP_OVERLOAD),
+    ("+", "network-instance default protocols ospf instance main overload active true",
+     fx.IGP_OVERLOAD),                                                      # SR Linux
+    ("+", "network-instance default protocols ospf instance main overload active false",
+     fx.IGP_OVERLOAD_OFF),
+    ("-", "network-instance default protocols ospf instance main overload",
+     fx.IGP_OVERLOAD_OFF),
+    ("+", "router ospf 1 max-metric router-lsa", fx.IGP_OVERLOAD),          # IOS, EOS
+    ("+", "router isis CORE set-overload-bit", fx.IGP_OVERLOAD),
+    ("+", "protocols ospf", fx.IGP_ADDED),                                  # still the IGP itself
+])
+def test_a_router_drained_in_the_igp_is_not_the_igp_started(sign, text, what):
+    assert fx.routing_effect(sign, "routing.igp", text) == E(fx.IGP_LINK, "", what)
+
+
+def test_a_drain_moves_traffic_and_cuts_nothing():
+    from holddown.adapters import junos
+    drained = junos.effects("[edit protocols ospf]\n+    overload;\n")
+    assert drained == (E(fx.IGP_LINK, "", fx.IGP_OVERLOAD),)
+    state = {"ams1": {"igp": {"ge-0/0/0.0 192.0.2.2": True, "ge-0/0/1.0 192.0.2.3": True}}}
+    impact = im.analyse(TRIANGLE, [("ams1", drained)], state)
+    assert impact.verdict == im.SHIFT
+    assert "is drained" in impact.lines[0] and "stay up; nothing is cut" in impact.lines[0]
+    assert "started" not in impact.lines[0] and impact.touches[0]
+    back = im.analyse(TRIANGLE, [("ams1", (E(fx.IGP_LINK, "", fx.IGP_OVERLOAD_OFF),))], state)
+    assert back.verdict == im.SHIFT and "put back" in back.lines[0]
+    # Without the adjacencies read it is still a drain, with no links to name.
+    bare = im.analyse(TRIANGLE, [("ams1", drained)])
+    assert bare.verdict == im.SHIFT and " over " not in bare.lines[0]

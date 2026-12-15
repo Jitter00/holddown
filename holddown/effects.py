@@ -41,6 +41,11 @@ KINDS = (SESSION_DOWN, SESSION_UP, SESSION_RESET, GROUP_DOWN, GROUP_RESET, GROUP
 # flap (timers).
 IGP_ADDED, IGP_REMOVED, IGP_PASSIVE, IGP_ACTIVE = "added", "removed", "passive", "active"
 IGP_ADJACENCY, IGP_METRIC, IGP_TIMERS = "adjacency", "metric", "timers"
+# The `what` of an IGP_LINK with no target for a router drained in the IGP, or put back:
+# OSPF's maximum metric (Junos and SR Linux `overload`, `max-metric router-lsa`) and the
+# IS-IS overload bit. The adjacencies stay up; other routers route round it.
+IGP_OVERLOAD, IGP_OVERLOAD_OFF = "overload", "overload removed"
+_OVERLOAD_WORDS = ("overload", "set-overload-bit", "overload-bit", "max-metric")
 
 # The `what` of a LINK_DISRUPTED for an interface address: one added alongside the
 # others changes nothing that runs; one removed stops what used it.
@@ -124,6 +129,10 @@ def _igp(sign, text):
     after = words[at + 1:] if at is not None else words
     interface = next((w for w in after if INTERFACE_NAME.match(w)), None)
     if interface is None:
+        if at is not None and any(w.lower() in _OVERLOAD_WORDS for w in after):
+            # `overload active false` (SR Linux) and a timeout that has run out are off.
+            off = (sign == "-") != ("false" in (w.lower() for w in after))
+            return Effect(IGP_LINK, "", IGP_OVERLOAD_OFF if off else IGP_OVERLOAD)
         # `router ospf 1`, `protocols ospf`, `... protocols ospf instance main`: the IGP.
         rest = [w for w in after if w not in ("instance", "name", "process-id", "id",
                                               "router-id") and not w.isdigit()]

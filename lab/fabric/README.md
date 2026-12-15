@@ -125,8 +125,9 @@ under "Impact analysis":
   routes are counted from that spine's side, where each comes in over one session, though
   every leaf and edge still has the other reflector.
 
-- **Draining a spine** with the OSPF overload bit is "impact not determined": an IGP
-  setting of the whole router is not read as moving traffic off it.
+- **Draining a spine** with the OSPF overload bit was "impact not determined": an IGP
+  setting of the whole router was not read as moving traffic off it. Since then it is
+  read as a drain, "Traffic may shift; nothing is cut".
 - **A term added to the transit export policy that accepts every BGP route** (a route
   leak) reads like any other policy change. Holddown names the one prefix sent today, not
   the five that would be.
