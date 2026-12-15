@@ -210,7 +210,7 @@ def test_evidence_is_read_by_holddown_and_shown_to_the_approver(signed, monkeypa
     assert events("evidence-checked")[0]["found"] is True
     approve(monkeypatch, policy, alice, record["id"])
     shown = capsys.readouterr().out
-    assert "read by Holddown itself at the dry run" in shown
+    assert "Evidence:\n" in shown and "read by Holddown itself" not in shown
     assert 'xe1, `show interfaces GigabitEthernet2`, holds "input errors"' in shown
     assert "1234 input errors, 1200 CRC" in shown
     # The signature is over the evidence the signer saw: other lines, and it does not count.

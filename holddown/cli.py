@@ -369,8 +369,7 @@ def fields(record):
             lines += [f"    {line}" for line in piece["lines"]]
             if more > 0:
                 lines.append(f"    and {more} more")
-        field("Evidence", "read by Holddown itself at the dry run; it shows that this was "
-              "there to read, not that the change is the right answer to it:", lines)
+        field("Evidence", "", lines)
     if record.get("validator"):
         field("Validator", "the policy's program accepted the reason, and said:",
               [record["validator"]])
