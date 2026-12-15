@@ -182,6 +182,10 @@ Only the bastion reaches the routers and holds their credentials. The agent's ke
 the proxy there and nothing else, and approvals stay with a person. The installer and the
 steps for both machines are in [Reference deployment](docs/deployment.md).
 
+An agent does not have to be given every kind of change at once: start read-only, then
+allow low-impact changes, then bigger ones under approval
+([Adopting it in steps](docs/deployment.md#adopting-it-in-steps)).
+
 ## Documentation
 
 | Page | What it covers |
@@ -205,37 +209,19 @@ in front of a production network is responsible for validating it there first, w
 tests. What it does not do is listed in [Limits](docs/limits.md), and open work is in
 [TODO.md](TODO.md). Not affiliated with Juniper Networks, Nokia, Cisco or Arista.
 
+## Disclaimer
+
+Holddown is provided as it is, with no warranty of any kind, under the
+[MIT licence](LICENSE). The author is not responsible for an outage, a lost configuration
+or any other damage on a network it is used with. Before you use it on a production
+network, test it yourself, against your own routers, software versions and policy, and
+keep your own way back in.
+
 ## Development
 
     uv venv && uv pip install -e . --group dev
     .venv/bin/ruff check .
     .venv/bin/python -m pytest -q
 
-The signing tests create throwaway SSH keys, so they need `ssh-keygen` (OpenSSH 8.2 or later).
-CI runs the linter and the tests on every push and pull request.
-
-The tests need no router: the proxy tests run against a stand-in upstream that replays each
-adapter's replies.
-
-To compare an agent with and without Holddown on Junos, copy `.mcp.direct.example.json` to
-`.mcp.direct.json`, fill in the paths, and start the client with that file instead of
-`.mcp.json`. The labs under `lab/` ship both configurations.
-
-### Releases
-
-Versions follow [Semantic Versioning](https://semver.org) and are cut by
-[release-please](https://github.com/googleapis/release-please) from
-[Conventional Commit](https://www.conventionalcommits.org) messages on `main`:
-
-| Commit message starts with | Effect on the next version |
-|---|---|
-| `fix:` | patch (0.1.0 to 0.1.1) |
-| `feat:` | minor (0.1.0 to 0.2.0) |
-| `feat!:` or a `BREAKING CHANGE:` footer | minor while the version is below 1.0, major after |
-| `docs:`, `chore:`, `ci:`, `test:`, `refactor:` | none |
-
-release-please keeps a release pull request open with the next version and the changelog.
-It opens it with the repository secret `RELEASE_PLEASE_TOKEN` (a maintainer's fine-grained
-token for this repository: Contents and Pull requests, read and write), so that CI starts on
-it by itself.
-Merging it updates the version in `pyproject.toml`, tags it and creates the GitHub release.
+The tests need no router. How to send a change, how releases are cut and how to write an
+adapter for another platform or MCP server are in [CONTRIBUTING.md](CONTRIBUTING.md).

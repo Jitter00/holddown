@@ -27,6 +27,36 @@ the engineer and could use their bastion login or a loaded ssh-agent. A hardware
 key, or running the agent in a container with no keys and no route except the bastion, closes
 that.
 
+## Adopting it in steps
+
+Nothing says an agent has to be given every kind of change on the first day. The policy
+can start narrow and be widened as the audit log shows how the agent behaves:
+
+1. **Read-only.** List the commit and the confirm tool, and Holddown's own change set
+   tools, under `tools: hidden`. The agent can then only run `show` commands, and a call
+   to any of those tools is refused (`hidden-tool`). With junos-mcp-server's names (each
+   platform's page under [platforms](platforms/README.md) has its own):
+
+       tools:
+         hidden: [execute_junos_pfe_command, render_and_apply_j2_template,
+                  load_and_commit_config, confirm_commit, holddown_change_set,
+                  holddown_commit_change_set, holddown_confirm_change_set]
+
+   `holddown log` shows what the agent asked for, and what it tried.
+2. **Low-impact changes, without an approval.** Take those tools out of `hidden` again.
+   With `allow_findings: [description]`, which is what `holddown init` writes, an
+   interface description goes through after a dry run, under a rollback timer, and
+   every other change waits for a person.
+3. **Bigger changes, each one approved.** Keep the allowlist short and let people approve
+   the rest. `reason: required` makes the agent say why, and a change file holds a planned
+   change to the routers and the checks its change request names
+   ([What the proxy enforces](enforcement.md)).
+4. **A longer allowlist.** Add a kind of finding to `allow_findings` when its approvals
+   have become routine, one at a time, and keep `deny_findings: [lockout]` throughout.
+
+Each step is an edit of the policy file, which the agent cannot reach on a bastion; the
+proxy reads it when it starts.
+
 ## Bastion install
 
 On the bastion, from a checkout of this repository:
