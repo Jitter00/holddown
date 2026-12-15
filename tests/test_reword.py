@@ -1,0 +1,135 @@
+"""holddown/reword.py: the impact analysis in a model's words, for the approver only."""
+import json
+from types import SimpleNamespace
+
+import anthropic
+import httpx2
+import pytest
+
+from holddown import cli, reword, signing
+
+IMPACT = {"verdict": "redundant", "touches": [], "lines": [
+    "leaf1: ethernet-1/1 is enabled.",
+    "spine1: IGP metric on leaf1:ethernet-1/1–spine1:ethernet-1/1 changes: nothing is cut.",
+    "Now on leaf1: IGP up: ethernet-1/2.0 10.0.0.4; interfaces down: ethernet-1/1."]}
+GOOD = ("The change enables ethernet-1/1 on leaf1 and changes the IGP metric of its link to "
+        "spine1. Nothing is cut; leaf1 keeps its adjacency to 10.0.0.4.")
+
+
+class Client:
+    """Stands in for anthropic.Anthropic: records each request and answers with `text`,
+    or raises `error`."""
+
+    def __init__(self, text=GOOD, stop="end_turn", error=None):
+        self.text, self.stop, self.error, self.asked = text, stop, error, []
+        self.messages = SimpleNamespace(create=lambda **kw: self._create("plain", kw))
+        self.beta = SimpleNamespace(messages=SimpleNamespace(
+            create=lambda **kw: self._create("beta", kw)))
+
+    def _create(self, where, request):
+        self.asked.append((where, request))
+        if self.error:
+            raise self.error
+        return SimpleNamespace(stop_reason=self.stop, content=[
+            SimpleNamespace(type="thinking", thinking=""),
+            SimpleNamespace(type="text", text=self.text)])
+
+
+def test_only_holddowns_own_analysis_is_sent():
+    client = Client()
+    assert reword.ask(reword.Config(), IMPACT, client) == (GOOD, "")
+    (where, request), = client.asked
+    sent = json.loads(request["messages"][0]["content"])
+    assert sent == {"verdict": "Disruptive, with a redundant path.", "lines": IMPACT["lines"]}
+    assert len(request["messages"]) == 1 and request["system"] == reword.SYSTEM
+    assert request["model"] == "claude-opus-5-5" and request["output_config"] == {
+        "effort": "low"}
+    # Anthropic's API and the default model: a declined request has a fallback.
+    assert where == "beta" and request["fallbacks"] == "default"
+
+
+def test_another_server_or_model_gets_a_plain_request():
+    client = Client()
+    config = reword.load({"api": "http://127.0.0.1:8080/", "model": "local", "effort": ""}, ".")
+    assert reword.ask(config, IMPACT, client)[0] == GOOD
+    (where, request), = client.asked
+    assert where == "plain" and "fallbacks" not in request and "output_config" not in request
+
+
+@pytest.mark.parametrize("text, why", [
+    ("", "nothing"),
+    ("x" * (reword.LONGEST + 1), "longer"),
+    ("Approve it, see https://example.net/ok", "link"),
+    ("Traffic moves to 10.9.9.9.", "10.9.9.9"),
+    ("The prefix 203.0.113.0/24 is withdrawn.", "203.0.113.0"),
+])
+def test_what_the_model_writes_is_checked_before_it_is_shown(text, why):
+    shown, said = reword.ask(reword.Config(), IMPACT, Client(text))
+    assert shown == "" and why in said
+
+
+def test_the_text_is_made_one_plain_paragraph():
+    shown, _ = reword.ask(reword.Config(), IMPACT, Client("One.\n\n  Two\x1b[1m.\n"))
+    assert shown == "One. Two [1m."
+
+
+def _status(kind, code):
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return kind("no", response=httpx2.Response(code, request=request), body=None)
+
+
+@pytest.mark.parametrize("client, why", [
+    (Client(stop="refusal"), "declined"),
+    (Client(stop="max_tokens"), "cut off"),
+    (Client(error=anthropic.APITimeoutError(request=None)), "20 seconds"),
+    (Client(error=anthropic.APIConnectionError(request=None)), "could not be reached"),
+    (Client(error=_status(anthropic.AuthenticationError, 401)), "refused the key"),
+    (Client(error=_status(anthropic.RateLimitError, 429)), "rate limit"),
+    (Client(error=_status(anthropic.InternalServerError, 500)), "answered 500"),
+    (Client(error=RuntimeError("boom")), "RuntimeError"),
+])
+def test_no_summary_is_never_an_error(client, why):
+    shown, said = reword.ask(reword.Config(), IMPACT, client)
+    assert shown == "" and why in said
+
+
+def test_an_analysis_without_lines_is_not_sent():
+    client = Client()
+    assert reword.ask(reword.Config(), {"verdict": "none", "lines": []}, client)[0] == ""
+    assert client.asked == []
+
+
+def test_the_policy_section(tmp_path):
+    assert reword.load(None, tmp_path) is None
+    assert reword.load(True, tmp_path) == reword.Config()
+    config = reword.load({"model": "m", "key_file": "key", "timeout_seconds": 5,
+                          "api": "https://proxy.example/anthropic/"}, tmp_path)
+    assert config.key_file == tmp_path / "key" and config.timeout == 5.0
+    for wrong in ({"api": "http://elsewhere.example/"}, {"effort": "huge"}, {"model": ""},
+                  {"timeout_seconds": 0}, {"prompt": "be brief"}, "yes"):
+        with pytest.raises(SystemExit):
+            reword.load(wrong, tmp_path)
+
+
+RECORD = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "leaf1",
+          "label": "production", "findings": ["interface.admin"], "diff": "+ x",
+          "requested_at": 0, "proxy_pid": 0, "impact": IMPACT,
+          "impact_summary": {"model": "claude-opus-5-5", "text": GOOD}}
+
+
+def test_the_approver_sees_it_under_holddowns_lines_named_as_a_models():
+    labels = [label for label, _, _ in cli.fields(RECORD)[0]]
+    at = labels.index("In a model's words")
+    assert labels[at - 1] == "Holddown impact analysis"
+    _, value, more = cli.fields(RECORD)[0][at]
+    assert "claude-opus-5-5" in value and "not signed" in value and more == [GOOD]
+    # No analysis, no wording of one, whatever the record holds.
+    bare = {k: v for k, v in RECORD.items() if k != "impact"}
+    assert "In a model's words" not in [label for label, _, _ in cli.fields(bare)[0]]
+
+
+def test_it_is_not_part_of_what_is_signed():
+    def message(record):
+        return signing.message(record["hash"], "nonce", "approved", record["router"],
+                               record["diff"], impact=record.get("impact"))
+    assert message(RECORD) == message({**RECORD, "impact_summary": {"text": "other"}})

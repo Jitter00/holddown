@@ -35,6 +35,18 @@ def _text(result):
     return "\n".join(c.text for c in result.content if getattr(c, "text", None))
 
 
+def _reworded(policy, impact, request):
+    """The impact analysis of a new approval request in a model's words, where the policy
+    asks for that: {"model", "text"}, or None. What it could not write goes to the log."""
+    if not policy.reword or not impact:
+        return None
+    from . import reword
+    text, why = reword.ask(policy.reword, impact)
+    st.audit("impact-summary", request=request, model=policy.reword.model,
+             **({"note": why} if why else {"characters": len(text)}))
+    return {"model": policy.reword.model, "text": text} if text else None
+
+
 def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change=None):
     """Turn an `ask` verdict into allow (signed approval, used once) or a refusal.
 
@@ -126,6 +138,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
     if request is None:
         request = st.Request(secrets.token_hex(16), now, timer)
         session.requests[digest] = request
+        reworded = _reworded(policy, plan.impact, request.id)
         st.write_approval(request.id, {
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
@@ -142,6 +155,8 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
             **({"affected": plan.affected} if plan.affected else {}),
             **({"expected_down": plan.expected} if plan.expected else {}),
             **({"impact": plan.impact} if plan.impact else {}),
+            # A model's wording of the impact: shown under it, not signed, not for the agent.
+            **({"impact_summary": reworded} if reworded else {}),
             **({"change": change} if change else {}),
             **({"change_set": members} if members else {})})
         session.notices.append(st.audit(

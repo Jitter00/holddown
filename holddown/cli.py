@@ -344,6 +344,11 @@ def fields(record):
     if analysis:
         field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""),
               analysis.get("lines") or ())
+    reworded = record.get("impact_summary") or {}
+    if analysis and reworded.get("text"):
+        field("In a model's words", f"{reworded.get('model', 'a model')} reworded the "
+              f"analysis above; this is not Holddown's finding and is not signed:",
+              [reworded["text"]])
     touched = _touched(record.get("diff", ""))
     if touched:
         field("Configuration touched", "", touched)

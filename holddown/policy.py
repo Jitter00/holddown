@@ -27,6 +27,7 @@ from . import events as ev
 from . import inventory as inv
 from . import notify as nt
 from . import redact as rd
+from . import reword as rw
 from . import slack as sl
 from .adapters import FINDINGS, covers
 
@@ -91,6 +92,8 @@ class Policy:
     topology: object = None                    # holddown.topology.Topology
     notify: nt.Notifier | None = None          # where a person is told of a few events
     slack: sl.Config | None = None             # approvals given in Slack (holddown/slack.py)
+    # The impact analysis reworded by a model for the approver (holddown/reword.py).
+    reword: rw.Config | None = None
     raw: dict = field(default_factory=dict, repr=False)
     # The adapter of every router that `devices` gives no platform: the one a policy names
     # with `upstream.adapter`. None in a policy with `upstream.server`.
@@ -858,6 +861,7 @@ def load(path=None):
         topology=_topology(raw, path),
         notify=nt.load(raw.get("notify")),
         slack=sl.load(approvals.get("slack"), Path(path).parent),
+        reword=rw.load(raw.get("impact_summary"), Path(path).parent),
         raw=raw,
         default=default,
         platforms=platforms,

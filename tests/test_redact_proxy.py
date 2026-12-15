@@ -581,3 +581,32 @@ def test_the_policys_validator_is_given_the_diff_without_the_secrets(tmp_path):
     assert not results[0][0]
     given = json.loads(out.read_text())
     assert given["diff"].count(MARK) == 2 and clean(out.read_text(), "iosxe")
+
+
+def test_a_models_wording_of_the_impact_is_for_the_approver_only(tmp_path, monkeypatch):
+    """With `impact_summary` in the policy the record of a new request holds the model's
+    wording next to the analysis; the agent is told nothing of it, and a model that gives
+    none leaves the request as it was."""
+    import dataclasses
+
+    from holddown import reword
+    name, asked, words = NAMES[0], [], ["A MODEL'S WORDS."]
+    monkeypatch.setattr(reword, "ask", lambda config, impact: (
+        asked.append(impact) or ((words[0], "") if words[0] else ("", "no answer"))))
+    policy = dataclasses.replace(load(name), reword=reword.Config(model="some-model"))
+    a, case = policy.adapter, CASES[name]
+    dry, timed = change(policy, name, **{a.dry_run: True}), change(policy, name, **case["timer"])
+    session, results = through(policy, Router(name), [(policy.commit, dry), (policy.commit, timed)])
+    assert results[1][0] and "(approval-required)" in results[1][1]
+    assert not any(words[0] in text for _, text in results)
+    (record,) = st.list_approvals()
+    assert asked == [record["impact"]]                       # asked once, with the analysis only
+    assert record["impact_summary"] == {"model": "some-model", "text": words[0]}
+    assert words[0] in cli.described(record)
+    assert audited("impact-summary")[0]["characters"] == len(words[0])
+
+    words[0] = ""
+    session, results = through(policy, Router(name), [(policy.commit, dry), (policy.commit, timed)])
+    assert results[1][0] and "(approval-required)" in results[1][1]
+    assert sorted("impact_summary" in r for r in st.list_approvals()) == [False, True]
+    assert audited("impact-summary")[-1].get("note") == "no answer"

@@ -13,6 +13,8 @@ dependencies = ["mcp>=1.12,<2", "pyyaml>=6"]
 ios = ["netmiko>=4.3,<5"]
 # Approvals given in Slack: `holddown slack`.
 slack = ["slack_sdk>=3.27,<4"]
+# The impact analysis reworded by a model for the approver: `impact_summary` in the policy.
+summary = ["anthropic>=1,<2"]
 
 [project.scripts]
 holddown = "holddown.cli:main"
@@ -29,6 +31,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.17",
     "netmiko>=4.3,<5",      # the built-in IOS server, for its tests
+    "anthropic>=1,<2",      # the impact summary (holddown/reword.py), for its tests
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
     "multivendor-netconf-mcp==0.5.1",
 ]
