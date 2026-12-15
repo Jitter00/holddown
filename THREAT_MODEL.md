@@ -216,7 +216,8 @@ production, an unknown tool is refused.
 - **A model's wording of the impact analysis is shown, not trusted.** With
   `impact_summary` in the policy, a language model rewords Holddown's analysis for the
   approver. It is sent what Holddown worked out: the verdict and lines of the analysis,
-  the findings, the effects read out of the diff (kind, target, keyword; no values) and
+  the findings, the effects read out of the diff (kind, target, keyword), the typed values
+  of known settings (a number, an address or a fixed word; never free text) and
   the routers of the change with their links from the topology. It is never sent the
   diff or the agent's text. What it is sent still holds names the agent can choose (a routing policy,
   a prefix list, a BGP group), so a

@@ -14,7 +14,8 @@ It needs the `summary` extra (`pip install 'holddown[summary]'`, the anthropic p
 What this is, and is not:
 - The model is sent what Holddown worked out itself: the verdict and lines of its
   analysis, its findings, the effects it read out of the diff (a kind, a target and a
-  keyword each, no values), and the routers of the change with their links from the
+  keyword each) and the typed values in it (a number, an address or a fixed word for
+  a known setting; never free text), and the routers of the change with their links from the
   topology. It is not sent the diff, nor the agent's reason, summary or list of what is
   affected. Names from the change do appear (a policy's name, an interface), and the
   agent can choose those, so the model is told that all of it is data, and what it
@@ -48,7 +49,10 @@ The user message is one JSON object, all of it produced by Holddown:
 change.
 - `findings`: the kinds of configuration the change touches.
 - `effects`: what Holddown read out of the change, per router: a kind (such as \
-link.down, igp.link, session.reset, policy), a target and the keyword that changed.
+link.down, igp.link, session.reset, policy), a target and the keyword that changed. \
+Where Holddown could read them there are also `values`: a setting that is set or \
+removed, the value it is set to, and the interface or neighbour it is on. A removed \
+setting goes back to the platform's default, which you are not told.
 - `topology`: each router of the change with its site and its links, each link with the \
 router and site at its far end and a circuit name where it has one.
 
@@ -121,12 +125,14 @@ def load(raw, base):
     return Config(model.strip(), api, key or None, effort, float(timeout))
 
 
-def context(topo, effects, findings):
+def context(topo, effects, findings, values=()):
     """What the model is sent besides the analysis, all of it Holddown's own reading:
     `effects` is [(router, effects or None)] as the adapters read them from the diffs,
-    `findings` the change's findings, and from the topology the routers of the change
-    with their links."""
+    `findings` the change's findings, `values` [(router, effects.values of its diff)],
+    and from the topology the routers of the change with their links."""
+    set_to = dict(values or ())
     read = [{"router": router,
+             **({"values": set_to[router]} if set_to.get(router) else {}),
              **({"not_read": True} if found is None else {"effects": [
                  {key: value for key, value in (("kind", e.kind), ("target", e.target),
                                                 ("what", e.what), ("vrf", e.vrf)) if value}

@@ -47,7 +47,9 @@ def _reworded(policy, impact, request, changes, findings):
     for router, diff in changes:
         a = policy.adapter_for(router)
         effects.append((router, a.effects(diff, policy.mgmt(router)) if a.effects else None))
-    context = reword.context(policy.topology, effects, findings)
+    from . import effects as fx
+    context = reword.context(policy.topology, effects, findings,
+                             [(router, fx.values(diff)) for router, diff in changes])
     text, why = reword.ask(policy.reword, impact, context)
     st.audit("impact-summary", request=request, model=policy.reword.model,
              **({"note": why} if why else {"characters": len(text)}))

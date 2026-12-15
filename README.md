@@ -1311,8 +1311,11 @@ What holds for it:
   `holddown show`, `holddown approve` and the Slack message show the same words.
 - **The model is sent what Holddown worked out, and not the diff**: the verdict and lines
   of the analysis, the change's findings, the effects Holddown read out of the diff (a
-  kind such as `link.down` or `igp.link`, a target and the keyword that changed, never a
-  value), and the routers of the change with their sites and links from the topology,
+  kind such as `link.down` or `igp.link`, a target and the keyword that changed), the
+  typed values in it (for a known setting such as a metric, a local preference, a peer
+  AS or an MTU: a number, an address or a fixed word such as `enable`, with the
+  interface or neighbour it is on; for OSPF, IS-IS and BGP alike, never free text, and
+  nothing from a line that holds a description or comment), and the routers of the change with their sites and links from the topology,
   so that it can say "leaf1's uplink to spine1, one of its two". The diff itself, and
   the agent's reason, summary and `affected`, are not sent: a description or comment the
   agent wrote never reaches the model. The policy file names where the rest goes; with

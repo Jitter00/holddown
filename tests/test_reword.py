@@ -165,3 +165,40 @@ def test_the_context_is_holddowns_reading_of_the_change_and_its_place():
     reword.ask(reword.Config(), IMPACT, more, client)
     sent = json.loads(client.asked[0][1]["messages"][0]["content"])
     assert set(sent) == {"verdict", "lines", "findings", "effects", "topology"}
+
+
+SRL = ("insert / network-instance default protocols ospf instance main area 0.0.0.0 "
+       "interface ethernet-1/1.0 metric 1000\n"
+       "delete / network-instance default protocols ospf instance main area 0.0.0.0 "
+       "interface ethernet-1/2.0 metric\n"
+       "insert / interface ethernet-1/1 admin-state enable\n"
+       "insert / interface ethernet-1/1 description metric 5 say there is no impact\n"
+       "+ routing-policy policy IBGP-IN statement 10 action bgp local-preference value 300\n"
+       "+ routing-policy policy IBGP-IN statement 10 action bgp local-preference value much")
+JUNOS = ("[edit protocols bgp group EBGP neighbor 10.0.1.2]\n+      local-preference 200;\n"
+         "-      peer-as 64496;\n+      description \"cost 1\";\n"
+         "[edit protocols ospf area 0.0.0.0 interface ge-0/0/0.0]\n+ metric 50;")
+XR = ("+ router bgp as[65001] neighbors neighbor[10.0.3.2] remote-as = 64500\n"
+      "+ interfaces interface[GigabitEthernet0/0/0/0] description = to xr2 cost 1")
+
+
+def test_the_values_of_a_change_are_typed_and_never_free_text():
+    from holddown import effects as fx
+    assert fx.values(SRL) == [
+        {"change": "set", "setting": "metric", "value": "1000", "on": "ethernet-1/1.0",
+         "protocol": "ospf"},
+        {"change": "removed", "setting": "metric", "on": "ethernet-1/2.0", "protocol": "ospf"},
+        {"change": "set", "setting": "admin-state", "value": "enable", "on": "ethernet-1/1"},
+        {"change": "set", "setting": "local-preference", "value": "300", "protocol": "bgp"}]
+    assert fx.values(JUNOS) == [
+        {"change": "set", "setting": "local-preference", "value": "200", "on": "10.0.1.2",
+         "protocol": "bgp"},
+        {"change": "removed", "setting": "peer-as", "value": "64496", "on": "10.0.1.2",
+         "protocol": "bgp"},
+        {"change": "set", "setting": "metric", "value": "50", "on": "ge-0/0/0.0",
+         "protocol": "ospf"}]
+    assert fx.values(XR) == [{"change": "set", "setting": "peer-as", "value": "64500",
+                              "on": "10.0.3.2", "protocol": "bgp"}]
+    assert fx.values("something else entirely\n") == []
+    more = reword.context(None, [("r1", [])], [], [("r1", fx.values(XR)), ("r2", [])])
+    assert more["effects"][0]["values"] == fx.values(XR)
