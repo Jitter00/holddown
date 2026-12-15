@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.2](https://github.com/Jitter00/holddown/compare/v0.45.1...v0.45.2) (2026-12-15)
+
+
+### Bug fixes
+
+* a router drained in the IGP is not "the IGP is started" ([#107](https://github.com/Jitter00/holddown/issues/107)) ([6fdb454](https://github.com/Jitter00/holddown/commit/6fdb454b671518bae21b6a24a13826c58856462d))
+
 ## [0.45.1](https://github.com/Jitter00/holddown/compare/v0.45.0...v0.45.1) (2026-12-15)
 
 
