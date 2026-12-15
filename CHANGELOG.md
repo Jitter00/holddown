@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.0](https://github.com/Jitter00/holddown/compare/v0.42.0...v0.43.0) (2026-12-15)
+
+
+### Features
+
+* holddown show lays a request out as the Slack message does ([#98](https://github.com/Jitter00/holddown/issues/98)) ([cf5ac5c](https://github.com/Jitter00/holddown/commit/cf5ac5cbc1aaf668dc67268f279ce2023b496577))
+
 ## [0.42.0](https://github.com/Jitter00/holddown/compare/v0.41.0...v0.42.0) (2026-12-14)
 
 
