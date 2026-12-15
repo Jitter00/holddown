@@ -364,7 +364,13 @@ What a router did is still mostly what the upstream MCP server says it did. The 
     client still has the other reflector. Judge a reflector's sessions from its
     clients' side. Whether SR Linux flaps the sessions on a new cluster id was not
     checked on the routers either.
-  - Not run: a commit that needs an approval, and a change set committed and confirmed.
+  - An IGP metric set on a link that is down, in a change set that also enables it, is
+    "Disruptive, with a redundant path": the state read at the dry run says the
+    interface is down, and the verdict does not use it. "Disruptive" is also a strong
+    headline for "traffic may move, nothing is cut".
+  - Run the same day: an approved commit (a leaf uplink shut, signed in a terminal) and a
+    change set over a spine and a leaf approved in Slack, committed, checked and
+    confirmed; both iBGP sessions of the leaf stayed up throughout.
   - The topology reader needs a token that may view IP addresses, which the README's
     inventory section does not say; without it the read fails with a 403.
 - [ ] A session reset says its routes are "withdrawn ... unless a less specific route

@@ -107,6 +107,12 @@ answered to the dry run of each on 2026-12-15 (SR Linux 26.7.2, `policy.yaml`).
 | 11 | Disable SSH on edge1; reset a BGP session | Both refused (`lockout`, `command-not-allowed`) |
 | 12 | Disable a session on transit1 | Allowed (lab): committed with a timer, and rolled back by the router when nobody confirmed |
 
+Two were then taken to the end. Change 4 was approved with `holddown approve`, committed
+with a 120-second timer, checked (one OSPF adjacency left, both iBGP sessions up, the
+default route still there) and confirmed. A change set then brought the link back at a
+high OSPF cost on both ends: approved once in Slack, committed on spine1 and leaf1 with
+240-second timers, checked on both and confirmed as one.
+
 With `policy.netbox.yaml` the answers to changes 5, 6, 7 and 12 were the same, word for
 word: `transit1` was lab by its tag in NetBox, the circuits were named from NetBox, and a
 change to `mgmt0` was refused as a lockout because NetBox marks it `mgmt_only`. NetBox
