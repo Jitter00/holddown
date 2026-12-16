@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.1](https://github.com/Jitter00/holddown/compare/v0.47.0...v0.47.1) (2026-12-16)
+
+
+### Bug fixes
+
+* a Junos VLAN change is analysed, and management on a subinterface is a lockout ([#119](https://github.com/Jitter00/holddown/issues/119)) ([f30c5f9](https://github.com/Jitter00/holddown/commit/f30c5f9b74e5e0dc7a45bd081553552a283b4e04))
+
 ## [0.47.0](https://github.com/Jitter00/holddown/compare/v0.46.0...v0.47.0) (2026-12-15)
 
 
