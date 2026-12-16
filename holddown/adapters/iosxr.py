@@ -16,6 +16,7 @@ from . import (
     ospf_full,
     ospf_neighbors,
     received_prefixes,
+    vlan,
 )
 
 UM = "{http://cisco.com/ns/yang/Cisco-IOS-XR-um-"
@@ -85,10 +86,35 @@ def _mgmt(names):
     return management
 
 
+def _vlans(sign, steps, value, changes):
+    names = [name for name, _ in steps]
+    added = sign == "+"
+    if names[:2] == ["l2vpn", "bridge"]:
+        # A bridge domain or its group made; what is put in one (ports, a BVI) is a change.
+        return added and names[-1] in ("bridge-domain-name", "group-name"), set()
+    if names[:2] != list(_IF) or len(steps) < 3 or steps[1][1] is None:
+        return None
+    key, below = steps[1][1], names[2:]
+    svi = vlan.SVI.match(key)
+    if below == ["interface-name"]:
+        return (added and changes.new(steps[:2], "interface-name"),
+                {int(svi[1])} if svi else set()) if svi or "." in key else None
+    if below[0] in ("l2transport-encapsulation", "rewrite") or (
+            below[0] == "encapsulation" and {"dot1q", "dot1ad", "ambiguous"} & set(below)):
+        return (added and changes.new(steps[:2], "interface-name"),
+                vlan.members(value) if "vlan-id" in below[-1] else set())
+    return None
+
+
+def _judge(diff, mgmt):
+    return iosxe.judge(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())), VALUE_RULES, _vlans,
+                       mgmt)
+
+
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, every MgmtEth port."""
-    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())), VALUE_RULES)
+    return iosxe.found_in(_judge(diff, mgmt))
 
 
 def _neighbor(steps):
@@ -153,7 +179,7 @@ def _place(sign, steps, value, finding):
 def effects(diff, mgmt=None):
     """What each line of the upstream's change list does to the network
     (holddown.effects), once each."""
-    return iosxe.path_effects(diff, lambda line: findings(line, mgmt), _place)
+    return iosxe.path_effects(_judge(diff, mgmt), _place)
 
 
 def config_problem(text):

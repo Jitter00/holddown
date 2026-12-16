@@ -4,7 +4,7 @@ import re
 
 from .. import effects as fx
 from .. import policy_use
-from . import Platform, Server, carries, expectations, igp_key, received_prefixes
+from . import Platform, Server, carries, expectations, igp_key, received_prefixes, vlan
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -26,8 +26,12 @@ FINDING_PATTERNS = [
     ("description", re.compile(r"^interface \S+( subinterface \d+)? description ")),
     ("interface.admin", re.compile(r"^interface \S+( subinterface \d+)? admin-state ")),
     ("interface.address", re.compile(r"^interface \S+ subinterface \d+ ipv[46] address\b")),
-    ("interface.l2", re.compile(
-        r"^interface \S+ (vlan-tagging|lag|ethernet aggregate-id|subinterface \d+ vlan)\b")),
+    # `diff flat` shows a new value the same as a replaced one, so that a VLAN is new cannot
+    # be told: every line about one is a change.
+    (fx.VLAN_CHANGE, re.compile(
+        r"^interface \S+ (vlan-tagging\b|subinterface \d+ (vlan\b|type (bridged|routed)$))"
+        r"|^network-instance \S+ (type mac-vrf$|interface irb\d+\.\d+$)")),
+    ("interface.l2", re.compile(r"^interface \S+ (lag|ethernet aggregate-id)\b")),
     ("interface.physical", re.compile(r"^interface \S+ (mtu|ethernet)\b")),
     ("bgp", re.compile(rf"{_NI}protocols bgp\b")),
     ("routing.static", re.compile(rf"{_NI}(static-routes|next-hop-groups)\b")),
@@ -63,10 +67,15 @@ def _managed(path, mgmt):
     return bool(at) and carries(mgmt, f"{at[1]}.{at[2]}" if at[2] else at[1])
 
 
+VLAN_ID = re.compile(r" vlan-id ([\d.]+)")
+MAC_VRF = re.compile(r" / network-instance (\S+) type mac-vrf$")
+
+
 def findings(diff, mgmt=None):
     """Classify every line of an SR Linux `diff flat`: `insert / <path>` or `delete / <path>`.
     `mgmt` names further management interfaces, besides mgmt0."""
     found = set()
+    bridged = {at[1] for line in diff.splitlines() if (at := MAC_VRF.search(line.strip()))}
     for line in diff.splitlines():
         verb, _, path = line.strip().partition(" / ")
         if not path:
@@ -76,12 +85,14 @@ def findings(diff, mgmt=None):
         if _managed(path, mgmt):
             found.add("lockout.mgmt")
             continue
-        for name, pattern in FINDING_PATTERNS:
-            if pattern.search(path):
-                found.add(name)
-                break
-        else:
-            found.add("other")
+        name = next((name for name, pattern in FINDING_PATTERNS if pattern.search(path)), "other")
+        words = path.split()
+        if name == "other" and words[0] == "network-instance" and words[2:3] == ["interface"] \
+                and words[1] in bridged:
+            name = fx.VLAN_CHANGE       # a port put in a VLAN this change makes
+        tag = VLAN_ID.search(path) if name == fx.VLAN_CHANGE else None
+        found.add("lockout.mgmt" if tag and vlan.on_management(vlan.members(tag[1]), mgmt)
+                  else name)
     return tuple(sorted(found))
 
 

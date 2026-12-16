@@ -35,7 +35,7 @@ that names a family takes in all of its kinds: `deny_findings: [lockout]` denies
 |---|---|---|
 | `lockout` | `mgmt`, `aaa`, `access`, `filter`, `automation` | the management interface and VRF; users and AAA; SSH, NETCONF, HTTP, SNMP that can write or answer anyone, and other ways in; every access list, firewall filter, zone and control-plane policy; what runs commands later (event policies, scripts, kron, aliases) |
 | `description` | | an interface description |
-| `interface` | `admin`, `address`, `l2`, `physical` | shut or enabled; IP addresses; VLANs, switchports and LAGs; MTU, speed and duplex |
+| `interface` | `admin`, `address`, `l2`, `physical` | shut or enabled; IP addresses; switchports, LAGs and VLANs (`l2.vlan.add`, `l2.vlan.change`, below); MTU, speed and duplex |
 | `bgp` | | BGP |
 | `routing` | `static`, `igp`, `policy`, `mpls`, `instance` | static routes; OSPF, IS-IS, EIGRP and RIP; prefix lists, route maps and policies; MPLS, LDP and RSVP; routing instances |
 | `system` | `time`, `logging`, `name`, `discovery`, `snmp` | NTP and the clock; syslog; host name and DNS; LLDP and CDP; SNMP that only reads (a read-only community, traps, location and contact) |
@@ -49,7 +49,29 @@ line taken away with its access list is `lockout.access`: what is left may answe
 SR Linux answers SNMP reads only, so all of its SNMP is `system.snmp`. EOS is configured
 through OpenConfig, which has no SNMP, so there it is `other`.
 
-The management interface is always `lockout.mgmt`, whatever is changed on it. A family can
+A VLAN is `interface.l2.vlan.add` or `interface.l2.vlan.change`; a policy that names
+`interface.l2` or `interface` takes in both.
+
+- **`add`** is what only adds: a new VLAN (a bridge domain on an MX or IOS XR) and its
+  name, a new tagged subinterface or SVI, a VLAN added to a trunk. The dry run has to show
+  that it is new. `allow_findings: [interface.l2.vlan.add]` lets an agent do that in
+  production without an approval; no policy that ships does.
+- **`change`** is the rest: a VLAN removed, renamed or retagged, an access or native VLAN, a
+  trunk's list replaced, `vlan-tagging` on a port that was there.
+- **The address** of a tagged interface or an SVI stays `interface.address`, so a new SVI
+  with its address still needs an approval with the allowlist above.
+- **A management SVI:** where an inventory names one (`Vlan10`, `irb.10`), a line with its
+  VLAN's number is `lockout.mgmt`. On Junos and SR Linux the number is taken from the unit,
+  which is a custom and not a rule; a Junos `l3-interface` that names it counts too. A VLAN
+  given by name, or a trunk list replaced by one that leaves the VLAN out, is not recognised:
+  it is a `change`.
+- **Where new cannot be told:** SR Linux's `diff flat` shows a new value the same as a
+  replaced one, so every VLAN line there is a `change`. So is a VLAN added to a trunk on EOS
+  and through `junos_netconf`, where the change list does not show what the list held, and
+  anything in a Junos configuration group.
+
+The management interface is always `lockout.mgmt`, whatever is changed on it. Where an
+inventory names a subinterface or a unit, so is the port it sits on. A family can
 also appear on its own, as `routing` does for a part of the routing configuration that no
 kind names.
 

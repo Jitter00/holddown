@@ -184,6 +184,9 @@ Limits, so that nobody reads more into the words than is there:
   the dry run (counted first; not past 2000 a neighbour). What the policy then does to
   them, and what it refuses today, are not worked out. IGP settings that are not on
   one interface (reference bandwidth, an area as a whole) stay "impact not determined".
+- **VLANs:** a new VLAN, tag or SVI takes nothing down. A changed one may disrupt the
+  interface its line names; a VLAN changed or removed by itself is "impact not determined",
+  as the change does not say which ports are in it.
 - **A router or link missing from the topology** is "impact not determined", not "no
   impact": keep the file up to date with the network. An interface missing from it is
   judged by its IGP adjacency where it has one (the link is "seen by the IGP"), has no

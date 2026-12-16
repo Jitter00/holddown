@@ -18,6 +18,7 @@ from . import (
     ospf_full,
     ospf_neighbors,
     received_prefixes,
+    vlan,
 )
 
 
@@ -61,7 +62,8 @@ LOCKOUT_ACCESS = _words(
 LOCKOUT_FILTER = _words(
     rf"{kw('access-list', 2)}|{kw('control-plane', 4)}|{kw('class-map', 2)}"
     rf"|{kw('policy-map', 3)}|ip (?:{kw('access-list', 2)}|{kw('access-group', 8)})"
-    rf"|ipv6 (?:{kw('access-list', 2)}|{kw('traffic-filter', 2)})")
+    rf"|ipv6 (?:{kw('access-list', 2)}|{kw('traffic-filter', 2)})"
+    rf"|vlan (?:{kw('access-map', 2)}|{kw('filter', 2)})")
 LOCKOUT_AUTOMATION = _words(
     rf"{kw('archive', 2)}|{kw('event', 2)}|{kw('kron', 2)}|{kw('alias', 2)}"
     rf"|{kw('parser', 3)}|{kw('scripting', 3)}|{kw('guestshell', 2)}|{kw('iox', 3)}")
@@ -144,6 +146,59 @@ def _classify(statement):
     return None
 
 
+VLAN = re.compile(r"^vlan (\d[\d,-]*)$", re.I)
+# A tagged subinterface, or the SVI of a VLAN.
+VLAN_INTERFACE = re.compile(r"^interface (?:(?:Vlan|BDI) ?(\d+)|[A-Za-z-]+ ?[\d/]+\.\d+)$", re.I)
+SWITCHPORT_VLAN = re.compile(r"^switchport (.*\b)?vlan\b ?(add|remove|except)? ?(.*)$", re.I)
+
+
+def _signed(sign, rest):
+    """(sign, parts) of a line, the parts without `no` or `default`: a leading `no` on the
+    last part is that line taken away."""
+    parts = [" ".join(part.split()) for part in rest.split(" / ")]
+    if NEGATION.match(parts[-1]):
+        sign = "-" if sign == "+" else "+"
+    return sign, [NEGATION.sub("", part) for part in parts]
+
+
+def _made(diff):
+    """The VLANs and interfaces the change list makes, as their lines: shown as added
+    themselves, with nothing in them taken away."""
+    made, kept = set(), set()
+    for line in diff.splitlines():
+        sign, _, rest = line.strip().partition(" ")
+        if sign in ("+", "-") and rest:
+            sign, parts = _signed(sign, rest)
+            if sign == "-":
+                kept.add(parts[0])
+            elif len(parts) == 1:
+                made.add(parts[0])
+    return made - kept
+
+
+def _vlan(sign, parts, made, finding, mgmt):
+    """The finding of a line, where it is about a VLAN whether it adds one
+    (holddown.adapters.vlan); any other line keeps the one it has."""
+    if finding not in ("interface.l2", None):
+        return finding
+    top, under = parts[0], " / ".join(parts[1:])
+    added, new = sign == "+", top in made
+    vlans, tagged = VLAN.match(top), VLAN_INTERFACE.match(top)
+    if vlans:
+        about = (added and new and (not under or bool(re.match(rf"name {_ONLY}", under, re.I))),
+                 vlan.members(vlans[1]))
+    elif tagged and not under:
+        about = added and new, {int(tagged[1])} if tagged[1] else set()
+    elif tag := re.match(r"encapsulation dot1q (\d+)(.*)$", under, re.I):
+        about = added and new and "native" not in tag[2].lower(), {int(tag[1])}
+    elif port := SWITCHPORT_VLAN.match(under):
+        trunk = (port[1] or "").lower() == "trunk allowed "
+        about = added and trunk and (port[2] or "").lower() == "add", vlan.members(port[3])
+    else:
+        return finding
+    return "lockout.mgmt" if vlan.on_management(about[1], mgmt) else vlan.judged(about[0])
+
+
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, the lab's.
@@ -151,7 +206,7 @@ def findings(diff, mgmt=None):
     IOS runs a line in global mode when the mode it is written under does not know it, so
     an indented line is judged twice: under its parents and as if it stood on its own.
     """
-    management = _mgmt(mgmt or DEFAULT_MGMT)
+    management, made = _mgmt(mgmt or DEFAULT_MGMT), _made(diff)
     found = set()
     for line in diff.splitlines():
         sign, _, rest = line.strip().partition(" ")
@@ -160,13 +215,13 @@ def findings(diff, mgmt=None):
         if sign not in ("+", "-") or not rest:
             found.add("other")          # a line this parser does not know is never ignored
             continue
-        parts = [NEGATION.sub("", " ".join(part.split())) for part in rest.split(" / ")]
+        signed, parts = _signed(sign, rest)
         if sign == "-" and SNMP_ACL.search(parts[-1]):
             found.add("lockout.access")
         elif any(management.search(part) for part in parts):
             found.add("lockout.mgmt")
         else:
-            found.add(_classify(" / ".join(parts)) or "other")
+            found.add(_vlan(signed, parts, made, _classify(" / ".join(parts)), mgmt) or "other")
         for start in range(1, len(parts)):
             alone = _classify(" / ".join(parts[start:]))
             if alone:
@@ -250,11 +305,11 @@ IGP_ON_INTERFACE = re.compile(r"^(?:ipv6 |ip )?(?:router )?(ospf|ospfv3|isis|eig
                               re.I)
 
 
-def _line_effects(sign, parts, named):
+def _line_effects(sign, parts, named, made=frozenset(), mgmt=()):
     """The effects of one line of the change list, its parts without `no` or `default`."""
     statement = " / ".join(parts)
     finding = ("lockout.mgmt" if any(named.search(part) for part in parts)
-               else _classify(statement) or "other")
+               else _vlan(sign, parts, made, _classify(statement), mgmt) or "other")
     area = " ".join(parts[0].split()[:2])
     top = IF_NAME.match(parts[0])
     igp = IGP_ON_INTERFACE.match(parts[1]) if top and len(parts) == 2 else None
@@ -309,7 +364,7 @@ def effects(diff, mgmt=None):
     """What each line of the upstream's change list does to the network
     (holddown.effects), once each. A leading `no` on the last part is that line taken
     away."""
-    named = _mgmt(mgmt or DEFAULT_MGMT)
+    named, made = _mgmt(mgmt or DEFAULT_MGMT), _made(diff)
     found = []
     for line in diff.splitlines():
         if not line.strip():
@@ -318,11 +373,8 @@ def effects(diff, mgmt=None):
         if sign not in ("+", "-") or not rest:
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
-        parts = [" ".join(part.split()) for part in rest.split(" / ")]
-        if NEGATION.match(parts[-1]):
-            sign, parts[-1] = ("-" if sign == "+" else "+"), NEGATION.sub("", parts[-1])
-        parts = [NEGATION.sub("", part) for part in parts]
-        line_found = _line_effects(sign, parts, named)
+        sign, parts = _signed(sign, rest)
+        line_found = _line_effects(sign, parts, named, made, mgmt)
         statement = " / ".join(parts)
         finding = _classify(statement) or ""
         found += fx.placed(line_found, sign, finding, statement)

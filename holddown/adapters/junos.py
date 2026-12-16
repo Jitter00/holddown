@@ -8,12 +8,14 @@ from . import (
     Platform,
     Server,
     Template,
+    carries,
     expectations,
     isis_adjacencies,
     ospf_adjacencies,
     ospf_full,
     ospf_neighbors,
     received_prefixes,
+    vlan,
 )
 
 # First match wins. Matched against "<edit path> <nested blocks> <statement>".
@@ -40,7 +42,8 @@ FINDING_PATTERNS = [
     # on a routed one.
     ("lockout.filter", re.compile(
         r"^(firewall\b|security zones\b|vlans \S+ (forwarding-options )?filter\b"
-        r"|interfaces \S+ unit \d+ family ethernet-switching filter\b)")),
+        r"|bridge-domains \S+ (forwarding-options )?filter\b"
+        r"|interfaces \S+ unit \d+ family (ethernet-switching|bridge) filter\b)")),
     ("lockout.automation", re.compile(r"^(event-options\b|system scripts\b)")),
     ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
     ("interface.admin", re.compile(r"^interfaces \S+( unit \d+)? disable$")),
@@ -135,12 +138,88 @@ def _statements(diff):
             stack.append(name)
 
 
+# A VLAN is a `vlans` entry on a switch or an SRX and a bridge domain on an MX.
+VLAN_AT = re.compile(r"^(?:vlans|bridge-domains) (\S+)(?: (\S+)(?: (.*))?)?$")
+IRB = re.compile(r"^interfaces irb(?: unit (\d+))?$")
+UNIT = re.compile(r"^(interfaces \S+ unit \d+)\b")
+PORT_TAG = re.compile(r"^(interfaces \S+) ((?:flexible-|stacked-)?vlan-tagging|native-vlan-id"
+                      r"|encapsulation (?:flexible-ethernet-services|\S*vlan\S*))\b")
+UNIT_TAG = re.compile(
+    r"^interfaces \S+ unit \d+ (?:(?:native-)?(?:vlan-id|vlan-tags|vlan-id-list|vlan-id-range)"
+    r"|(?:input|output)-vlan-map|encapsulation \S*vlan\S*"
+    r"|family (?:bridge|ethernet-switching) (?:vlan|vlan-id|vlan-id-list|inner-vlan-id-list"
+    r"|native-vlan-id))\b ?(.*)$")
+MEMBERS = re.compile(r"^(.* (?:vlan-id-list|vlan members)) (.*)$")
+
+
+class Vlans:
+    """What a change shows of VLANs (holddown.adapters.vlan), from its (sign, statement,
+    block). A configuration group is merged into what is there, so nothing in one is taken
+    for new."""
+
+    def __init__(self, statements, mgmt=(), groups=False):
+        self.mgmt = mgmt or ()
+        known = [(sign, text, block) for sign, text, block in statements if sign]
+        gone = [text + " " for sign, text, _ in known if sign == "-"]
+        self.made = set() if groups else {
+            text for sign, text, block in known if sign == "+" and block
+            and not any(old.startswith(text + " ") for old in gone)}
+        self.lists, self.tagged = {}, set()
+        for sign, text, _ in known:
+            if at := MEMBERS.match(text):
+                self.lists.setdefault(at[1], ({}, {}))[sign == "+"].update(
+                    dict.fromkeys(vlan.members(at[2])))
+            if PORT_TAG.match(text) or UNIT_TAG.match(text):
+                self.tagged.add(" ".join(text.split()[:2]))
+                if unit := UNIT.match(text):
+                    self.tagged.add(unit[1])
+
+    def about(self, sign, text):
+        """(added, VLANs, SVI) of a statement about a VLAN, or None."""
+        added = sign == "+"
+        if at := VLAN_AT.match(text):
+            name, keyword, value = at.groups()
+            new = " ".join(text.split()[:2]) in self.made
+            if keyword in ("l3-interface", "routing-interface"):
+                port, _, unit = (value or "").partition(".")
+                return (added and new and f"interfaces {port} unit {unit}" in self.made,
+                        set(), value)
+            return (added and new and "<" not in name
+                    and keyword in (None, "vlan-id", "vlan-id-list", "description"),
+                    vlan.members(value) if (keyword or "").startswith("vlan-id") else set(), None)
+        if IRB.match(text) or text in self.tagged:
+            return added and text in self.made, set(), None     # made, or taken away
+        if port := PORT_TAG.match(text):
+            return added and port[1] in self.made and "native" not in port[2], set(), None
+        if tag := UNIT_TAG.match(text):
+            listed = MEMBERS.match(text)
+            old, new = self.lists[listed[1]] if listed else ((), ())
+            return ("native" not in text and (
+                        added and UNIT.match(text)[1] in self.made
+                        or bool(old) and set(old) <= set(new)),
+                    vlan.members(tag[1]), None)
+        return None
+
+    def judge(self, sign, text, finding):
+        about = self.about(sign, text) if finding in ("interface.l2", "other") else None
+        if not about:
+            return finding
+        added, vlans, svi = about
+        if vlan.on_management(vlans, self.mgmt) or svi and carries(self.mgmt, svi):
+            return "lockout.mgmt"
+        return vlan.judged(added)
+
+
 def _finding(statement, named):
     """The finding of one statement."""
     if any(pattern.search(statement) for pattern in named):
         return "lockout.mgmt"
     return next((name for name, pattern in FINDING_PATTERNS if pattern.search(statement)),
                 "other")
+
+
+def _vlans(diff, mgmt):
+    return Vlans(_statements(diff), mgmt, groups=bool(re.search(r"\bgroups\b", diff)))
 
 
 def _named(mgmt):
@@ -160,7 +239,7 @@ def _named(mgmt):
 def findings(diff, mgmt=None):
     """Classify every changed statement of a Junos `show | compare` diff. `mgmt` names
     further management interfaces, besides fxp0."""
-    named = _named(mgmt)
+    named, vlans = _named(mgmt), _vlans(diff, mgmt)
     found = set()
     for sign, statement, block in _statements(diff):
         if sign is None:
@@ -168,7 +247,7 @@ def findings(diff, mgmt=None):
             continue
         if block:
             continue                    # judged by the statements inside it
-        found.add(_finding(statement, named))
+        found.add(vlans.judge(sign, statement, _finding(statement, named)))
     return tuple(sorted(found))
 
 
@@ -178,6 +257,7 @@ def findings(diff, mgmt=None):
 BGP_POLICY = ("import", "export")
 BGP_QUIET = ("description", "traceoptions")
 BGP_AT = re.compile(r"^protocols bgp(?: group (\S+))?(?: neighbor (\S+))?(?: (\S+))?")
+IF_WHOLE = re.compile(r"^interfaces \S+(?: unit \d+)?$")
 INTERFACE_AT = re.compile(r"^interfaces (\S+)(?: unit (\d+))?(?: (\S+))?")
 
 
@@ -240,6 +320,8 @@ def statement_effects(sign, statement, block, finding):
     """What one changed statement does, given its finding: a list of Effects. A block is
     judged by the statements inside it, except where it is a session, group or interface
     as a whole. Also used by junos_netconf, whose change list is turned into statements."""
+    if finding == fx.VLAN_ADD and not IF_WHOLE.match(statement):
+        return [fx.Effect(fx.NONE, "vlan")]
     if statement == "protocols" and block:
         return [fx.Effect(fx.GROUP_DOWN if sign == "-" else fx.ROUTING, "")]
     if finding.startswith("routing"):
@@ -277,12 +359,15 @@ def statement_effects(sign, statement, block, finding):
 def effects(diff, mgmt=None):
     """What each changed statement of a Junos `show | compare` diff does to the network
     (holddown.effects), once each."""
-    named, found = _named(mgmt), []
+    named, vlans, found = _named(mgmt), _vlans(diff, mgmt), []
     for sign, statement, block in _statements(diff):
         if sign is None:
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
         else:
-            found += statement_effects(sign, statement, block, _finding(statement, named))
+            finding = _finding(statement, named)
+            if not block:
+                finding = vlans.judge(sign, statement, finding)
+            found += statement_effects(sign, statement, block, finding)
     return fx.settle(found)
 
 
