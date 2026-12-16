@@ -158,6 +158,28 @@ def test_the_policy_takes_labels_from_the_inventory_alone(tmp_path):
     ("junos", ("ge-0/0/5",), "[edit interfaces ge-0/0/50]\n+   description x;", ("description",)),
     ("srlinux", ("ethernet-1/9",), "insert / interface ethernet-1/9 description x", ("lockout.mgmt",)),
     ("srlinux", ("ethernet-1/9",), "insert / interface ethernet-1/90 description x", ("description",)),
+    # Management on a subinterface, a unit or an SVI: it, and what it sits on, not the one
+    # beside it.
+    ("iosxe", ("GigabitEthernet3.100",), "+ interface GigabitEthernet[3.100] shutdown", ("lockout.mgmt",)),
+    ("iosxe", ("GigabitEthernet3.100",), "+ interface GigabitEthernet[3] shutdown", ("lockout.mgmt",)),
+    ("iosxe", ("GigabitEthernet3.100",), "+ interface GigabitEthernet[3.200] shutdown", ("interface.admin",)),
+    ("iosxe", ("Vlan10",), "+ interface Vlan[10] shutdown", ("lockout.mgmt",)),
+    ("iosxe", ("Vlan10",), "+ interface Vlan[100] shutdown", ("interface.admin",)),
+    ("ios", ("GigabitEthernet0/3.100",), "+ interface GigabitEthernet0/3 / shutdown", ("lockout.mgmt",)),
+    ("ios", ("GigabitEthernet0/3.100",), "+ interface GigabitEthernet0/3.200 / shutdown", ("interface.admin",)),
+    ("iosxr", ("GigabitEthernet0/0/0/1.100",), "+ interfaces interface[GigabitEthernet0/0/0/1.100] shutdown", ("lockout.mgmt",)),
+    ("iosxr", ("GigabitEthernet0/0/0/1.100",), "+ interfaces interface[GigabitEthernet0/0/0/1.200] shutdown", ("interface.admin",)),
+    ("eos", ("Ethernet3.100",), "+ interfaces interface[Ethernet3] subinterfaces subinterface[100] config enabled = false", ("lockout.mgmt",)),
+    ("eos", ("Ethernet3.100",), "+ interfaces interface[Ethernet3] subinterfaces subinterface[200] config enabled = false", ("interface.admin",)),
+    ("eos", ("Ethernet3.100",), "+ interfaces interface[Ethernet3] config enabled = false", ("lockout.mgmt",)),
+    ("junos", ("irb.10",), "[edit interfaces irb unit 10 family inet]\n+   address 10.0.0.1/24;", ("lockout.mgmt",)),
+    ("junos", ("irb.10",), "[edit interfaces irb]\n+   disable;", ("lockout.mgmt",)),
+    ("junos", ("irb.10",), "[edit interfaces irb unit 100 family inet]\n+   address 10.0.0.1/24;", ("interface.address",)),
+    ("junos_netconf", ("irb.10",), "+ interfaces interface[irb] unit[10] family inet address[10.0.0.1/24] name = 10.0.0.1/24", ("lockout.mgmt",)),
+    ("junos_netconf", ("irb.10",), "+ interfaces interface[irb] unit[100] disable", ("interface.admin",)),
+    ("srlinux", ("irb0.10",), "insert / interface irb0 subinterface 10 admin-state disable", ("lockout.mgmt",)),
+    ("srlinux", ("irb0.10",), "insert / interface irb0 subinterface 100 admin-state disable", ("interface.admin",)),
+    ("srlinux", ("irb0.10",), "delete / network-instance default interface irb0.10", ("lockout.mgmt",)),
 ])
 def test_management_interfaces_named_by_the_inventory(adapter, mgmt, diff, expected):
     from holddown import adapters

@@ -4,7 +4,7 @@ import re
 
 from .. import effects as fx
 from .. import policy_use
-from . import Platform, Server, expectations, igp_key, received_prefixes
+from . import Platform, Server, carries, expectations, igp_key, received_prefixes
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
 # "/ ". A delete can name a whole container, so the containers that hold management access
@@ -54,10 +54,18 @@ def diff_of(dry_run_text):
     return dry_run_text.split("Changes:", 1)[1].strip() if "Changes:" in dry_run_text else ""
 
 
+# An interface where it is configured, or where a network instance is given it.
+NAMED_AT = re.compile(r"^(?:network-instance \S+ )?interface (\S+)(?: subinterface (\d+))?")
+
+
+def _managed(path, mgmt):
+    at = NAMED_AT.match(path) if mgmt else None
+    return bool(at) and carries(mgmt, f"{at[1]}.{at[2]}" if at[2] else at[1])
+
+
 def findings(diff, mgmt=None):
     """Classify every line of an SR Linux `diff flat`: `insert / <path>` or `delete / <path>`.
     `mgmt` names further management interfaces, besides mgmt0."""
-    named = [re.compile(rf"^interface {re.escape(name)}\b") for name in mgmt or ()]
     found = set()
     for line in diff.splitlines():
         verb, _, path = line.strip().partition(" / ")
@@ -65,7 +73,7 @@ def findings(diff, mgmt=None):
             if line.strip():
                 found.add("other")      # a line this parser does not know is never ignored
             continue
-        if any(pattern.search(path) for pattern in named):
+        if _managed(path, mgmt):
             found.add("lockout.mgmt")
             continue
         for name, pattern in FINDING_PATTERNS:

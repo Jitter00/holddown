@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, expectations, group_members, ios
+from . import ADDRESS, Platform, Server, carries, expectations, group_members, ios
 from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
@@ -140,15 +140,14 @@ DEFAULT_MGMT = ("GigabitEthernet1",)
 
 
 def _mgmt(names):
-    """Tells whether a path is on one of these interfaces or a subinterface of one:
+    """Tells whether a path is on one of these interfaces (see carries()):
     GigabitEthernet1 is `interface GigabitEthernet[1]` in the native model."""
-    wanted = {re.match(r"([A-Za-z-]*) ?(.*)", name).groups() for name in names}
+    wanted = tuple(name.replace(" ", "") for name in names)
 
     def management(steps):
         if len(steps) < 2 or steps[0][0] != "interface" or steps[1][1] is None:
             return False
-        kind, number = steps[1]
-        return (kind, re.sub(r"\.\d+$", "", number)) in wanted
+        return carries(wanted, steps[1][0] + steps[1][1])
     return management
 
 

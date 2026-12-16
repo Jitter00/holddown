@@ -6,6 +6,7 @@ import re
 from .. import effects as fx
 from .. import policy_use
 from . import (
+    carries,
     cisco_route,
     expectations,
     ios,
@@ -80,7 +81,7 @@ def _mgmt(names):
         key = steps[1][1]
         if key is None:
             return False
-        return re.sub(r"\.\d+$", "", key) in names if names else key.startswith("MgmtEth")
+        return carries(names, key) if names else key.startswith("MgmtEth")
     return management
 
 

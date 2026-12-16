@@ -7,6 +7,7 @@ from .. import effects as fx
 from .. import policy_use
 from . import (
     ADDRESS,
+    carries,
     expectations,
     group_members,
     iosxe,
@@ -74,11 +75,13 @@ def _mgmt(names):
     whichever tree (interfaces, lldp, qos, ...). Without names from an inventory: every
     Management port (Management0 on cEOS, Management1 on most switches)."""
     def management(steps):
-        for name, key in steps:
+        for at, (name, key) in enumerate(steps):
             if name != "interface" or key is None:
                 continue
-            port = re.sub(r"\.\d+$", "", key)
-            if port in names if names else port.startswith("Management"):
+            below = steps[at + 1:at + 3]
+            if [n for n, _ in below] == ["subinterfaces", "subinterface"] and below[1][1]:
+                key = f"{key}.{below[1][1]}"
+            if carries(names, key) if names else key.startswith("Management"):
                 return True
         return False
     return management
