@@ -12,7 +12,7 @@ The last is a statement that was switched off (`deactivate`).
 import dataclasses
 
 from .. import effects as fx
-from . import expectations, iosxe, junos
+from . import carries, expectations, iosxe, junos
 from .iosxe import END, matches, parse_line
 
 # The management port and the loopback, whose filter guards the routing engine.
@@ -38,7 +38,12 @@ FINDING_RULES = [
             "password"))),
     )),
     ("lockout.access", (("system", frozenset(("services", "ports"))), ("snmp",))),
-    ("lockout.filter", (("firewall",), ("security", "zones"))),
+    # A filter on a switched interface or a VLAN is applied there as a firewall filter is on
+    # a routed one.
+    ("lockout.filter", (("firewall",), ("security", "zones"),
+                        (*_IF, "unit", "family", "ethernet-switching", "filter"),
+                        ("vlans", "vlan", "filter"),
+                        ("vlans", "vlan", "forwarding-options", "filter"))),
     ("lockout.automation", (("event-options",), ("system", "scripts"))),
     ("description", ((*_IF, "description", END), (*_IF, "unit", "description", END))),
     ("interface.admin", ((*_IF, "disable", END), (*_IF, "unit", "disable", END))),
@@ -100,7 +105,12 @@ def findings(diff, mgmt=None):
             return key == "mgmt_junos"
         # A name in angle brackets is a wildcard in a group, which can take in the
         # management port.
-        return place == _INTERFACE and (key in names or key.startswith("<"))
+        if place != _INTERFACE:
+            return False
+        if key.startswith("<"):
+            return True
+        unit = steps[2][1] if len(steps) > 2 and steps[2][0] == "unit" else None
+        return carries(names, key if unit is None else f"{key}.{unit}")
 
     found = set()
     for line in diff.splitlines():

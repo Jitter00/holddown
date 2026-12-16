@@ -52,6 +52,14 @@ def covers(entries, finding):
     return any(finding == e or finding.startswith(e + ".") for e in entries)
 
 
+def carries(names, interface):
+    """Whether one of these management interfaces is this interface, sits on it or under
+    it: with management on Gi3.100, a change to Gi3 cuts it, and one to Gi3.200 does not;
+    with management on Gi3, one to any subinterface of it counts."""
+    return any(interface == name or interface.startswith(name + ".")
+               or name.startswith(interface + ".") for name in names)
+
+
 # The module that holds each server.
 SERVERS = {
     "netconf_mcp": "iosxe",

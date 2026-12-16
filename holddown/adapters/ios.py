@@ -130,6 +130,9 @@ def _mgmt(names):
     for name in names:
         kind, number = re.match(r"([A-Za-z-]*) ?(.*)", name).groups()
         spellings.append(rf"{re.escape(kind[:1])}[a-z-]* ?{re.escape(number)}")
+        parent, dot, _ = number.rpartition(".")
+        if dot:                         # the port a management subinterface sits on
+            spellings.append(rf"{re.escape(kind[:1])}[a-z-]* ?{re.escape(parent)}(?!\.)")
     return re.compile(rf"^{kw('interface', 3)} (?:.*[ ,-])?(?:{'|'.join(spellings)})(?![\d/])",
                       re.I)
 

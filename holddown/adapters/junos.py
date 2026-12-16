@@ -36,7 +36,11 @@ FINDING_PATTERNS = [
         r"^snmp ((location|contact|description|name|trap-group|trap-options)\b"
         r"|community \S+( authorization read-only)?$)")),
     ("lockout.access", re.compile(r"^(system (services|ports)\b|snmp\b)")),
-    ("lockout.filter", re.compile(r"^(firewall\b|security zones\b)")),
+    # A filter on a switched interface or a VLAN is applied there as a firewall filter is
+    # on a routed one.
+    ("lockout.filter", re.compile(
+        r"^(firewall\b|security zones\b|vlans \S+ (forwarding-options )?filter\b"
+        r"|interfaces \S+ unit \d+ family ethernet-switching filter\b)")),
     ("lockout.automation", re.compile(r"^(event-options\b|system scripts\b)")),
     ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
     ("interface.admin", re.compile(r"^interfaces \S+( unit \d+)? disable$")),
@@ -140,7 +144,17 @@ def _finding(statement, named):
 
 
 def _named(mgmt):
-    return [re.compile(rf"^interfaces {re.escape(name)}\b") for name in mgmt or ()]
+    """Matches a statement under one of these interfaces. A name with a unit (irb.10) is
+    that unit, and the interface as a whole, which takes the unit with it."""
+    found = []
+    for name in mgmt or ():
+        port, dot, unit = name.rpartition(".")
+        if dot and unit.isdigit():
+            found.append(re.compile(
+                rf"^interfaces {re.escape(port)}(?: unit {unit}(?!\S)|(?! unit \d)(?!\S))"))
+        else:
+            found.append(re.compile(rf"^interfaces {re.escape(name)}\b"))
+    return found
 
 
 def findings(diff, mgmt=None):
@@ -247,7 +261,8 @@ def statement_effects(sign, statement, block, finding):
         if finding == "lockout.filter":         # a filter can also stop transit traffic
             return [fx.Effect(fx.MANAGEMENT, area, finding), fx.Effect(fx.UNKNOWN, area)]
         effect = fx.Effect(fx.MANAGEMENT, area, finding)
-    elif finding == "description" or finding.startswith("interface"):
+    elif INTERFACE_AT.match(statement) and (
+            finding == "description" or finding.startswith("interface")):
         effect = _interface_effect(sign, statement, block, finding)
     elif finding.startswith("routing"):
         effect = fx.Effect(fx.ROUTING, finding.partition(".")[2] or "routing-options",

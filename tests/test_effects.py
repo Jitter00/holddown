@@ -237,3 +237,31 @@ def test_a_new_iosxe_neighbour_is_new():
     diff = ("+ router bgp[65001] neighbor[10.0.2.9] id = 10.0.2.9\n"
             "+ router bgp[65001] neighbor[10.0.2.9] remote-as = 65009")
     assert iosxe.effects(diff) == (E(fx.SESSION_UP, "10.0.2.9"),)
+
+
+@pytest.mark.parametrize("adapter, diff", [
+    ("junos", "[edit]\n+  vlans {\n+      USERS {\n+          vlan-id 10;\n+      }\n+  }\n"),
+    ("junos", "[edit vlans USERS]\n-   vlan-id 10;\n+   vlan-id 20;\n"),
+    ("junos_netconf", "+ vlans vlan[USERS] vlan-id = 10"),
+    ("junos_netconf", "- vlans vlan[USERS] l3-interface = irb.10"),
+])
+def test_a_vlan_is_read_and_not_taken_for_an_interface(adapter, diff):
+    """It is under `vlans`, not `interfaces`: reading its effects raised an error."""
+    from holddown import adapters
+    a = adapters.get(adapter)
+    assert a.findings(diff) == ("interface.l2",)
+    assert {e.kind for e in a.effects(diff)} == {fx.UNKNOWN}
+
+
+@pytest.mark.parametrize("adapter, diff", [
+    ("junos", "[edit interfaces ge-0/0/0 unit 0 family ethernet-switching]\n"
+              "+   filter {\n+       input F;\n+   }\n"),
+    ("junos", "[edit vlans USERS]\n+   forwarding-options {\n+       filter {\n"
+              "+           input F;\n+       }\n+   }\n"),
+    ("junos_netconf", "+ interfaces interface[ge-0/0/0] unit[0] family ethernet-switching "
+                      "filter input = F"),
+    ("junos_netconf", "+ vlans vlan[USERS] forwarding-options filter input = F"),
+])
+def test_a_filter_on_a_vlan_is_a_lockout(adapter, diff):
+    from holddown import adapters
+    assert adapters.get(adapter).findings(diff) == ("lockout.filter",)
