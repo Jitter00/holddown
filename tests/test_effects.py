@@ -240,7 +240,6 @@ def test_a_new_iosxe_neighbour_is_new():
 
 
 @pytest.mark.parametrize("adapter, diff", [
-    ("junos", "[edit]\n+  vlans {\n+      USERS {\n+          vlan-id 10;\n+      }\n+  }\n"),
     ("junos", "[edit vlans USERS]\n-   vlan-id 10;\n+   vlan-id 20;\n"),
     ("junos_netconf", "+ vlans vlan[USERS] vlan-id = 10"),
     ("junos_netconf", "- vlans vlan[USERS] l3-interface = irb.10"),
@@ -249,7 +248,7 @@ def test_a_vlan_is_read_and_not_taken_for_an_interface(adapter, diff):
     """It is under `vlans`, not `interfaces`: reading its effects raised an error."""
     from holddown import adapters
     a = adapters.get(adapter)
-    assert a.findings(diff) == ("interface.l2",)
+    assert a.findings(diff) == ("interface.l2.vlan.change",)
     assert {e.kind for e in a.effects(diff)} == {fx.UNKNOWN}
 
 

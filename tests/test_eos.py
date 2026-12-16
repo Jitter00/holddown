@@ -86,7 +86,7 @@ def planned(router, text, diff):
     ("+ routing-policy defined-sets prefix-sets prefix-set[PS] name = PS", ("routing.policy",)),
     ("+ network-instances network-instance[default] protocols protocol[oc-pol-types:STATIC,STATIC] static-routes static[10.9.0.0/16] prefix = 10.9.0.0/16", ("routing.static",)),
     ("+ network-instances network-instance[default] protocols protocol[oc-pol-types:OSPF,1] name = 1", ("routing",)),
-    ("+ network-instances network-instance[default] vlans vlan[10] vlan-id = 10", ("interface.l2",)),
+    ("+ network-instances network-instance[default] vlans vlan[10] vlan-id = 10", ("interface.l2.vlan.add",)),
     ("+ interfaces interface[Loopback5] name = Loopback5", ("other",)),
     ("+ systemx = 1", ("other",)),
     (BGP_DIFF + "\n" + DESC_DIFF, ("bgp", "description")),

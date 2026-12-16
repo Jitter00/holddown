@@ -15,6 +15,7 @@ from . import (
     ospf_adjacencies,
     ospf_neighbors,
     received_prefixes,
+    vlan,
 )
 from .ios import KEYWORDS
 
@@ -46,7 +47,8 @@ FINDING_RULES = [
                          (*_IF, "subinterfaces", "subinterface", "config", "enabled",
                           iosxe.END))),
     ("interface.address", ((*_IF, "subinterfaces", "subinterface",
-                            frozenset(("ipv4", "ipv6")), "addresses"),)),
+                            frozenset(("ipv4", "ipv6")), "addresses"),
+                           (*_IF, "routed-vlan", frozenset(("ipv4", "ipv6")), "addresses"))),
     ("interface.l2", (
         (*_IF, "aggregation"),
         (*_IF, "ethernet", "switched-vlan"),
@@ -87,10 +89,42 @@ def _mgmt(names):
     return management
 
 
+def _vlans(sign, steps, value, changes):
+    names = [name for name, _ in steps]
+    added = sign == "+"
+    if names[:3] == [*_INSTANCE, "vlans"]:
+        at, below = steps[:4], names[4:]
+        return (added and changes.new(at, "vlan-id") and below in (
+                    ["vlan-id"], ["config", "vlan-id"], ["config", "name"]),
+                vlan.members((at[3][1] if len(at) > 3 else None)
+                             or (value if below[-1:] == ["vlan-id"] else "")))
+    if names[:2] != list(_IF) or len(steps) < 3 or steps[1][1] is None:
+        return None
+    svi, below = vlan.SVI.match(steps[1][1]), names[2:]
+    if svi and below in (["name"], ["config", "name"], ["config", "type"]):
+        return added and changes.new(steps[:2], "name"), {int(svi[1])}
+    if below == ["routed-vlan", "config", "vlan"]:
+        return added and changes.new(steps[:2], "name"), vlan.members(value)
+    if below[:2] == ["subinterfaces", "subinterface"]:
+        if steps[3][1] == "0":          # the port itself
+            return None
+        if below[2:] in (["index"], ["config", "index"]) or below[2:3] == ["vlan"]:
+            return (added and changes.new(steps[:4], "index"),
+                    vlan.members(value) if below[-1] == "vlan-id" else set())
+    if below[:2] == ["ethernet", "switched-vlan"] and below[-1] != "interface-mode":
+        return (below[-1] == "trunk-vlans" and changes.grown(steps),
+                vlan.members(value))
+    return None
+
+
+def _judge(diff, mgmt):
+    return iosxe.judge(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())), (), _vlans, mgmt)
+
+
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the switch's
     management interfaces; without it, every Management port."""
-    return iosxe.classify(diff, FINDING_RULES, _mgmt(tuple(mgmt or ())))
+    return iosxe.found_in(_judge(diff, mgmt))
 
 
 _BGP = (*_INSTANCE, "protocols", "protocol", "bgp")
@@ -190,7 +224,7 @@ def _place(sign, steps, value, finding):
 def effects(diff, mgmt=None):
     """What each line of the upstream's change list does to the network
     (holddown.effects), once each."""
-    return iosxe.path_effects(diff, lambda line: findings(line, mgmt), _place)
+    return iosxe.path_effects(_judge(diff, mgmt), _place)
 
 
 def bgp_states(text):

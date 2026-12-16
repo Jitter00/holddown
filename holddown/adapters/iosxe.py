@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
-from . import ADDRESS, Platform, Server, carries, expectations, group_members, ios
+from . import ADDRESS, Platform, Server, carries, expectations, group_members, ios, vlan
 from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
 NATIVE = "{http://cisco.com/ns/yang/Cisco-IOS-XE-native}native"
@@ -85,6 +85,7 @@ FINDING_RULES = [
     )),
     ("lockout.filter", (
         (_any_of("access-list control-plane policy class-map policy-map"),),
+        ("vlan", _any_of("access-map filter")),
         ("ip", "access-list"),
         ("ipv6", "access-list"),
         (*_IFX, "ip", "access-group"),
@@ -161,52 +162,80 @@ def by_value(names, value, value_rules):
     return None
 
 
-def classify(diff, rules, management, value_rules=()):
-    """Findings for a change list of `+ path` and `- path` lines: lockout for anything on a
-    management interface, else by the first value rule, else by the first rule that
-    matches the path."""
-    found = set()
-    for line in diff.splitlines():
-        if not line.strip():
-            continue
-        parsed = parse_line(line)
+def judge(diff, rules, management, value_rules=(), vlans=None, mgmt=()):
+    """(line, parsed, finding) for each line of a change list of `+ path` and `- path`
+    lines: lockout for anything on a management interface, else by the first value rule,
+    else by the first rule that matches the path. `vlans` takes (sign, steps, value,
+    vlan.Changes) and says of a line that is about a VLAN whether it adds one, and which:
+    (added, VLANs), or None. A VLAN with one of the `mgmt` interfaces in it is a lockout."""
+    lines = [(line, parse_line(line)) for line in diff.splitlines() if line.strip()]
+    changes = vlan.Changes(parsed for _, parsed in lines if parsed)
+    for line, parsed in lines:
         if parsed is None:
-            found.add("other")          # a line this parser does not know is never ignored
+            yield line, None, "other"   # a line this parser does not know is never ignored
             continue
-        steps = parsed[1]
+        sign, steps, value = parsed
         names = tuple(name for name, _ in steps)
         if management(steps):
-            found.add("lockout.mgmt")
+            yield line, parsed, "lockout.mgmt"
             continue
-        special = by_value(names, parsed[2], value_rules)
-        if special:
-            found.add(special)
-            continue
-        found.add(next((finding for finding, paths in rules
-                        if any(matches(names, rule) for rule in paths)), "other"))
-    return tuple(sorted(found))
+        finding = by_value(names, value, value_rules) or next(
+            (finding for finding, paths in rules
+             if any(matches(names, rule) for rule in paths)), "other")
+        about = vlans(sign, steps, value, changes) if vlans and finding in (
+            "interface.l2", "other") else None
+        if about:
+            finding = ("lockout.mgmt" if vlan.on_management(about[1], mgmt)
+                       else vlan.judged(about[0]))
+        yield line, parsed, finding
+
+
+def found_in(judgements):
+    return tuple(sorted({finding for _, _, finding in judgements}))
+
+
+def _vlans(sign, steps, value, changes):
+    names = [name for name, _ in steps]
+    added = sign == "+"
+    if names[:2] == ["vlan", "vlan-list"]:
+        at = steps[:2]
+        return (added and changes.new(at, "id") and names[2:] in (["id"], ["name"]),
+                vlan.members(at[1][1] or (value if names[2:] == ["id"] else "")))
+    if names[0] != "interface" or len(steps) < 3 or steps[1][1] is None:
+        return None
+    (kind, key), below = steps[1], names[2:]
+    if below == ["name"]:
+        svi = kind in ("Vlan", "BDI")
+        return (added and changes.new(steps[:2], "name"),
+                {int(key)} if svi and key.isdigit() else set()) if (
+            svi or "." in key) else None
+    if below[0] == "encapsulation" and "dot1Q" in below:
+        return (added and changes.new(steps[:2], "name") and "native" not in below,
+                vlan.members(value) if below[-1] == "vlan-id" else set())
+    if below[0] in ("switchport", "switchport-config") and "vlan" in below:
+        return "allowed" in below and changes.grown(steps), vlan.members(value)
+    return None
+
+
+def _judge(diff, mgmt):
+    return judge(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT), VALUE_RULES, _vlans, mgmt)
 
 
 def findings(diff, mgmt=None):
     """Classify every line of the upstream's change list. `mgmt` names the router's
     management interfaces; without it, the lab's."""
-    return classify(diff, FINDING_RULES, _mgmt(mgmt or DEFAULT_MGMT), VALUE_RULES)
+    return found_in(_judge(diff, mgmt))
 
 
-def path_effects(diff, classify_line, place):
-    """The effects of a change list of paths, once each. `classify_line` gives the finding
-    of one line; `place` takes (sign, steps, value, finding) and returns the line's
-    effects."""
+def path_effects(judgements, place):
+    """The effects of a change list of paths, once each, from its judge()d lines. `place`
+    takes (sign, steps, value, finding) and returns the line's effects."""
     found = []
-    for line in diff.splitlines():
-        if not line.strip():
-            continue
-        parsed = parse_line(line)
+    for line, parsed, finding in judgements:
         if parsed is None:
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
         sign, steps, value = parsed
-        finding = classify_line(line)[0]
         found += fx.placed(place(sign, steps, value, finding), sign, finding,
                            line.strip()[1:])
     return fx.settle(found)
@@ -280,7 +309,7 @@ def _place(sign, steps, value, finding):
 def effects(diff, mgmt=None):
     """What each line of the upstream's change list does to the network
     (holddown.effects), once each."""
-    return path_effects(diff, lambda line: findings(line, mgmt), _place)
+    return path_effects(_judge(diff, mgmt), _place)
 
 
 def neighbor_touches(diff, find):

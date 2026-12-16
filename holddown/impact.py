@@ -44,7 +44,7 @@ HEADLINE = {
     UNKNOWN: "Impact not determined.",
     SERVICE: "Service impacting: no redundant path.",
 }
-QUIET_NAMES = {"time": "NTP", "snmp": "SNMP", "logging": "syslog",
+QUIET_NAMES = {"vlan": "a new VLAN or tag", "time": "NTP", "snmp": "SNMP", "logging": "syslog",
                "name": "host and domain names", "discovery": "LLDP"}
 
 

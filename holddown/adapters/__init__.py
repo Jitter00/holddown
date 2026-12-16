@@ -33,12 +33,14 @@ ADAPTERS = {
 }
 NAMES = tuple(ADAPTERS)
 # Every finding a platform may give, as family or family.kind. A policy names a family to
-# take in all its kinds: `lockout` covers `lockout.aaa`. `other` is a line no rule knows.
+# take in all its kinds: `lockout` covers `lockout.aaa`, and `interface.l2` its VLANs. `other` is
+# a line no rule knows.
 FINDINGS = (
     "lockout", "lockout.mgmt", "lockout.aaa", "lockout.access", "lockout.filter",
     "lockout.automation",
     "description",
-    "interface", "interface.admin", "interface.address", "interface.l2", "interface.physical",
+    "interface", "interface.admin", "interface.address", "interface.l2", "interface.l2.vlan",
+    "interface.l2.vlan.add", "interface.l2.vlan.change", "interface.physical",
     "bgp",
     "routing", "routing.static", "routing.igp", "routing.policy", "routing.mpls",
     "routing.instance",

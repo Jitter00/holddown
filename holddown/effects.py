@@ -51,6 +51,10 @@ _OVERLOAD_WORDS = ("overload", "set-overload-bit", "overload-bit", "max-metric")
 # others changes nothing that runs; one removed stops what used it.
 ADDRESS_ADDED, ADDRESS_REMOVED = "address added", "address removed"
 
+# A VLAN, or a tagged interface, that the change makes; and any other change to one
+# (holddown.adapters.vlan).
+VLAN_ADD, VLAN_CHANGE = "interface.l2.vlan.add", "interface.l2.vlan.change"
+
 # Findings whose statements change nothing that forwards traffic.
 QUIET = ("description", "system.time", "system.logging", "system.name", "system.snmp",
          "system.discovery")
@@ -328,6 +332,8 @@ def of_finding(sign, finding, *, role=SETTING, interface=None, neighbor=None, gr
         if finding == "lockout.filter":         # a filter can also stop transit traffic
             return [Effect(MANAGEMENT, area, finding), Effect(UNKNOWN, area)]
         return [Effect(MANAGEMENT, area, finding)]
+    if finding == VLAN_ADD and not (interface is not None and role == WHOLE):
+        return [Effect(NONE, "vlan")]
     if finding == "bgp" and (neighbor is not None or group is not None):
         if neighbor is not None:
             target, down, up, reset = neighbor, SESSION_DOWN, SESSION_UP, SESSION_RESET

@@ -41,7 +41,10 @@ FINDING_RULES = [
     # A filter on a switched interface or a VLAN is applied there as a firewall filter is on
     # a routed one.
     ("lockout.filter", (("firewall",), ("security", "zones"),
-                        (*_IF, "unit", "family", "ethernet-switching", "filter"),
+                        (*_IF, "unit", "family", frozenset(("ethernet-switching", "bridge")),
+                         "filter"),
+                        ("bridge-domains", "domain", "filter"),
+                        ("bridge-domains", "domain", "forwarding-options", "filter"),
                         ("vlans", "vlan", "filter"),
                         ("vlans", "vlan", "forwarding-options", "filter"))),
     ("lockout.automation", (("event-options",), ("system", "scripts"))),
@@ -91,9 +94,15 @@ def _in_place(steps):
     return steps[1:] if steps and steps[0][0] == "groups" else steps
 
 
-def findings(diff, mgmt=None):
-    """Classify every line of the upstream's change list. `mgmt` names further management
-    interfaces, besides fxp0 and the loopback."""
+def _vlan_statement(sign, steps, value):
+    """A line as junos.Vlans reads one: as _statement() gives it, with the value."""
+    inactive = steps[-1][0] == "inactive"
+    sign, text, block = _statement(sign, _in_place(steps))
+    return sign, text if block or value is None else f"{text} {value}", block and not inactive
+
+
+def _judge(diff, mgmt):
+    """(line, parsed, finding) for each line, as iosxe.judge()."""
     names = {*DEFAULT_MGMT, *(mgmt or ())}
 
     def management(steps):
@@ -112,26 +121,36 @@ def findings(diff, mgmt=None):
         unit = steps[2][1] if len(steps) > 2 and steps[2][0] == "unit" else None
         return carries(names, key if unit is None else f"{key}.{unit}")
 
-    found = set()
-    for line in diff.splitlines():
-        if not line.strip():
-            continue
-        parsed = parse_line(line)
+    lines = [(line, parse_line(line)) for line in diff.splitlines() if line.strip()]
+    read = [_vlan_statement(*parsed) for _, parsed in lines if parsed]
+    vlans = junos.Vlans(read, mgmt, groups=any(
+        parsed and parsed[1][0][0] == "groups" for _, parsed in lines))
+    for line, parsed in lines:
         if parsed is None:
-            found.add("other")          # a line this parser does not know is never ignored
+            yield line, None, "other"   # a line this parser does not know is never ignored
             continue
-        steps = _in_place(parsed[1])
         if management(parsed[1]):
-            found.add("lockout.mgmt")
+            yield line, parsed, "lockout.mgmt"
             continue
-        path = tuple(name for name, _ in steps)
-        special = iosxe.by_value(path, parsed[2], VALUE_RULES)
-        if special:
-            found.add(special)
-            continue
-        found.add(next((finding for finding, rules in FINDING_RULES
-                        if any(matches(path, rule) for rule in rules)), "other"))
-    return tuple(sorted(found))
+        path = tuple(name for name, _ in _in_place(parsed[1]))
+        finding = iosxe.by_value(path, parsed[2], VALUE_RULES) or next(
+            (finding for finding, rules in FINDING_RULES
+             if any(matches(path, rule) for rule in rules)), "other")
+        sign, text, _ = _vlan_statement(*parsed)
+        if path[-1] == "inactive" and vlans.about(sign, text):
+            # Switched off or on: what is in it is not shown.
+            finding = fx.VLAN_CHANGE
+        yield line, parsed, vlans.judge(sign, text, finding)
+
+
+def findings(diff, mgmt=None):
+    """Classify every line of the upstream's change list. `mgmt` names further management
+    interfaces, besides fxp0 and the loopback."""
+    return iosxe.found_in(_judge(diff, mgmt))
+
+
+# The list entries a Junos statement does not name: `vlans USERS`, not `vlans vlan USERS`.
+_ENTRIES = (("interfaces", "interface"), ("vlans", "vlan"), ("bridge-domains", "domain"))
 
 
 def _statement(sign, steps):
@@ -147,7 +166,7 @@ def _statement(sign, steps):
         steps, block = steps[:-1], True
     words = []
     for at, (name, key) in enumerate(steps):
-        if not (at == 1 and steps[0][0] == "interfaces" and name == "interface"):
+        if not (at == 1 and (steps[0][0], name) in _ENTRIES):
             words.append(name)
         if key is not None:
             words.append(key)
@@ -162,15 +181,11 @@ def effects(diff, mgmt=None):
     """What each line of the upstream's change list does to the network
     (holddown.effects), once each, read as the junos adapter reads a statement."""
     found = []
-    for line in diff.splitlines():
-        if not line.strip():
-            continue
-        parsed = parse_line(line)
+    for _, parsed, finding in _judge(diff, mgmt):
         if parsed is None:
             found.append(fx.Effect(fx.UNKNOWN, "unparsed line"))
             continue
         sign, statement, block = _statement(parsed[0], _in_place(parsed[1]))
-        finding = findings(line, mgmt)[0]
         # Nothing follows a block here: one that is not a session, group or interface as a
         # whole is judged as a statement.
         found += (junos.statement_effects(sign, statement, block, finding)
