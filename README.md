@@ -2,12 +2,6 @@
 
 A change firewall between AI agents and network devices.
 
-In this demo on a lab network, an agent finds packet loss on a transit link and asks to take
-the link out of service. The change is approved in Slack, committed with a rollback timer,
-checked and confirmed (the packet loss was injected, and slow parts are sped up):
-
-https://github.com/user-attachments/assets/7559e4ab-f160-4ad4-9069-8ccf4feb65ac
-
 To use it with your own routers, go to [Install](#install). To see it work in a few minutes
 first, with no vendor account, go to [Try it in a lab](#try-it-in-a-lab).
 
