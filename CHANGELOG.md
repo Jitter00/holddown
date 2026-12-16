@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.48.0](https://github.com/Jitter00/holddown/compare/v0.47.1...v0.48.0) (2026-12-16)
+
+
+### Features
+
+* VLAN changes are their own findings, and one that only adds can be allowlisted ([#120](https://github.com/Jitter00/holddown/issues/120)) ([8d467a1](https://github.com/Jitter00/holddown/commit/8d467a18d1bd252205afaefffcd9a4fc4556664d))
+
 ## [0.47.1](https://github.com/Jitter00/holddown/compare/v0.47.0...v0.47.1) (2026-12-16)
 
 
