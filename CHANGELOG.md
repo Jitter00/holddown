@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.49.0](https://github.com/Jitter00/holddown/compare/v0.48.0...v0.49.0) (2026-12-17)
+
+
+### Features
+
+* the CLI shows a request with the same fields as Slack, and when it lapses ([#127](https://github.com/Jitter00/holddown/issues/127)) ([bb65202](https://github.com/Jitter00/holddown/commit/bb652020ac959c285cdf89edec8fb1465c5d1e17))
+
 ## [0.48.0](https://github.com/Jitter00/holddown/compare/v0.47.1...v0.48.0) (2026-12-16)
 
 
