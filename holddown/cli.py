@@ -252,48 +252,6 @@ def _disconnected(record):
     return False
 
 
-def _touched(diff, most=20):
-    """The parts of the configuration a Junos-style diff changes: the `[edit ...]` path of
-    each hunk with the statements changed right under it (`system ntp`, `snmp` for a block
-    added at the root), under the router's name where the diff is a change set's. A block
-    keeps its name (`neighbor 10.0.2.2`); a statement shows its keyword and not its value
-    (`description`). The diff is the redacted one, so no secret is shown here. Nothing for
-    a diff of another form."""
-    found, router, path, top = [], "", None, None
-
-    def note(where):
-        where = router + where
-        if where not in found:
-            found.append(where)
-
-    def close():
-        if path is not None and top is None:
-            note(path or "the configuration root")     # a hunk with nothing marked
-
-    for line in diff.splitlines():
-        bare = line.strip()
-        if bare.startswith("== ") and bare.endswith(" =="):
-            close()
-            router, path = bare.strip("= ").split(". ", 1)[-1] + ": ", None
-        elif bare.startswith("[edit") and bare.endswith("]"):
-            close()
-            path, top = bare[5:-1].strip(), None
-        elif path is not None and bare[:1] in "+-!" and len(bare) > 1:
-            text = line.lstrip()[1:]
-            depth = len(text) - len(text.lstrip())
-            words = [w for w in text.split() if w not in ("inactive:", "active:")]
-            if not words or words[0] in ("}", "{") or words[0].startswith("#"):
-                continue
-            if top is None or depth < top:
-                top = depth
-            if depth == top:
-                block = "{" in words
-                name = words[:words.index("{")] if block else words[:1]
-                note(" ".join(filter(None, (path, *(w.rstrip(";") for w in name)))))
-    close()
-    return found[:most] + ([f"and {len(found) - most} more"] if len(found) > most else [])
-
-
 def _env(label):
     """A router's environment as shown after its name: nothing for production, the default."""
     return "" if label == "production" else f" ({label})"
@@ -301,23 +259,22 @@ def _env(label):
 
 def fields(record):
     """What `holddown show` says about an approval record: ([(label, first line, further
-    lines)], the heading of the diff, the diff). Slack shows the labels in bold."""
+    lines)], the heading of the diff, the diff). The Slack message shows these same fields.
+    The change's hash is left out, since the request id names it, and so is the status,
+    which the title says."""
     fields = []
 
     def field(label, value="", more=()):
         fields.append((label, value, list(more)))
 
-    age = int(time.time() - record.get("requested_at", time.time()))
-    field("Request", f"{_rid(record)}   status: {record['status']}   requested {age}s ago")
+    field("Request", _rid(record))
     members = record.get("change_set")
     if members:
-        field("Change set", f"{record['hash'][:8]}: {len(members)} routers, confirmed all "
-              f"or none",
+        field("Change set", f"{len(members)} routers, confirmed all or none",
               [f"{index}. {member['router']}{_env(member['label'])}: "
                f"{', '.join(member['findings']) or 'no change found'}"
                for index, member in enumerate(members, 1)])
     else:
-        field("Change", record["hash"][:8])
         field("Router", f"{record['router']}{_env(record['label'])}")
         field("Category", ", ".join(record["findings"]))
     request = record.get("change") or {}
@@ -353,9 +310,6 @@ def fields(record):
         field("Holddown impact analysis", im.HEADLINE.get(analysis.get("verdict"), ""), does)
         if now:
             field("The network at the dry run", "", now)
-    touched = _touched(record.get("diff", ""))
-    if touched:
-        field("Configuration touched", "", touched)
     # Evidence is not shown: Holddown has read it and refused the dry run if it was not
     # there, and it stays in the request's record and in what is signed.
     if record.get("validator"):
@@ -375,10 +329,21 @@ def fields(record):
     return fields, heading, record["diff"]
 
 
-def _describe(record):
+def _lapse(record, ttl):
+    """When a pending request lapses, or lapsed, in local time; the date only if not today."""
+    at = time.localtime(record.get("requested_at", 0) + ttl)
+    today = at[:3] == time.localtime()[:3]
+    when = time.strftime("%H:%M" if today else "%Y-%m-%d %H:%M", at)
+    if _unusable(record, ttl):
+        return f"Lapsed at {when} without an answer: the agent has to ask again."
+    return f"Lapses at {when}."
+
+
+def _describe(record, ttl=None):
     """Print an approval record the way the Slack message lays it out: the title and who
     asked, each field with its label in bold (in a terminal), what belongs to a field set
-    off with a bar, then the diff."""
+    off with a bar, then the diff and, given the policy's `ttl`, when a pending request
+    lapses."""
     from . import notify
     found, heading, diff = fields(record)
     plain = not sys.stdout.isatty()
@@ -391,8 +356,14 @@ def _describe(record):
     def bold(text):
         return text if plain else f"\033[1m{text}\033[0m"
 
-    print(bold(notify.WAITING if record["status"] == "pending" else
-               f"Holddown: request {_rid(record)} is {record['status']}"))
+    pending = record["status"] == "pending"
+    if pending and ttl is not None and _unusable(record, ttl):
+        title = f"Holddown: request {_rid(record)} has lapsed"
+    elif pending:
+        title = notify.WAITING
+    else:
+        title = f"Holddown: request {_rid(record)} is {record['status']}"
+    print(bold(title))
     if record.get("requester"):
         print(f"asked by {record['requester']}'s agent")
     print()
@@ -402,6 +373,8 @@ def _describe(record):
             print(f"  {bar} {line}")
     print(bold(f"{heading}:") + "\n")
     print("    " + diff.replace("\n", "\n    ") + "\n")
+    if pending and ttl is not None:
+        print(_lapse(record, ttl) + "\n")
 
 
 def described(record):
@@ -454,7 +427,7 @@ def cmd_pending(_):
     if not waiting:
         print("nothing waiting for approval")
     for record in waiting:
-        _describe(record)
+        _describe(record, ttl)
     if len(pending) > len(waiting):
         print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed)")
     for router, commit in st.list_pending():
@@ -472,7 +445,7 @@ def cmd_pending(_):
 
 
 def cmd_show(args):
-    _describe(_find(args.hash))
+    _describe(_find(args.hash), pol.load().approval_ttl)
 
 
 def _resolve(args, status):
@@ -491,7 +464,7 @@ def _resolve(args, status):
     if alone and not (policy.four_eyes and policy.break_glass):
         sys.exit("left pending: --alone is for a policy with four_eyes and break_glass; "
                  "this one does not have both.")
-    _describe(record)
+    _describe(record, policy.approval_ttl)
     if alone:
         print(f"You are approving this alone, with no second person. Your reason goes to "
               f"the audit log:\n\n    {alone}\n")

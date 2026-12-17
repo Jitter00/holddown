@@ -137,7 +137,6 @@ def test_the_approver_signs_the_analysis_and_sees_it():
     labels = {label: (value, more) for label, value, more in cli.fields(record)[0]}
     assert labels["Holddown impact analysis"] == (im.HEADLINE[im.SERVICE],
                                                  analysis["lines"])
-    assert "Configuration touched" in labels
 
 
 def test_both_ends_of_one_session_are_said_once():

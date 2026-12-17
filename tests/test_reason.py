@@ -478,8 +478,6 @@ def test_the_agent_is_told_of_the_sources_it_can_cite(monitoring):
 
 SUMMARY = "Takes the eBGP session to 10.0.2.2 out of service; routes stay on the first link."
 AFFECTED = ["xe2: its session to xe1 goes down", "traffic to 10.255.0.2: moves to Gi1"]
-JUNOS_DIFF = ("[edit protocols bgp group EBGP]\n!      inactive: neighbor 10.0.2.2 { ... }\n"
-              "[edit interfaces ge-0/0/2]\n+   description lossy;\n")
 
 
 def test_the_approver_reads_a_summary_and_what_is_affected_above_the_diff(
@@ -564,22 +562,6 @@ def test_a_policy_can_take_a_reason_only_with_a_summary_and_a_set_carries_it(tmp
     assert other != made.hash                       # the set is that summary's
 
 
-def test_holddown_lists_the_parts_of_the_configuration_a_junos_diff_touches():
-    from holddown import cli
-    touched = ["protocols bgp group EBGP neighbor 10.0.2.2", "interfaces ge-0/0/2 description"]
-    assert cli._touched(JUNOS_DIFF) == touched
-    assert cli._touched(f"== 1. vsrx1 ==\n{JUNOS_DIFF}\n== 2. vsrx2 ==\n[edit]\n+ x;\n") == [
-        *(f"vsrx1: {where}" for where in touched), "vsrx2: x"]
-    # A block added at the root is named, not "the top level"; a value is left out.
-    assert cli._touched("[edit]\n+  snmp {\n+      location lab;\n+  }") == ["snmp"]
-    assert cli._touched("[edit system]\n+   ntp {\n+       server 192.0.2.1;\n+   }") == [
-        "system ntp"]
-    assert cli._touched("[edit system]\n!  inactive: services {\n!      ssh;\n!  }") == [
-        "system services"]
-    assert cli._touched("[edit system]\n+  host-name lab1;") == ["system host-name"]
-    assert cli._touched(ADDRESS) == []
-
-
 def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
     """The title Slack shows, who asked, and a field's own lines behind a bar; labels are
     bold in a terminal only, so what is piped or sent in a notice stays plain text."""
@@ -591,7 +573,8 @@ def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
               "label": "production", "findings": ["bgp"], "diff": "+ x", "requester": "alice",
               "reason": "the session flaps", "requested_at": 0, "proxy_pid": 0}
     shown = cli.described(record)
-    assert shown.startswith(f"{notify.WAITING}\nasked by alice's agent\n\nRequest: ab12cd34")
+    assert shown.startswith(f"{notify.WAITING}\nasked by alice's agent\n\n"
+                            "Request: ab12cd34\nRouter: r1\nCategory: bgp\n")
     assert "Agent reason:\n  │ the session flaps\n" in shown
     assert "\033[" not in shown and shown.endswith("Dry-run diff on r1:\n\n    + x\n\n")
     assert cli.described({**record, "status": "approved"}).startswith(
@@ -605,3 +588,31 @@ def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
     cli._describe(record)
     assert out.getvalue().startswith(f"\033[1m{notify.WAITING}\033[0m\n")
     assert "\033[1mCategory:\033[0m bgp\n" in out.getvalue()
+
+
+def test_show_says_when_a_request_lapses(signed, monkeypatch, capsys):
+    import re
+    import time
+    from types import SimpleNamespace
+
+    from holddown import cli
+    policy, _ = signed
+    monkeypatch.setattr(cli.pol, "load", lambda *_: policy)
+    record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1",
+              "label": "production", "findings": ["bgp"], "diff": "+ x",
+              "requested_at": time.time()}
+
+    def show(**changed):
+        st.write_approval("ab12cd34", {**record, **changed})
+        cli.cmd_show(SimpleNamespace(hash="ab12cd34"))
+        return capsys.readouterr().out
+
+    shown = show()
+    assert shown.startswith(notify.WAITING) and re.search(r"\nLapses at .*\d\d:\d\d\.\n", shown)
+    cli.cmd_pending(None)
+    assert "Lapses at" in capsys.readouterr().out
+    # Too old to approve: not said to be waiting, and the day is given.
+    old = show(requested_at=time.time() - 3 * 86400)
+    assert old.startswith("Holddown: request ab12cd34 has lapsed\n")
+    assert re.search(r"\nLapsed at \d{4}-\d\d-\d\d \d\d:\d\d without an answer", old)
+    assert "apse" not in show(status="approved")     # answered: nothing left to lapse
