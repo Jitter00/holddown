@@ -14,6 +14,25 @@ Holddown is a network-focused MCP proxy that sits between the agent and that ser
 to every call. The rules are code, not a prompt, so they hold whichever agent or model is
 connected.
 
+```
+Without:  AI agent ──────────────► MCP server ──► network devices
+
+With:     AI agent ──► Holddown ──► MCP server ──► network devices
+                          │
+                          ├─ no direct access: only the Holddown machine (a bastion) has the logins and can reach the devices
+                          ├─ dry run first, on the device's own diff
+                          ├─ impact analysis: what goes down, is there another path
+                          ├─ lockout protection: changes that could cut management access are refused
+                          ├─ human approval, in a terminal or in Slack
+                          ├─ rollback timer: the change is undone unless it is confirmed
+                          ├─ network checks before the confirm: BGP, and OSPF, routes, pings and more if set
+                          └─ secrets redacted, every decision logged
+```
+
+The agent can be any MCP client, such as Claude Code, NetClaw or Hermes. It has been run with
+Claude Code and with NetClaw on OpenClaw; Hermes has not been tried yet. Taking away its direct
+access needs Holddown on a separate machine: see [Deployment](#deployment).
+
 On a router labelled production, a change goes through like this:
 
 1. **Dry run.** The agent must first dry-run the exact change. Holddown classifies the diff
