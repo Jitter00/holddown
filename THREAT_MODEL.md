@@ -245,8 +245,8 @@ production, an unknown tool is refused.
 - **Allowlisted changes need nobody.** By default that is interface descriptions. The text
   is the agent's, on a production router, with no approval; it can carry misleading text or
   instructions aimed at the next person or tool that reads it.
-- **The check before a confirm covers BGP sessions and nothing else.** The agent's own
-  look is nominal: any `show` command satisfies it. Since 2026-12-01 the proxy also reads
+- **The check before a confirm covers BGP sessions, and more only where it is set.** The
+  agent's own look is nominal: any `show` command satisfies it. Since 2026-12-01 the proxy also reads
   the BGP sessions itself, before the commit and before the confirm, and refuses the
   confirm (`state-not-reached`) until a neighbour the change shuts down or removes is
   down, any other neighbour the change touches is Established, and no other session that
@@ -255,9 +255,13 @@ production, an unknown tool is refused.
   rolls back. Not covered: a group or the whole of BGP shut down or removed (then lost
   sessions are not held against the change), neighbours in a VRF that the topology does
   not give the router (SR Linux reads every network instance), address families other
-  than the one the summary command shows, and every other protocol. An interface,
-  OSPF or static route change is confirmed on the agent's look alone, unless it costs a
-  BGP session.
+  than the one the summary command shows. Interfaces, OSPF neighbours, routing tables,
+  pings and prefixes are checked when the policy's `checks` name them, and OSPF neighbours
+  that have to be Full, new interface errors and traffic levels when a change file does
+  (see [What a change is held to](docs/enforcement.md#what-a-change-is-held-to-standing-checks-and-change-files)).
+  With none of these set, an interface, OSPF or static route change is confirmed on the
+  agent's look alone, unless it costs a BGP session. Protocols with no check of their own,
+  such as IS-IS, BFD and LDP, are seen only through what they cost the others.
 
 **Redaction is a list of patterns.** `holddown/redact.py` knows the forms of a secret in
 the configurations of the six platforms, as text, set commands, XML and JSON, and two show
