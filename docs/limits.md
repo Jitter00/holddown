@@ -22,9 +22,14 @@ or Arista.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout is long (management interfaces, logins, management servers,
   every packet filter, VRFs) but is not every way to lose management access: a route towards
-  the management network only needs approval. Before a confirm the proxy checks the BGP sessions
-  and nothing else; for any other kind of change, any `show` command by the agent satisfies
-  the check.
+  the management network only needs approval.
+- **Only BGP is checked unless you ask for more.** Before a confirm the proxy reads the BGP
+  sessions by itself. Interfaces, OSPF neighbours, routing tables, pings and prefixes are
+  checked when the policy's `checks` name them; OSPF neighbours that have to be Full, new
+  interface errors and traffic levels only when a change file does (see
+  [What a change is held to](enforcement.md#what-a-change-is-held-to-standing-checks-and-change-files)).
+  With none of these set, any `show` command by the agent is enough to confirm a change that
+  does not cost a BGP session.
 - **Redaction knows the secrets it has a pattern for.** A secret in a statement or a show
   command that `holddown/redact.py` does not know reaches the agent; addresses, names and
   topology always do. Now and then it replaces a word that is not a secret: the word after
