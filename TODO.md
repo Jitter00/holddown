@@ -275,7 +275,6 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       went around the proxy.
 - [ ] Guidance for the engineer's own access to the bastion: a hardware-backed or second-factor
       login, no TCP forwarding, no personal device keys stored there.
-- [ ] An example device-side filter that accepts management only from the bastion.
 
 ## More vendors and servers
 
