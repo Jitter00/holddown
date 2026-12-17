@@ -33,6 +33,8 @@ The agent's skills and tools stay as they are: no NetClaw or OpenClaw file is ch
 
 ## Set it up
 
+NetClaw newer than 2.1.11 has a script for this, `scripts/holddown-enable.sh`, and a `holddown` skill for the agent: see [NetClaw's guide](https://github.com/automateyournetwork/netclaw/blob/main/docs/HOLDDOWN.md). It changes the same entry as step 5, or the bastion's step 3, and puts the original back on `disable`. The steps below do it by hand, for an older NetClaw or for OpenClaw without NetClaw.
+
 1. **Install Holddown** on the machine NetClaw runs on:
 
        uv tool install holddown

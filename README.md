@@ -29,6 +29,11 @@ With:     AI agent ──► Holddown ──► MCP server ──► network dev
                           └─ secrets redacted, every decision logged
 ```
 
+**Integrated into [NetClaw](https://github.com/automateyournetwork/netclaw):** NetClaw ships the
+`holddown` skill and `scripts/holddown-enable.sh`, which puts Holddown in front of its Junos
+server, on one machine or on a bastion, and checks that Holddown is what answers and that no tool
+can approve ([NetClaw's guide](https://github.com/automateyournetwork/netclaw/blob/main/docs/HOLDDOWN.md)).
+
 The agent can be any MCP client, such as Claude Code, NetClaw or Hermes. It has been run with
 Claude Code and with NetClaw on OpenClaw; Hermes has not been tried yet. Taking away its direct
 access needs Holddown on a separate machine: see [Deployment](#deployment).
