@@ -365,6 +365,8 @@ The agent took the refusals as steps to follow, with no change to its skills.
 
 **Cisco, through pyATS.** NetClaw reaches Cisco routers through pyATS\_MCP, which has no dry run, no rollback the router holds and no confirm. Through Holddown that server is read-only: show commands pass under the command rules, and the configure tools are not listed. In the run with NetClaw the agent, finding no configure tool, tried pyATS from its own shell. It failed only because the testbed file it found did not have the router in it, which is the case for the bastion deployment.
 
+**On a bastion.** On 2026-12-17 NetClaw 2.1.11 was run against Holddown 0.48.0 on a bastion, with the router logins off NetClaw's machine and a filter on the routers. It worked with the same one entry changed, and neither the agent nor attempts by hand reached a router except through the proxy ([netclaw.md](netclaw.md#on-a-bastion)).
+
 **Planned and not built.** The plan had a deeper integration: Holddown registered as an OpenClaw trusted tool policy, its audit log forwarded to GAIT, NetClaw's lab flags mapped to the policy, a note in the agent's instructions, and NetClaw's own gate modules replaced by calls to Holddown. None of that was built; `TODO.md` lists it under "From the first design, not built". The proxy needed none of it to hold the agent to the rules.
 
 **Not run:** NetClaw on the Hermes runtime, its multi-user mode, a Junos newer than 20.4, and an installer run that adds or removes the Junos component. On Junos 20.4 the server needs the patch in `patches/` until junos-mcp-server PR #40 is merged.

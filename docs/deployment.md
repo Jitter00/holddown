@@ -143,6 +143,30 @@ names, and exits with an error when a change was not rolled back, so that
    `journalctl -u holddown-slack` shows what the service does. The unit restarts it on
    failure and gives it no write access outside `/var/lib/holddown`.
 
+## Management from the bastion only
+
+The agent's machine should have no route to the routers' management ports. Where the network
+cannot see to that, or as a second layer, the routers can. On Junos, with `192.0.2.10` as the
+bastion and `192.0.2.20` as a machine people manage the routers from:
+
+    set policy-options prefix-list HOLDDOWN-MGMT 192.0.2.10/32
+    set policy-options prefix-list HOLDDOWN-MGMT 192.0.2.20/32
+    set firewall family inet filter PROTECT-MGMT term allowed from source-prefix-list HOLDDOWN-MGMT
+    set firewall family inet filter PROTECT-MGMT term allowed then accept
+    set firewall family inet filter PROTECT-MGMT term block-mgmt from protocol tcp
+    set firewall family inet filter PROTECT-MGMT term block-mgmt from destination-port [ 22 23 80 443 830 3221 3222 ]
+    set firewall family inet filter PROTECT-MGMT term block-mgmt then count blocked-mgmt
+    set firewall family inet filter PROTECT-MGMT term block-mgmt then discard
+    set firewall family inet filter PROTECT-MGMT term rest then accept
+    set interfaces lo0 unit 0 family inet filter input PROTECT-MGMT
+
+On `lo0` it covered the management port as well on vSRX 20.4R3.8, where it was run on
+2026-12-17 ([NetClaw on a bastion](netclaw.md#on-a-bastion)). Commit it with `commit
+confirmed`, and log in again from the bastion before the second commit. It is IPv4 only, and a
+router that already has a filter on `lo0` needs these terms put into that one. Holddown treats a
+filter change as a lockout, so a person makes this one. It goes by source address, which a
+machine on the bastion's own segment could take; keep the agent on another one.
+
 ## Agent machine
 
 The machine the agent runs on can be a laptop, a VM or a container. It needs an SSH client and
