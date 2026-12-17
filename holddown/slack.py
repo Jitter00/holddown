@@ -43,9 +43,6 @@ from . import state as st
 MEMBER = re.compile(r"[UW][A-Z0-9]{4,}")
 CHUNK = 2800        # characters of a description in one message: a block of text holds 3000
 CHUNKS = 8          # messages a description may take; a longer one gets no buttons
-# Fields of `holddown show` left out of the message: the change's hash (the request id names
-# it) and the configuration touched (the diff below shows it).
-SKIPPED = ("Change", "Configuration touched")
 ALONE = "holddown_alone"
 SHORTEST = 10       # characters of a reason for approving alone
 
@@ -221,12 +218,6 @@ class Desk:
         found, heading, diff = self.describe(record)
         lines = []
         for label, value, more in found:
-            if label in SKIPPED:
-                continue
-            if label == "Request":                      # pending, and just now: it is new
-                value = value.split()[0]
-            elif label == "Change set":                 # the request id is enough to name it
-                value = value.split(": ", 1)[-1]
             lines.append(f"*{escape(label)}:*" + (f" {escape(value)}" if value else ""))
             lines += [f">{escape(line)}" for line in more]
         lines.append(f"*{escape(heading)}:*")

@@ -16,9 +16,7 @@ The verdict is the worst of: **No forwarding path impact**, **Traffic may shift;
 is cut** (an IGP metric changed, or a router drained in the IGP with OSPF's overload or
 maximum metric or the IS-IS overload bit: nothing goes down, traffic may take other
 paths while the IGP converges), **Disruptive, with a redundant path** (something goes down or flaps),
-**Impact not determined**, **Service impacting: no redundant path**. Below it,
-**Configuration touched** lists the parts of the configuration the diff changes (in `holddown
-show`; the Slack message leaves it out, since the diff follows it).
+**Impact not determined**, **Service impacting: no redundant path**.
 
 How it is worked out:
 
