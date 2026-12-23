@@ -166,12 +166,8 @@ already listed further down, this names its section and the item stays there.
 - [ ] On Cisco, replace the list of refused words with a list of the show commands that are
       allowed, or ship a narrower `allow_prefixes` in the lab policies: the word list holds
       only what was found.
-- [ ] The lab servers pass a command to the router as it comes. Refuse control characters
-      there too, for anyone who runs them without Holddown in front.
 - [ ] Try to make each classifier misread a diff (a lockout that classifies as
       `description`), instead of only testing it with examples.
-- [ ] Filter control characters out of the diff `holddown approve` prints.
-- [ ] Limit how many approval requests an agent can have open.
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.
 - [ ] A route towards the management network is still `routing`. Refusing it needs the

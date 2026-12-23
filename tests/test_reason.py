@@ -616,3 +616,29 @@ def test_show_says_when_a_request_lapses(signed, monkeypatch, capsys):
     assert old.startswith("Holddown: request ab12cd34 has lapsed\n")
     assert re.search(r"\nLapsed at \d{4}-\d\d-\d\d \d\d:\d\d without an answer", old)
     assert "apse" not in show(status="approved")     # answered: nothing left to lapse
+
+
+def test_show_sends_no_control_character_to_the_terminal():
+    """A diff, or any other text of an agent or a router, can hold an escape sequence that
+    hides a line or rewrites one on the approver's screen. Each such character is printed
+    as its code, and the approver is told; what is signed is the record's own diff."""
+    from holddown import cli
+    diff = ("+ set system login user evil class super-user\x1b[1A\x1b[2K\r"
+            "+ set interfaces ge-0/0/0 description uplink\n\t+ tabbed \u202eline\x07")
+    record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1\x1b[2J",
+              "label": "production", "findings": ["bgp"], "diff": diff,
+              "requester": "alice\x08", "affected": ["one\x1b]0;title\x07"],
+              "requested_at": 0, "proxy_pid": 0}
+    shown = cli.described(record)
+    assert all(c.isprintable() or c in "\n\t" for c in shown)
+    assert "\r" not in shown
+    assert ("    + set system login user evil class super-user\\x1b[1A\\x1b[2K\\r"
+            "+ set interfaces ge-0/0/0 description uplink\n    \t+ tabbed \\u202eline\\x07\n"
+            ) in shown
+    assert "Router: r1\\x1b[2J" in shown
+    assert "asked by alice\\x08's agent" in shown and "- one\\x1b]0;title\\x07" in shown
+    assert "not printable" in shown
+    assert record["diff"] == diff
+    # An ordinary diff is printed as it is, with no notice.
+    plain = cli.described({**record, "diff": "+ x\n- y é ✓"})
+    assert "    + x\n    - y é ✓\n" in plain and "not printable" not in plain

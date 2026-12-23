@@ -168,6 +168,7 @@ approvals:
   #                                             # one in ~/.config/holddown
   ttl_minutes: 15
   # wait_seconds: 50    # how long one call of holddown_wait_for_approval holds on
+  # max_open: 5         # approval requests one agent can have waiting at a time
   # four_eyes: true     # the person an agent works for (holddown proxy --user NAME) may
   #                     # not approve that agent's requests
   # break_glass: true   # ... except with `holddown approve ID --alone "reason"`, logged
@@ -329,6 +330,16 @@ def fields(record):
     return fields, heading, record["diff"]
 
 
+def _shown(text, lines=False):
+    """Text from an agent or a router as it can go to a person's terminal. A character
+    that is not printable (an escape sequence that recolours or rewrites what is on the
+    screen, a carriage return, a character that turns the reading direction) is shown as
+    its code, `\\x1b`, so that it does nothing and the reader sees it was there. With
+    `lines`, line breaks and tabs stay."""
+    return "".join(c if c.isprintable() or (lines and c in "\n\t")
+                   else c.encode("unicode_escape").decode("ascii") for c in str(text))
+
+
 def _lapse(record, ttl):
     """When a pending request lapses, or lapsed, in local time; the date only if not today."""
     at = time.localtime(record.get("requested_at", 0) + ttl)
@@ -363,16 +374,20 @@ def _describe(record, ttl=None):
         title = notify.WAITING
     else:
         title = f"Holddown: request {_rid(record)} is {record['status']}"
-    print(bold(title))
+    print(bold(_shown(title)))
     if record.get("requester"):
-        print(f"asked by {record['requester']}'s agent")
+        print(_shown(f"asked by {record['requester']}'s agent"))
     print()
     for label, value, more in found:
-        print(bold(f"{label}:") + (f" {value}" if value else ""))
+        print(bold(f"{label}:") + (f" {_shown(value)}" if value else ""))
         for line in more:
-            print(f"  {bar} {line}")
-    print(bold(f"{heading}:") + "\n")
-    print("    " + diff.replace("\n", "\n    ") + "\n")
+            print(f"  {bar} {_shown(line)}")
+    print(bold(_shown(f"{heading}:")) + "\n")
+    safe = _shown(diff, lines=True)
+    print("    " + safe.replace("\n", "\n    ") + "\n")
+    if safe != diff:
+        print("This diff holds characters that are not printable. They are shown as "
+              "their codes (such as \\x1b) and were not sent to your terminal.\n")
     if pending and ttl is not None:
         print(_lapse(record, ttl) + "\n")
 

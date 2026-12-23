@@ -30,6 +30,19 @@ def _lines(value, what):
     return value
 
 
+def one_command(command):
+    """A command as it can go to a router's command line: one line of printable ASCII. A
+    carriage return or a line feed in it starts a second command there, and other control
+    characters edit the line. Holddown refuses these before a server is asked; this is
+    for a server that is run without Holddown in front."""
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("command is one command line")
+    if not (command.isascii() and command.isprintable()):
+        raise ValueError("command is one line of printable ASCII: no line breaks, control "
+                         "characters or characters outside ASCII")
+    return command
+
+
 def shape(text, include="", exclude="", head=0, tail=0, count=False):
     """The lines that match `include` and not `exclude`, then the first `head` or the last
     `tail` of them, or how many there are. Patterns ignore case, as the routers' do."""

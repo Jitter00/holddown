@@ -401,3 +401,63 @@ def test_an_account_that_may_not_read_the_state_is_told_so(tmp_path, monkeypatch
     finally:
         state.chmod(0o700)
     assert "may not use" in str(stopped.value) and "holddown-approvers" in str(stopped.value)
+
+
+def test_an_agent_can_have_only_so_many_requests_waiting(lab, tmp_path):
+    """Each request takes a person's time. Past `approvals.max_open` no new request is
+    made until one of the agent's is answered or lapses; asking again for a change that
+    already has a request, and another person's agent, are not held up by it."""
+    policy, alice, _ = lab
+    policy = dataclasses.replace(policy, max_open=2)
+    session = new_session()
+
+    def change(host):
+        config = f"set protocols bgp group EBGP neighbor 10.0.1.{host} shutdown"
+        diff = f"[edit protocols bgp group EBGP neighbor 10.0.1.{host}]\n+      shutdown;"
+        args = {**ARGS, "config_text": config}
+        digest = pol.change_hash(BASE.adapter, "vsrx1", args)
+        session.plans[digest] = Plan("vsrx1", diff, BASE.adapter.findings(diff), config)
+        return args, digest
+
+    def gate(args, digest, session=session):
+        verdict = pol.decide(policy, session, "load_and_commit_config", args)
+        return proxy._approval_gate(verdict, session.plans[digest], session, policy)
+
+    one, two, three = change(11), change(12), change(13)
+    assert gate(*one).rule == gate(*two).rule == "approval-required"
+    refused = gate(*three)
+    assert (refused.decision, refused.rule) == ("deny", "too-many-requests")
+    first, second = session.requests[one[1]].id, session.requests[two[1]].id
+    assert first in refused.reason and second in refused.reason
+    assert three[1] not in session.requests and len(st.list_approvals()) == 2
+    # The same change again is the same request, not a new one.
+    assert gate(*one).rule == "approval-required" and session.requests[one[1]].id == first
+    # Somebody else's agent has its own count.
+    other = new_session("bob")
+    other.plans[three[1]] = session.plans[three[1]]
+    assert gate(*three, session=other).rule == "approval-required"
+    # An answer makes room: a denial is no longer waiting.
+    record = st.read_approval(first)
+    msg = signing.message(record["hash"], record["nonce"], "denied", record["router"],
+                          record["diff"])
+    st.write_approval(first, {**record, "status": "denied",
+                              "signature": signing.sign(alice, msg)})
+    assert gate(*three).rule == "approval-required"
+    # So does a lapse.
+    four = change(14)
+    assert gate(*four).rule == "too-many-requests"
+    late = session.requests[two[1]]
+    session.requests[two[1]] = dataclasses.replace(
+        late, requested_at=late.requested_at - policy.approval_ttl - 1)
+    assert gate(*four).rule == "approval-required"
+
+
+@pytest.mark.parametrize("value", [0, 101, True, "5", 2.5])
+def test_max_open_is_a_whole_number_from_1_to_100(value, tmp_path):
+    import yaml
+    raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
+    raw.setdefault("approvals", {})["max_open"] = value
+    path = tmp_path / "policy.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    with pytest.raises(SystemExit, match="max_open"):
+        pol.load(path)

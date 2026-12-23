@@ -62,6 +62,7 @@ class Policy:
     allowed_signers: Path = Path("allowed_signers")
     approval_ttl: int = 900       # seconds an approval request stays open
     approval_wait: int = 50       # seconds one call of the wait tool holds on
+    max_open: int = 5             # approval requests one agent can have waiting
     four_eyes: bool = False       # the requester may not approve their own change
     # What the impact analysis makes a production change meet: {finding: action}, the
     # findings of IMPACT_FINDINGS and the actions of IMPACT_ACTIONS. Absent: nothing.
@@ -941,6 +942,7 @@ def load(path=None):
         allowed_signers=signers_path(path, signers),
         approval_ttl=60 * int(approvals.get("ttl_minutes", 15)),
         approval_wait=_wait(approvals.get("wait_seconds", 50)),
+        max_open=_max_open(approvals.get("max_open", 5)),
         four_eyes=approvals.get("four_eyes") is True,
         impact_rules=_impact_rules(prod),
         break_glass=approvals.get("break_glass") is True,
@@ -1024,6 +1026,13 @@ def _wait(seconds):
         raise SystemExit("holddown: approvals.wait_seconds is a whole number of seconds "
                          "from 0 to 600: how long one call of the wait tool holds on")
     return seconds
+
+
+def _max_open(count):
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 100:
+        raise SystemExit("holddown: approvals.max_open is a whole number from 1 to 100: "
+                         "how many approval requests one agent can have waiting")
+    return count
 
 
 def same_person(one, other):
