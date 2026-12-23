@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.0](https://github.com/Jitter00/holddown/compare/v0.49.0...v0.50.0) (2026-12-23)
+
+
+### Features
+
+* a limit on an agent's open approval requests, and no control characters to the approver's terminal ([#129](https://github.com/Jitter00/holddown/issues/129)) ([6889c83](https://github.com/Jitter00/holddown/commit/6889c83c826d6bb5dfbac1c8cb971350f6d6d2cd))
+
 ## [0.49.0](https://github.com/Jitter00/holddown/compare/v0.48.0...v0.49.0) (2026-12-17)
 
 
