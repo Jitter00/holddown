@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.51.0](https://github.com/Jitter00/holddown/compare/v0.50.0...v0.51.0) (2026-12-23)
+
+
+### Features
+
+* on Junos, where a filter is applied and what it matches on is a lockout ([#131](https://github.com/Jitter00/holddown/issues/131)) ([bf8c3e9](https://github.com/Jitter00/holddown/commit/bf8c3e9a2c2a359ceb35ed91809f4618629fc73b))
+
 ## [0.50.0](https://github.com/Jitter00/holddown/compare/v0.49.0...v0.50.0) (2026-12-23)
 
 
