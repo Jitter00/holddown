@@ -189,6 +189,7 @@ def execute_command(router_name: str, command: str, include: str = "", exclude: 
     include / exclude keep the lines that match / do not match a regular expression (case
     ignored); head / tail keep the first / last that many lines of what is left;
     count=true gives only how many lines are left."""
+    filters.one_command(command)
     filters.shape("", include, exclude, head, tail, count)      # refuse before running
     with Router(router_name) as router:
         return filters.shape(router.run(command) or "(no output)", include, exclude, head,

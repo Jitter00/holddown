@@ -148,3 +148,35 @@ def test_the_servers_own_command_tools_take_the_filters(ios, monkeypatch):
     assert srlinux.execute_command("srl1", "show x") == TEXT
     with pytest.raises(ValueError):
         srlinux.execute_command("srl1", "show x", head=1, tail=1)
+
+
+@pytest.mark.parametrize("command", [
+    "show clock\rshow ip interface brief", "show clock\nreload", "show version\x1b[A",
+    "show version\x7f", "show interf\tace", "show vérsion", "show clock\u202e", "", "  ", None])
+def test_the_servers_own_command_tools_refuse_what_is_not_one_command_line(
+        ios, monkeypatch, command):
+    """A carriage return in a command ran a second one on the router. Holddown refuses
+    such a command; the servers do as well, for whoever runs them without it."""
+    ran = []
+
+    class Session:
+        def __init__(self, name):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def run(self, command):
+            ran.append(command)
+            return TEXT
+
+    monkeypatch.setattr(ios, "Router", Session)
+    srlinux = importlib.import_module("holddown.servers.srlinux")
+    monkeypatch.setattr(srlinux, "cli", lambda router, commands: ran.append(commands) or [TEXT])
+    for server, router in ((ios, "ios1"), (srlinux, "srl1")):
+        with pytest.raises(ValueError, match="command"):
+            server.execute_command(router, command)
+    assert not ran

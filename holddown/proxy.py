@@ -146,6 +146,19 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
                               f"Do not retry it.")
 
     if request is None:
+        waiting = _waiting(session, policy, now, digest)
+        if len(waiting) >= policy.max_open:
+            # Each request is a person's time, and a pile of them hides the one that
+            # matters: an agent gets no more than the policy's count at once.
+            st.audit("too-many-requests", hash=short, router=plan.router,
+                     waiting=waiting)
+            return result("deny", "too-many-requests",
+                          f"{verdict.reason} {note}No approval request was made: "
+                          f"{len(waiting)} requests of this agent are waiting for an "
+                          f"answer already ({', '.join(waiting)}), and this policy lets "
+                          f"an agent have {policy.max_open} at a time. Ask the human to "
+                          f"answer those, or retry when one has lapsed "
+                          f"({policy.approval_ttl // 60} minutes after it was made).")
         request = st.Request(secrets.token_hex(16), now, timer)
         session.requests[digest] = request
         reworded = _reworded(policy, plan.impact, request.id,
@@ -185,6 +198,27 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
                   f"refusal. You cannot approve it yourself."
                   + ("" if pol.WAIT in policy.hidden else
                      f" {pol.WAIT} tells you when request {request.id} is answered."))
+
+
+def _waiting(session, policy, now, but):
+    """The ids of this agent's approval requests that nobody has answered and that have
+    not lapsed, leaving out the one for the change `but`, which is about to be replaced.
+    A record that cannot be read counts: it is not known to be answered."""
+    waiting = []
+    for digest in list(session.requests):
+        try:
+            request = session.requests[digest]
+        except KeyError:
+            continue
+        if digest == but or now - request.requested_at > policy.approval_ttl:
+            continue
+        try:
+            record = st.read_approval(request.id) or {}
+        except OSError:
+            record = {"status": "pending"}
+        if record.get("status") == "pending":
+            waiting.append(request.id)
+    return waiting
 
 
 def _set_gate(verdict, session, policy, timer):

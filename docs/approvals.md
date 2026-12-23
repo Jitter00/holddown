@@ -37,6 +37,16 @@ id and the change's hash. The order is always: the agent's commit is refused wit
 id, the human approves that id, the agent retries. `holddown pending` hides requests that have
 lapsed or whose agent connection has closed, and `approve` refuses them.
 
+An agent can have `approvals.max_open` requests waiting for an answer at a time (5 by
+default, 1 to 100). Past that a commit that needs an approval is refused without a new
+request (`too-many-requests`) until one of them is answered or lapses. A change set is one
+request, however many routers it has. The count is per person's agent and per policy.
+
+`holddown show`, `pending`, `approve` and `deny` print the diff and the agent's text with
+every character that is not printable shown as its code (`\x1b`, `\r`, `\u202e`), and say
+so under the diff. An escape sequence in a diff can therefore not hide or rewrite a line on
+the approver's screen. What is signed is the diff as it was recorded.
+
 **How the agent learns of the answer.** The refusal names a tool of Holddown's own,
 `holddown_wait_for_approval`, which the agent calls with the request id. It returns as
 soon as the request is approved or denied, or has lapsed, and after
