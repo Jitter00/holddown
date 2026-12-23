@@ -29,6 +29,8 @@ FINDING_PATTERNS = [
     ("lockout.mgmt", re.compile(
         r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|interfaces <"
         r"|routing-instances mgmt_junos\b"
+        # The management port, or the loopback's first unit, taken into a routing instance.
+        r"|routing-instances \S+ interface (fxp0|em0|me0|vme|lo0\.0)(\.\d+)?$"
         r"|system (management-instance|backup-router|inet6-backup-router)\b)")),
     ("lockout.aaa", re.compile(
         r"^(access\b|system (login|root-authentication|authentication-order|radius-server"
@@ -38,12 +40,15 @@ FINDING_PATTERNS = [
         r"^snmp ((location|contact|description|name|trap-group|trap-options)\b"
         r"|community \S+( authorization read-only)?$)")),
     ("lockout.access", re.compile(r"^(system (services|ports)\b|snmp\b)")),
-    # A filter on a switched interface or a VLAN is applied there as a firewall filter is
-    # on a routed one.
+    # Where a filter is applied counts as the filter does: on an interface of any family,
+    # on a VLAN, or on the forwarding table, in a routing instance too. So does a security
+    # policy for traffic to the router itself.
     ("lockout.filter", re.compile(
         r"^(firewall\b|security zones\b|vlans \S+ (forwarding-options )?filter\b"
         r"|bridge-domains \S+ (forwarding-options )?filter\b"
-        r"|interfaces \S+ unit \d+ family (ethernet-switching|bridge) filter\b)")),
+        r"|interfaces \S+ unit \d+ family \S+ filter\b"
+        r"|(routing-instances \S+ )?forwarding-options family \S+ filter\b"
+        r"|security policies from-zone \S+ to-zone junos-host\b)")),
     ("lockout.automation", re.compile(r"^(event-options\b|system scripts\b)")),
     ("description", re.compile(r"^interfaces \S+( unit \d+)? description ")),
     ("interface.admin", re.compile(r"^interfaces \S+( unit \d+)? disable$")),
@@ -87,6 +92,8 @@ MARKER = re.compile(r"^(?:(?:inactive|active|protect|unprotect): )+")
 # A configuration group holds statements for any part of the configuration. Its name may be
 # quoted and hold spaces, and so read like the start of another statement.
 GROUP = re.compile(r'^groups (?:"[^"]*"|\S+) ')
+QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+GROUP_SET = re.compile(r'^(set|deactivate) groups (?:"[^"]*"|\S+) ')
 
 
 def _statements(diff):
@@ -120,6 +127,10 @@ def _statements(diff):
             continue
         raw = text[1:].strip()
         body = MARKER.sub("", raw)
+        if ";" in QUOTED.sub("", body.split(" ## ", 1)[0]).rstrip().rstrip(";"):
+            # Two statements on one line: `show | compare` prints one, so this is not it.
+            yield None, text, False
+            continue
         if body.startswith("}"):
             if stack:
                 stack.pop()
@@ -223,17 +234,102 @@ def _vlans(diff, mgmt):
 
 
 def _named(mgmt):
-    """Matches a statement under one of these interfaces. A name with a unit (irb.10) is
-    that unit, and the interface as a whole, which takes the unit with it."""
+    """Matches a statement under one of these interfaces, or one that takes it into a
+    routing instance. A name with a unit (irb.10) is that unit, and the interface as a
+    whole, which takes the unit with it."""
     found = []
     for name in mgmt or ():
         port, dot, unit = name.rpartition(".")
         if dot and unit.isdigit():
             found.append(re.compile(
                 rf"^interfaces {re.escape(port)}(?: unit {unit}(?!\S)|(?! unit \d)(?!\S))"))
+            found.append(re.compile(
+                rf"^routing-instances \S+ interface {re.escape(name)}$"))
         else:
             found.append(re.compile(rf"^interfaces {re.escape(name)}\b"))
+            found.append(re.compile(
+                rf"^routing-instances \S+ interface {re.escape(name)}(\.\d+)?$"))
     return found
+
+
+# A prefix list says who may reach the router when a filter on the loopback or on a
+# management port matches on it. The diff of a change to the list does not say so; the
+# running configuration does.
+LIST_AT = re.compile(r'^policy-options prefix-list ("[^"]*"|\S+)')
+_NAME = r'("[^"]*"|\S+)'
+_APPLIED = re.compile(
+    rf"^set interfaces (\S+) unit (\d+) family \S+ filter "
+    rf"(?:input|output|input-list|output-list) {_NAME}$")
+_FILTER = re.compile(rf"^set firewall (?:family \S+ )?filter {_NAME} (.*)$")
+_USES_LIST = re.compile(
+    rf"^term {_NAME} from (?:source-|destination-)?prefix-list {_NAME}(?: except)?$")
+_USES_FILTER = re.compile(rf"^term {_NAME} filter {_NAME}$")
+# The configuration as it is in force: what the groups bring in is in its place, a
+# wildcard is the interfaces it matches, and what is switched off is left out (seen on a
+# vSRX, Junos 20.4). Without `display inheritance` a filter that a group puts on the
+# loopback is not there to be found.
+INHERITED = "show configuration | display inheritance | display set"
+GUARDS = ("fxp0", "em0", "me0", "vme", "lo0")
+
+
+def changed_lists(diff):
+    """The names of the prefix lists a diff changes."""
+    names = set()
+    for sign, statement, _ in _statements(diff):
+        found = LIST_AT.match(statement) if sign else None
+        if found:
+            names.add(found.group(1).strip('"'))
+    return names
+
+
+def guarding_lists(running, mgmt=None):
+    """The prefix lists that a filter matches on which is applied, and not switched off,
+    on the loopback or on a management port: from INHERITED. The plain `display set`
+    form is read as well: there a `deactivate` line switches off what is under it, and
+    a statement in a group counts as if the group were applied everywhere."""
+    lines = [GROUP_SET.sub(r"\1 ", line.strip()) for line in running.splitlines()]
+    if not any(line.startswith("set ") for line in lines):
+        raise ValueError("not a configuration in set form")
+    off = [line[len("deactivate "):] for line in lines if line.startswith("deactivate ")]
+
+    def active(line):
+        path = line[len("set "):]
+        return not any(path == one or path.startswith(one + " ") for one in off)
+
+    ports = set(GUARDS)
+    units = set()
+    for name in mgmt or ():
+        port, dot, unit = name.rpartition(".")
+        if dot and unit.isdigit():
+            units.add((port, unit))
+        else:
+            ports.add(name)
+    filters, lists, inner = set(), {}, {}
+    for line in lines:
+        if not line.startswith("set ") or not active(line):
+            continue
+        applied = _APPLIED.match(line)
+        if applied and (applied.group(1) in ports
+                        or (applied.group(1), applied.group(2)) in units):
+            filters.add(applied.group(3).strip('"'))
+            continue
+        defined = _FILTER.match(line)
+        if not defined:
+            continue
+        name, rest = defined.group(1).strip('"'), defined.group(2)
+        uses = _USES_LIST.match(rest)
+        if uses:
+            lists.setdefault(name, set()).add(uses.group(2).strip('"'))
+        nested = _USES_FILTER.match(rest)
+        if nested:
+            inner.setdefault(name, set()).add(nested.group(2).strip('"'))
+    seen, todo = set(), list(filters)
+    while todo:                         # a term can hand over to another filter
+        name = todo.pop()
+        if name not in seen:
+            seen.add(name)
+            todo.extend(inner.get(name, ()))
+    return set().union(*(lists.get(name, set()) for name in seen)) if seen else set()
 
 
 def findings(diff, mgmt=None):
@@ -619,6 +715,7 @@ PLATFORM = Platform(
     bgp_sent=BGP_SENT,
     policy_graph=policy_use.junos_graph,
     running="show configuration | display set",
+    filter_lists=(changed_lists, guarding_lists, INHERITED),
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,

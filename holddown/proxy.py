@@ -733,6 +733,29 @@ def build(upstream, policy, session, source=None):
             return None
         return text
 
+    async def findings_now(router, a, diff):
+        """The findings of a dry run's diff. A prefix list that a filter on the loopback
+        or a management port matches on decides who reaches the router, which the diff
+        of a change to it does not say: the running configuration is read for it, and
+        where that cannot be done the change counts as one to such a list."""
+        found = a.findings(diff, policy.mgmt(router))
+        if not a.filter_lists:
+            return found
+        changed, guarding, command = a.filter_lists
+        names = changed(diff)
+        if not names:
+            return found
+        text = await shown(router, command)
+        try:
+            guards = None if text is None else guarding(text, policy.mgmt(router))
+        except Exception:               # noqa: BLE001  configuration the parser does not know
+            guards = None
+        hit = sorted(names if guards is None else names & guards)
+        if not hit:
+            return found
+        st.audit("filter-list", router=router, lists=hit, read=guards is not None)
+        return tuple(sorted({*found, "lockout.filter"}))
+
     async def witnessed(router, a, plan, digest, label):
         """Why the commit just made is not the change of its dry run, as the policy's
         witness saw it on the router itself; "" when it is, and when there is no
@@ -2407,7 +2430,7 @@ def build(upstream, policy, session, source=None):
                 st.audit("state-read", router=router, hash=digest[:8],
                          kinds={kind: None if states is None else len(states)
                                 for kind, states in now[router].items()})
-                plan = st.Plan(router, diff, a.findings(diff, policy.mgmt(router)),
+                plan = st.Plan(router, diff, await findings_now(router, a, diff),
                                args.get(a.config, ""), reason=why, evidence=list(proof),
                                impact=impact_of(policy, [(router, diff)], now), state=now,
                                **(brief or {}))

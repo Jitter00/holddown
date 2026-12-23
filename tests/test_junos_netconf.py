@@ -45,6 +45,25 @@ TELNET_DIFF = "+ system services telnet"
     ("+ security zones security-zone[trust] host-inbound-traffic system-services[ssh] name = ssh",
      ("lockout.filter",)),
     ("+ security policies policy[trust,untrust] policy[p] name = p", ("other",)),
+    # A security policy for traffic to the router itself, a filter where it is applied on
+    # any family or on the forwarding table, and the management port or the loopback's
+    # first unit taken into a routing instance.
+    ("+ security policies policy[trust,junos-host] policy[p] name = p", ("lockout.filter",)),
+    ("- security policies policy[trust,junos-host] policy[p] then permit", ("lockout.filter",)),
+    ("+ groups[G] security policies policy[untrust,junos-host] policy[p] name = p",
+     ("lockout.filter",)),
+    ("+ interfaces interface[ge-0/0/1] unit[0] family inet filter input filter-name = X",
+     ("lockout.filter",)),
+    ("- interfaces interface[ge-0/0/1] unit[0] family inet6 filter input-list = X",
+     ("lockout.filter",)),
+    ("+ forwarding-options family inet filter input = X", ("lockout.filter",)),
+    ("+ routing-instances instance[CUST] forwarding-options family inet filter input = X",
+     ("lockout.filter",)),
+    ("+ routing-instances instance[CUST] interface[fxp0.0] name = fxp0.0", ("lockout.mgmt",)),
+    ("+ routing-instances instance[CUST] interface[lo0.0] name = lo0.0", ("lockout.mgmt",)),
+    ("+ routing-instances instance[CUST] interface[lo0.1] name = lo0.1", ("routing.instance",)),
+    ("+ routing-instances instance[CUST] interface[ge-0/0/1.0] name = ge-0/0/1.0",
+     ("routing.instance",)),
     ("+ event-options policy[p] name = p", ("lockout.automation",)),
     ("+ access profile[p] name = p", ("lockout.aaa",)),
     ("+ routing-instances instance[mgmt_junos] description = x", ("lockout.mgmt",)),
@@ -179,3 +198,17 @@ def test_the_server_refuses_the_pipes_the_adapter_refuses():
     for command in ("show bgp summary | match Establ", "show configuration | display set"):
         assert filters.piped(command) and not pol.command_allowed(POLICY, command)
     assert not filters.piped("show bgp summary") and pol.command_allowed(POLICY, "show bgp summary")
+
+
+def test_the_prefix_lists_a_change_list_changes_and_the_instance_of_a_named_port():
+    from holddown.adapters import junos
+    diff = ("- policy-options prefix-list[MGMT] prefix-list-item[10.0.0.0/8] name = 10.0.0.0/8\n"
+            "+ groups[G] policy-options prefix-list[IN-GROUP] name = IN-GROUP\n"
+            "+ policy-options policy-statement[P] term[a] from prefix-list[USED] name = USED\n"
+            "+ interfaces interface[ge-0/0/0] description = prefix-list[X]")
+    changed, guarding, command = JN.filter_lists
+    assert changed(diff) == {"MGMT", "IN-GROUP"}
+    assert guarding is junos.guarding_lists and command == junos.INHERITED
+    taken = "+ routing-instances instance[CUST] interface[irb.10] name = irb.10"
+    assert JN.findings(taken, ["irb.10"]) == ("lockout.mgmt",)
+    assert JN.findings(taken, ["irb.100"]) == ("routing.instance",)

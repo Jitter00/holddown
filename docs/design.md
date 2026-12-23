@@ -576,6 +576,7 @@ The plan's four phases were overtaken: the proxy came first, and the hooks and t
 | Approval channel | Signed with the approver's SSH key in a terminal (2026-11-30), and in Slack as well (2026-12-11) |
 | Requester and approver as two people | `four_eyes`, with `break_glass` as the way round it where the policy allows (2026-12-01) |
 | Firewall filter and access list changes | Always a `lockout`, refused, because the diff does not say where a filter is applied (2026-12-01) |
+| Where a filter is applied, and what it matches on (Junos) | A `lockout` as well: a filter put on or taken off an interface of any family or the forwarding table, a security policy to `junos-host`, the management port taken into a routing instance, and a change to a prefix list that a filter on the loopback or a management port matches on, read at the dry run from the configuration with what its groups bring in (`display inheritance`). A list no such filter uses stays routing policy (2026-12-23) |
 | A rule language, or OPA, for site-specific rules | No: that judgement stays with the human approver (2026-12-06) |
 | A language model in the loop | Only to reword Holddown's own impact analysis for the approver, off by default; it decides nothing (2026-12-13) |
 | Cisco through pyATS | Read-only: changes go through `ios`, `iosxe` or `iosxr` (2026-12-14) |
