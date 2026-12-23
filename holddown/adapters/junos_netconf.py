@@ -13,7 +13,7 @@ import dataclasses
 
 from .. import effects as fx
 from . import carries, expectations, iosxe, junos
-from .iosxe import END, matches, parse_line
+from .iosxe import ANY, END, matches, parse_line
 
 # The management port and the loopback, whose filter guards the routing engine.
 DEFAULT_MGMT = ("fxp0", "lo0", "em0", "me0", "vme")
@@ -38,11 +38,13 @@ FINDING_RULES = [
             "password"))),
     )),
     ("lockout.access", (("system", frozenset(("services", "ports"))), ("snmp",))),
-    # A filter on a switched interface or a VLAN is applied there as a firewall filter is on
-    # a routed one.
+    # Where a filter is applied counts as the filter does: on an interface of any family,
+    # on a VLAN, or on the forwarding table, in a routing instance too. A security policy
+    # for traffic to the router itself is told by its key, in _judge().
     ("lockout.filter", (("firewall",), ("security", "zones"),
-                        (*_IF, "unit", "family", frozenset(("ethernet-switching", "bridge")),
-                         "filter"),
+                        (*_IF, "unit", "family", ANY, "filter"),
+                        ("forwarding-options", "family", ANY, "filter"),
+                        (*_INSTANCE, "forwarding-options", "family", ANY, "filter"),
                         ("bridge-domains", "domain", "filter"),
                         ("bridge-domains", "domain", "forwarding-options", "filter"),
                         ("vlans", "vlan", "filter"),
@@ -86,6 +88,19 @@ VALUE_RULES = [
     ("system.snmp", ("snmp", "community", "authorization", END), frozenset(("read-only",))),
 ]
 _INTERFACE = ("interfaces", "interface")
+PORTS = ("fxp0", "em0", "me0", "vme")
+
+
+def changed_lists(diff):
+    """The names of the prefix lists a change list changes."""
+    names = set()
+    for line in diff.splitlines():
+        parsed = parse_line(line) if line.strip() else None
+        steps = _in_place(parsed[1]) if parsed else ()
+        if (len(steps) > 1 and steps[0][0] == "policy-options"
+                and steps[1][0] == "prefix-list" and steps[1][1]):
+            names.add(steps[1][1])
+    return names
 
 
 def _in_place(steps):
@@ -111,7 +126,12 @@ def _judge(diff, mgmt):
             return False
         place, key = (steps[0][0], steps[1][0]), steps[1][1]
         if place == _INSTANCE:
-            return key == "mgmt_junos"
+            # The management instance, and any instance that takes in the management
+            # port or the loopback's first unit. A loopback unit of its own is a VRF's.
+            taken = steps[2][1] if len(steps) > 2 and steps[2][0] == "interface" else None
+            return key == "mgmt_junos" or bool(taken) and (
+                taken == "lo0.0" or taken.partition(".")[0] in PORTS
+                or carries(set(mgmt or ()), taken))
         # A name in angle brackets is a wildcard in a group, which can take in the
         # management port.
         if place != _INTERFACE:
@@ -120,6 +140,13 @@ def _judge(diff, mgmt):
             return True
         unit = steps[2][1] if len(steps) > 2 and steps[2][0] == "unit" else None
         return carries(names, key if unit is None else f"{key}.{unit}")
+
+    def to_router(steps):
+        """A security policy for traffic to the router itself: its key is the two zones."""
+        steps = _in_place(steps)
+        return (len(steps) > 2 and [name for name, _ in steps[:3]] ==
+                ["security", "policies", "policy"]
+                and (steps[2][1] or "").rpartition(",")[2].strip() == "junos-host")
 
     lines = [(line, parse_line(line)) for line in diff.splitlines() if line.strip()]
     read = [_vlan_statement(*parsed) for _, parsed in lines if parsed]
@@ -131,6 +158,9 @@ def _judge(diff, mgmt):
             continue
         if management(parsed[1]):
             yield line, parsed, "lockout.mgmt"
+            continue
+        if to_router(parsed[1]):
+            yield line, parsed, "lockout.filter"
             continue
         path = tuple(name for name, _ in _in_place(parsed[1]))
         finding = iosxe.by_value(path, parsed[2], VALUE_RULES) or next(
@@ -252,6 +282,7 @@ PLATFORM = dataclasses.replace(
     bgp_sent=junos.BGP_SENT,
     policy_graph=junos.PLATFORM.policy_graph,
     running="show configuration | display set",
+    filter_lists=(changed_lists, junos.guarding_lists, junos.INHERITED),
     bgp_group=junos.BGP_GROUP,
     ping=junos.ping,
     route=junos.ROUTE,

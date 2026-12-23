@@ -167,7 +167,19 @@ already listed further down, this names its section and the item stays there.
       allowed, or ship a narrower `allow_prefixes` in the lab policies: the word list holds
       only what was found.
 - [ ] Try to make each classifier misread a diff (a lockout that classifies as
-      `description`), instead of only testing it with examples.
+      `description`), instead of only testing it with examples. Done for `junos`
+      (`tests/test_evasion_junos.py`: changes that must be a lockout, changes that must
+      never pass alone, ordinary changes that must not be refused), with diffs written by
+      hand but for one a vSRX printed: run them on a router. Open: the same for
+      `junos_netconf`, `ios`, `iosxe`, `iosxr`, `eos` and `srlinux`.
+- [ ] On Junos a change to a prefix list is a lockout when a filter on the loopback or a
+      management port matches on the list, read at the dry run from `show configuration |
+      display inheritance | display set` (`junos` and `junos_netconf`). What that command
+      prints was checked on a vSRX 20.4 (2026-12-23); the check itself was not run through
+      the proxy on a router, and not at all through multivendor-netconf-mcp. Not seen: a
+      global security policy to `junos-host`, and what `apply-groups` of an existing
+      group brings in. The same for the access lists and prefix lists of the other
+      platforms (control plane, VTY lines).
 - [ ] Decide whether `get_router_list` should show management addresses to the agent's machine;
       it needs only the router names.
 - [ ] A route towards the management network is still `routing`. Refusing it needs the

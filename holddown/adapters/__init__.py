@@ -131,6 +131,11 @@ class Platform:
     # line where the platform has one, read at the dry run to see where a routing
     # policy the change touches is used (policy_uses). Only what uses it is kept.
     running: str = ""
+    # Prefix lists that decide who reaches the router: (the names a diff changes, the
+    # names that a filter on the loopback or a management port matches on, from the
+    # configuration and the management interfaces, the show command for that
+    # configuration). A change to one of those is a lockout. Empty: not looked at.
+    filter_lists: tuple = ()
     # The prefixes a router has received from one BGP neighbour: (command(address, vrf),
     # parser), the parser giving [prefix] or None when it cannot read the output. Read at
     # the dry run for the sessions a change takes down or resets, and for the router's
