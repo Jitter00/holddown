@@ -9,8 +9,9 @@ requires-python = ">=3.11"
 dependencies = ["mcp>=1.12,<2", "pyyaml>=6"]
 
 [project.optional-dependencies]
-# The built-in server for Cisco IOS logs in over SSH.
+# The built-in servers for Cisco IOS and NX-OS log in over SSH.
 ios = ["netmiko>=4.3,<5"]
+nxos = ["netmiko>=4.3,<5"]
 # Approvals given in Slack: `holddown slack`.
 slack = ["slack_sdk>=3.27,<4"]
 # The impact analysis reworded by a model for the approver: `impact_summary` in the policy.
@@ -21,6 +22,7 @@ holddown = "holddown.cli:main"
 # The two MCP servers that come with Holddown (holddown/servers/).
 holddown-srlinux-mcp = "holddown.servers.srlinux:main"
 holddown-ios-mcp = "holddown.servers.ios:main"
+holddown-nxos-mcp = "holddown.servers.nxos:main"
 
 [build-system]
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
@@ -65,6 +67,7 @@ select = ["E", "F", "W", "I", "B", "UP"]
 "tests/test_policy.py" = ["E501"]
 "tests/test_srlinux.py" = ["E501"]
 "tests/test_ios.py" = ["E501"]
+"tests/test_nxos.py" = ["E501", "W291"]
 "tests/test_iosxe.py" = ["E501"]
 "tests/test_iosxr.py" = ["E501"]
 "tests/test_eos.py" = ["E501"]

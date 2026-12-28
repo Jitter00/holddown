@@ -2,7 +2,7 @@
 
 Each adapter has a page in this folder that says how a change is written for it, how
 its rollback works and how the platform behaved: [srlinux](srlinux.md),
-[ios](ios.md), [iosxe](iosxe.md), [iosxr](iosxr.md),
+[ios](ios.md), [iosxe](iosxe.md), [iosxr](iosxr.md), [nxos](nxos.md),
 [junos_netconf](junos-netconf.md), [eos](eos.md), [pyats](pyats.md). How each platform locks, dry-runs and rolls
 back, and what that risks when somebody else configures the router at the same time, is in
 [commit-safety](commit-safety.md).
@@ -19,6 +19,7 @@ adapter is one server with one platform, and a policy for routers of one kind na
 | `junos` | [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) | `commit confirmed`, in minutes |
 | `srlinux` | `holddown-srlinux-mcp`, which comes with Holddown | `commit confirmed`, in seconds |
 | `ios` | `holddown-ios-mcp`, which comes with Holddown | `configure terminal revert timer`, in minutes |
+| `nxos` | `holddown-nxos-mcp`, which comes with Holddown | a job in the switch's own scheduler that restores a checkpoint, in minutes |
 | `iosxe` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `iosxr` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | NETCONF confirmed commit, in seconds |
 | `junos_netconf` (default) | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | `commit confirmed`, in whole minutes given as seconds |
@@ -75,9 +76,9 @@ inventory names a subinterface or a unit, so is the port it sits on. A family ca
 also appear on its own, as `routing` does for a part of the routing configuration that no
 kind names.
 
-## Two built-in MCP servers
+## Three built-in MCP servers
 
-For convenience, Holddown comes with two small MCP servers of its own, for platforms where
+For convenience, Holddown comes with three small MCP servers of its own, for platforms where
 no published server offered a dry run with the device's own diff and a commit the device
 undoes by itself:
 
@@ -85,11 +86,12 @@ undoes by itself:
 |---|---|---|
 | `holddown-srlinux-mcp -f devices.json` | Nokia SR Linux | its JSON-RPC interface |
 | `holddown-ios-mcp -f devices.json` | Cisco IOS and IOS XE without NETCONF | SSH (netmiko) |
+| `holddown-nxos-mcp -f devices.json` | Cisco NX-OS | SSH (netmiko) |
 
-Both are installed with Holddown. The IOS one needs netmiko, which Holddown itself does not:
-install Holddown as `holddown[ios]` to get it. They are upstreams like any other: Holddown
-starts one as its own process and guards it through the `srlinux` or `ios` adapter. Neither
-applies any rules. Connected to an agent directly, it commits whatever it is given. [docs/srlinux.md](srlinux.md) and [docs/ios.md](ios.md) say what each takes in
+All are installed with Holddown. The IOS and NX-OS ones need netmiko, which Holddown itself
+does not: install Holddown as `holddown[ios]` or `holddown[nxos]` to get it. They are upstreams like any other: Holddown
+starts one as its own process and guards it through the `srlinux`, `ios` or `nxos` adapter.
+None applies any rules. Connected to an agent directly, it commits whatever it is given. [docs/srlinux.md](srlinux.md), [docs/ios.md](ios.md) and [docs/nxos.md](nxos.md) say what each takes in
 `devices.json` and how it behaves.
 
 There are two adapters for Junos. With `junos_netconf`, the default, the change list is the
@@ -109,6 +111,11 @@ The Cisco adapters differ in how a change is written and checked:
   [docs/iosxe.md](iosxe.md).
 - `iosxr` does the same for IOS XR, in its unified (`um`) models, through the same server.
   See [docs/iosxr.md](iosxr.md).
+
+`nxos` is for Nexus switches, over SSH like `ios`. The switch checks each line's syntax in
+the dry run, and the rollback is a scheduler job on the switch, because its own `commit
+confirmed` only rolls back while the session that committed is still connected. See
+[docs/nxos.md](nxos.md).
 
 `eos` is for Arista EOS, through the same server, with changes written as XML in the OpenConfig
 models. EOS has no confirmed commit over NETCONF, so the timer is a job the server sets in the
@@ -138,6 +145,7 @@ each router its platform:
 | `netconf_mcp` | `iosxe`, `iosxr`, `junos`, `eos` |
 | `junos_mcp_server` | `junos` |
 | `holddown_ios_mcp` | `ios` |
+| `holddown_nxos_mcp` | `nxos` |
 | `holddown_srlinux_mcp` | `srlinux` |
 | `pyats_mcp` (read-only) | `ios` |
 

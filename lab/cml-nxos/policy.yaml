@@ -1,0 +1,36 @@
+# Holddown policy for the NX-OS lab. Paths are relative to the repository root, so start
+# the proxy there:  HOLDDOWN_POLICY=lab/cml-nxos/policy.yaml holddown proxy
+# (or run `holddown init --adapter nxos --lab nx2` for a policy in ~/.config/holddown).
+
+upstream:
+  adapter: nxos
+  command: holddown-nxos-mcp
+  args: [-f, lab/cml-nxos/devices.json]
+
+# Environment label per router. A router not listed here is production.
+devices:
+  nx1: production
+  nx2: lab
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config]
+  command: [execute_command]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+# CLI commands the agent may run. Everything else is denied.
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+  # any other finding needs `holddown approve`
+
+approvals:
+  ttl_minutes: 15
+
+# The routers and links the impact analysis places a change on: required.
+topology:
+  file: topology.yaml

@@ -1,0 +1,12 @@
+{
+  "nx1": {
+    "host": "192.168.15.51",
+    "username": "holddown",
+    "password": "holddown-lab"
+  },
+  "nx2": {
+    "host": "192.168.15.52",
+    "username": "holddown",
+    "password": "holddown-lab"
+  }
+}
