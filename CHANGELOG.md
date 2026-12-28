@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.0](https://github.com/Jitter00/holddown/compare/v0.51.0...v0.52.0) (2026-12-28)
+
+
+### Features
+
+* an adapter and a built-in MCP server for Cisco NX-OS ([#134](https://github.com/Jitter00/holddown/issues/134)) ([f94cdfd](https://github.com/Jitter00/holddown/commit/f94cdfd4e4476ba72d6d93a1edd04c56b541f2d2))
+
 ## [0.51.0](https://github.com/Jitter00/holddown/compare/v0.50.0...v0.51.0) (2026-12-23)
 
 
