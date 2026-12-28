@@ -159,8 +159,9 @@ terminal, [docs/slack.md](docs/slack.md) sets it up on this lab. When you are do
     containerlab destroy -t lab/srlinux/holddown.clab.yml --cleanup
 
 The other labs are run the same way: Cisco IOS ([`lab/cml/`](lab/cml/README.md)), IOS XE
-([`lab/cml-iosxe/`](lab/cml-iosxe/README.md)) and IOS XR
-([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) in Cisco Modeling Labs, Arista cEOS
+([`lab/cml-iosxe/`](lab/cml-iosxe/README.md)), IOS XR
+([`lab/cml-iosxr/`](lab/cml-iosxr/README.md)) and NX-OS
+([`lab/cml-nxos/`](lab/cml-nxos/README.md)) in Cisco Modeling Labs, Arista cEOS
 ([`lab/ceos/`](lab/ceos/README.md)) in containerlab, and Junos over NETCONF
 ([`lab/junos-netconf/`](lab/junos-netconf/README.md)) on routers of your own.
 [`lab/mixed/`](lab/mixed/README.md) puts a Junos and an IOS XE router behind one proxy.

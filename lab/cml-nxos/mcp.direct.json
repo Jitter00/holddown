@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nxos": {
+      "command": "holddown-nxos-mcp",
+      "args": ["-f", "lab/cml-nxos/devices.json"]
+    }
+  }
+}

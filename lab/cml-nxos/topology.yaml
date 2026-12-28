@@ -1,0 +1,16 @@
+# The switches and the link between them, for the impact analysis (see
+# docs/impact-analysis.md). Every policy names a topology file.
+devices:
+  nx1:
+    site: lab
+    loopbacks: [10.255.0.51]
+    interfaces:
+      Ethernet1/1: [10.0.1.1/30]
+  nx2:
+    site: lab
+    loopbacks: [10.255.0.52]
+    interfaces:
+      Ethernet1/1: [10.0.1.2/30]
+links:
+  - a: nx1:Ethernet1/1
+    b: nx2:Ethernet1/1

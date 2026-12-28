@@ -25,6 +25,7 @@ ADAPTERS = {
     "junos": ("junos_mcp_server", "junos"),
     "srlinux": ("holddown_srlinux_mcp", "srlinux"),
     "ios": ("holddown_ios_mcp", "ios"),
+    "nxos": ("holddown_nxos_mcp", "nxos"),
     "iosxe": ("netconf_mcp", "iosxe"),
     "iosxr": ("netconf_mcp", "iosxr"),
     "junos_netconf": ("netconf_mcp", "junos"),
@@ -67,6 +68,7 @@ SERVERS = {
     "netconf_mcp": "iosxe",
     "junos_mcp_server": "junos",
     "holddown_ios_mcp": "ios",
+    "holddown_nxos_mcp": "nxos",
     "holddown_srlinux_mcp": "srlinux",
     "pyats_mcp": "pyats",
 }

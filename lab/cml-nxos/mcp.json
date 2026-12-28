@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "nxos": {
+      "command": "holddown",
+      "args": ["proxy"],
+      "env": {"HOLDDOWN_POLICY": "lab/cml-nxos/policy.yaml"}
+    }
+  }
+}

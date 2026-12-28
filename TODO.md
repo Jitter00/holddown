@@ -322,6 +322,18 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       tool list or schemas differ from what the adapter was written against.
 - [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
 
+- [ ] NX-OS (`nxos`, `holddown-nxos-mcp`) was run on one Nexus 9300v, 10.4(2)F, through the
+      proxy by a script (docs/platforms/nxos.md). Not run: an agent on it, a commit with a
+      human approval, the BGP and state checks at a confirm (their parsers are written from
+      that switch's output), a change file.
+- [ ] NX-OS: what `configure dual-stage` does while somebody else is configuring the
+      switch, and whether the server can take a lock for the change. Neither was tried.
+- [ ] NX-OS: no impact analysis (`effects`), no IS-IS, no VRF-aware checks; vPC, VXLAN and
+      port-channel lines are `other` or `interface.l2` without a closer look.
+- [ ] NX-OS: the dry run does not catch what only the commit's verification refuses (seen
+      with `mtu 9000`), and a feature has to be on before lines that need it pass the line
+      check. A verify-only step would close both; none was found in 10.4(2)F.
+
 ## Inventory
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
