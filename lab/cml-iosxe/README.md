@@ -75,7 +75,9 @@ needed", and when the timer runs out the router synchronises its data store from
 configuration instead of restoring the old one. `cancel-commit` answers `ok` and leaves the
 change in place too. Changes that need no such sync, such as an interface description or a
 static route, are rolled back. Turning `netconf-yang feature side-effect-sync` off, or
-keeping the session open, changes nothing.
+keeping the session open, changes nothing. Which other changes behave this way, and on
+which releases, is in [docs/iosxe.md](../../docs/platforms/iosxe.md#the-routers-timer-does-not-undo-every-change);
+`timer_test.py` in this folder repeats the test.
 
 **The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
 the configuration it read, and starts a watchdog (the server's own file run with `--watch`)

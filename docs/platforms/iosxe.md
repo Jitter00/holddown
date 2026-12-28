@@ -76,13 +76,73 @@ Found on Catalyst 8000V, IOS XE 17.13.1, while building this:
   `show clock<CR>show ip interface brief` ran both. Holddown refuses a command that holds
   anything but printable ASCII.
 
+## The router's timer does not undo every change
+
+A confirmed commit that is not confirmed should be rolled back by the router when its timer
+runs out (RFC 6241). On IOS XE some changes stay in the running configuration. This was
+tested in December 2026 with NETCONF sent straight to the router, without the server and its
+watchdog: edit the candidate, `commit` with `confirmed`, a timeout of 30 or 60 seconds and a
+persist id, close the session, wait past the timeout, read the running configuration.
+
+| Change | CSR 1000V 17.3.8a | Catalyst 8000V 17.13.1a |
+|---|---|---|
+| Interface description | undone | undone |
+| BGP neighbour (`neighbor 192.0.2.99 remote-as 65099`) | **not undone** | **not undone** |
+| BGP neighbour description | not tested | **not undone** |
+| BGP `network` under the address family | not tested | **not undone** |
+| Local user (`username timertest privilege 1`) | undone | **not undone** |
+| `line vty 0 4` / `exec-timeout` | not tested | **not undone** |
+
+Undone on 17.13.1a, and not tested on 17.3.8a: a static route, an OSPF network, a new OSPF
+process, an OSPF cost on an interface, an IS-IS timer, a prefix list, a route map, an access
+list, a VRF, a new loopback, a secondary address, an interface shutdown, an NTP server, a
+logging host, the SNMP location, the hostname, a banner, and a class map with a policy map.
+
+What goes with a change that is not undone:
+
+- **The log names it at the commit.** `%DMI-5-SYNC_NEEDED: Configuration change requiring
+  running configuration sync detected - 'router bgp 65002'` is logged every five seconds
+  for the whole timer. A change that is undone logs no such line at its commit.
+- **At the timeout the router synchronises instead of restoring.** For a change it undoes,
+  the log shows `%DMI-5-CONFIG_I: Configured from NETCONF/RESTCONF by system` one timer after
+  the commit. For a BGP change that line is missing, and `SYNC_START` and `SYNC_COMPLETE`
+  appear in its place.
+- **The router's own notifications say so.** A session subscribed to NETCONF notifications
+  receives `netconf-confirmed-commit` with `timeout`, then a `netconf-config-change` made by
+  the server: a `replace` of the description for the interface change, but a `create` of
+  neighbour 192.0.2.99 for the BGP change.
+- **Nothing is left pending.** After the timeout `cancel-commit` with the persist id is
+  refused ("incorrect persist-id"): the router holds the change as ordinary configuration.
+
+Two more things seen during these tests, both of which a program that restores the
+configuration itself has to allow for:
+
+- **After such a change the NETCONF running data store lacks parts of the configuration for
+  a while.** A reading taken then had no BGP configuration at all, while the command line
+  showed it. Restoring `router` from that reading removed the BGP configuration from the
+  router. Read until two readings a few seconds apart agree, and check against the command
+  line.
+- **After the timer undoes a change, the candidate still holds the edit**, and the next
+  commit brings it back unless the candidate is discarded first.
+
+Not known: whether releases after 17.13 behave the same (the lab has no later image), and
+whether Cisco knows of it. No public bug report was found, and none was filed from here.
+The Catalyst 9000v image of the lab did not boot. IOL 17.12.1 has no `netconf-yang`; its
+command-line rollback (`configure terminal revert timer`, the `ios` adapter's) undid a BGP
+neighbour, a neighbour description, a local user and an interface description.
+
+To repeat it: [`lab/cml-iosxe/timer_test.py`](../../lab/cml-iosxe/timer_test.py) runs the
+24 cases against one router and writes what was applied and what was left for each.
+
 ## Limits
 
-- **On IOS XE 17.13 the router's own timer does not undo a BGP change**: see above. The
-  server's watchdog does, up to about half a minute later than the timer. It restores whole
-  top-level parts, so a change somebody else made to the same part during the timer is
-  undone with it. If the machine running the server goes down before the timer, nothing
-  undoes the change.
+- **The router's own timer does not undo a BGP change, a local user or a VTY line setting**
+  (previous section; 17.3.8a and 17.13.1a for BGP). The server's watchdog does, up to about
+  half a minute later than the timer. It restores whole top-level parts, so a change
+  somebody else made to the same part during the timer is undone with it. If the machine
+  running the server goes down before the timer, nothing undoes the change. Whether the
+  watchdog can take its copy of the configuration while the data store lacks parts of it
+  (previous section) was not checked.
 - **XML is more work for the agent than command lines**, and the element names have to match
   the model exactly. Reading the part to change with `get_config` first avoids most errors.
 - **`GigabitEthernet1` is taken to be the management interface**, as in the lab, unless an inventory
