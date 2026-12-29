@@ -20,7 +20,7 @@ What the `iosxe` adapter expects of its upstream server, how a change is written
 - **List keys come from the routers' own YANG modules.** Run once, and again after a
   software upgrade:
 
-      uvx --from "multivendor-netconf-mcp==0.5.1" \
+      uvx --from "multivendor-netconf-mcp==0.5.2" \
           multivendor-netconf-mcp -f ~/.config/holddown/devices.json --models
 
   For every router in the file it fetches the modules of the configuration model from the
@@ -84,19 +84,21 @@ tested in December 2026 with NETCONF sent straight to the router, without the se
 watchdog: edit the candidate, `commit` with `confirmed`, a timeout of 30 or 60 seconds and a
 persist id, close the session, wait past the timeout, read the running configuration.
 
-| Change | CSR 1000V 17.3.8a | Catalyst 8000V 17.13.1a |
-|---|---|---|
-| Interface description | undone | undone |
-| BGP neighbour (`neighbor 192.0.2.99 remote-as 65099`) | **not undone** | **not undone** |
-| BGP neighbour description | not tested | **not undone** |
-| BGP `network` under the address family | not tested | **not undone** |
-| Local user (`username timertest privilege 1`) | undone | **not undone** |
-| `line vty 0 4` / `exec-timeout` | not tested | **not undone** |
+| Change | CSR 1000V 17.3.8a | Catalyst 8000V 17.12.2 | Catalyst 8000V 17.13.1a |
+|---|---|---|---|
+| Interface description | undone | undone | undone |
+| BGP neighbour (`neighbor 192.0.2.99 remote-as 65099`) | **not undone** | **not undone** | **not undone** |
+| BGP neighbour description | not tested | **not undone** | **not undone** |
+| BGP `network` under the address family | not tested | **not undone** | **not undone** |
+| Local user (`username timertest privilege 1`) | undone | **not undone** | **not undone** |
+| `line vty 0 4` / `exec-timeout` | not tested | **not undone** | **not undone** |
 
 Undone on 17.13.1a, and not tested on 17.3.8a: a static route, an OSPF network, a new OSPF
 process, an OSPF cost on an interface, an IS-IS timer, a prefix list, a route map, an access
 list, a VRF, a new loopback, a secondary address, an interface shutdown, an NTP server, a
 logging host, the SNMP location, the hostname, a banner, and a class map with a policy map.
+On 17.12.2 (a Cisco DevNet sandbox) the same changes were undone, except two that could not
+be tested there: the interface shutdown and the secondary address.
 
 What goes with a change that is not undone:
 
@@ -117,11 +119,14 @@ What goes with a change that is not undone:
 Two more things seen during these tests, both of which a program that restores the
 configuration itself has to allow for:
 
-- **After such a change the NETCONF running data store lacks parts of the configuration for
-  a while.** A reading taken then had no BGP configuration at all, while the command line
-  showed it. Restoring `router` from that reading removed the BGP configuration from the
-  router. Read until two readings a few seconds apart agree, and check against the command
-  line.
+- **The NETCONF running data store can lack configuration that the router has**, and
+  waiting does not help. Readings after some of these tests had no BGP configuration at
+  all, or lacked a neighbour, while the command line showed both; two readings in a row
+  agreed and both were wrong. One case repeats every time on 17.13.1a: `network`,
+  `redistribute` and a neighbour's route map written directly under `router bgp` are not in
+  the reading until an `address-family ipv4` exists. Restoring the whole of `router` from
+  such a reading deletes what it lacks. Undo only what the change wrote, compare with
+  `show running-config` afterwards, and do not save to startup if a line is missing.
 - **After the timer undoes a change, the candidate still holds the edit**, and the next
   commit brings it back unless the candidate is discarded first.
 
@@ -132,17 +137,25 @@ command-line rollback (`configure terminal revert timer`, the `ios` adapter's) u
 neighbour, a neighbour description, a local user and an interface description.
 
 To repeat it: [`lab/cml-iosxe/timer_test.py`](../../lab/cml-iosxe/timer_test.py) runs the
-24 cases against one router and writes what was applied and what was left for each.
+24 cases against one router and writes what was applied and what was left for each. Give it
+your interface, AS number and an existing BGP neighbour with `--interface`, `--as` and
+`--neighbor`. Use a lab router: it changes BGP, users and VTY lines, and one case shuts the
+interface down. The runs behind the table are next to it, `results-xe2.json` (17.13.1a) and
+`results-cat8k.json` (17.12.2); 17.3.8a was tested by hand and has no file.
 
 ## Limits
 
 - **The router's own timer does not undo a BGP change, a local user or a VTY line setting**
-  (previous section; 17.3.8a and 17.13.1a for BGP). The server's watchdog does, up to about
-  half a minute later than the timer. It restores whole top-level parts, so a change
-  somebody else made to the same part during the timer is undone with it. If the machine
-  running the server goes down before the timer, nothing undoes the change. Whether the
-  watchdog can take its copy of the configuration while the data store lacks parts of it
-  (previous section) was not checked.
+  (previous section; 17.3.8a, 17.12.2 and 17.13.1a for BGP). The server's watchdog does, up to about
+  half a minute later than the timer. If the machine running the server goes down before
+  the timer, nothing undoes the change.
+- **Up to multivendor-netconf-mcp 0.5.1 that watchdog can delete working configuration**,
+  and so can `rollback_commit`. Both restore whole top-level parts from a NETCONF reading,
+  which can lack what the router has (previous section), and save the result to startup.
+  Reproduced on 17.13.1a: a new `network` under `address-family ipv4`, left unconfirmed on
+  a router without that address family, cost it an existing `network`, `redistribute
+  static` and a route map. Since 0.5.2 the server takes back only what the change wrote,
+  and does not save when the command line shows that something is missing.
 - **XML is more work for the agent than command lines**, and the element names have to match
   the model exactly. Reading the part to change with `get_config` first avoids most errors.
 - **`GigabitEthernet1` is taken to be the management interface**, as in the lab, unless an inventory

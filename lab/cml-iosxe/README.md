@@ -77,15 +77,18 @@ change in place too. Changes that need no such sync, such as an interface descri
 static route, are rolled back. Turning `netconf-yang feature side-effect-sync` off, or
 keeping the session open, changes nothing. Which other changes behave this way, and on
 which releases, is in [docs/iosxe.md](../../docs/platforms/iosxe.md#the-routers-timer-does-not-undo-every-change);
-`timer_test.py` in this folder repeats the test.
+`timer_test.py` in this folder repeats the test. `results-xe2.json` (17.13.1a) holds every run
+in order, those with earlier versions of the script among them: its first `logging-host` run
+says `NOT-UNDONE` because NETCONF's reading had lacked the BGP configuration, and the later
+runs show it undone. `results-cat8k.json` is one run on 17.12.2.
 
 **The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
 the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
 that outlives the server and the agent's connection. Fifteen seconds after the timer, if the
-change was not confirmed and is still there, the watchdog replaces the top-level parts of
-the configuration the change touched (for a BGP change, `router`) with what they held
-before, and saves. A change the router has already undone and a confirmed change are left
-alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
+change was not confirmed and is still there, the watchdog takes back what the change wrote,
+compares with the command line, and saves if nothing from before is missing. Versions up to
+0.5.1 [could delete working configuration](../../docs/platforms/iosxe.md#limits) here. A
+change the router has already undone and a confirmed change are left alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
 case.
 
 ## The adapter and the platform
