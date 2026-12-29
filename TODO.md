@@ -299,9 +299,11 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       image than the lab has), and a report to Cisco (none filed; no public one was found).
 - [ ] After a timer on IOS XE, have Holddown compare the running configuration with the one
       before the change and say so when they differ, whatever the server's watchdog did.
-- [ ] Check in multivendor-netconf-mcp: that the watchdog's copy of the configuration cannot
-      be taken while the NETCONF data store lacks parts of it after a sync, and that the
-      candidate is discarded after a timer has undone a change.
+- [ ] Upgrade the bastion to multivendor-netconf-mcp 0.5.2: up to 0.5.1 it can delete working
+      BGP configuration when it takes a change back on IOS XE (`docs/platforms/iosxe.md`,
+      Limits).
+- [ ] Check in multivendor-netconf-mcp that the candidate is discarded after a timer has
+      undone a change.
 - [ ] The IOS XE watchdog dies with its machine. A rollback the router itself holds (an
       EEM applet or `configure replace` armed on the router) would not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.

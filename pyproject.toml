@@ -35,7 +35,7 @@ dev = [
     "netmiko>=4.3,<5",      # the built-in IOS server, for its tests
     "anthropic>=1,<2",      # the impact summary (holddown/reword.py), for its tests
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
-    "multivendor-netconf-mcp==0.5.1",
+    "multivendor-netconf-mcp==0.5.2",
 ]
 
 # The README as PyPI shows it: a link to a file of the repository is made a link to that

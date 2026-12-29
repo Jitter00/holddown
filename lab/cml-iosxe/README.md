@@ -82,10 +82,10 @@ which releases, is in [docs/iosxe.md](../../docs/platforms/iosxe.md#the-routers-
 **The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
 the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
 that outlives the server and the agent's connection. Fifteen seconds after the timer, if the
-change was not confirmed and is still there, the watchdog replaces the top-level parts of
-the configuration the change touched (for a BGP change, `router`) with what they held
-before, and saves. A change the router has already undone and a confirmed change are left
-alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
+change was not confirmed and is still there, the watchdog takes back what the change wrote,
+compares with the command line, and saves if nothing from before is missing. Versions up to
+0.5.1 [could delete working configuration](../../docs/platforms/iosxe.md#limits) here. A
+change the router has already undone and a confirmed change are left alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
 case.
 
 ## The adapter and the platform
