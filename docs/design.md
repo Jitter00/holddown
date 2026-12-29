@@ -411,7 +411,10 @@ A failure either stops a change before it reaches the router or leaves it to rol
 | The commit is not what the dry run showed | The confirm is refused; the router rolls back at its timer | `commit-differs`, notified |
 | A check cannot be run, or a router cannot be reached, when the check window ends | It counts as failed: Holddown rolls back the routers it can reach; the others have their timer | `checks-failed` |
 | The witness cannot read a production router | The commit is not confirmed, unless the policy says `required: false` | `witness-read` |
-| The proxy is gone before the confirm | The router's own timer rolls the change back; the sweep looks afterwards | The sweep's audit entry |
+| A change is not confirmed before its timer | The router rolls it back; Holddown looks afterwards | `change-failed`, notified |
+| A router cannot be reached at the confirm | The confirm is refused; the router has its timer | `router-unreachable`, notified at once |
+| A commit ends in an error | If the reply says nothing was changed, that is the end; else the router is held and looked at after the timer | `change-failed` or `not-rolled-back`, notified |
+| The proxy is gone before the confirm | The router's own timer rolls the change back; the sweep looks afterwards | `change-failed` from the sweep, notified |
 | A change is still on the router after its timer | Reported, not undone | `not-rolled-back`, notified |
 | A notification cannot be sent | Logged; the change goes on | `notify-failed` |
 | The model summary does not arrive | The request is made without one | `impact-summary` in the audit log |

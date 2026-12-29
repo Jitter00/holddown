@@ -453,7 +453,8 @@ def test_a_set_is_committed_all_at_once_where_the_policy_says_so(policy):
 
     session, (made, result) = play(policy, routers, script)
     assert "all at once: xe1, xe2, xe4" in made[1]
-    assert result[0] and "failed on xe2 (the commit failed)" in result[1]
+    assert result[0]
+    assert "failed on xe2 (the commit failed, and the change may be on it)" in result[1]
     assert "Committed: xe1, xe4" in result[1]
     assert sorted(routers.sent(COMMIT)) == ["xe1", "xe2", "xe4"]
     (record,) = events("change-set-stopped")

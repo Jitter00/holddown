@@ -1427,6 +1427,12 @@ def _confirm(policy, state, args):
                        f"will ask {router} whether it did and say so at a later call. To "
                        f"make the change again, start with a dry run once that is known.",
                        label, pending.change_hash)
+    if pending.failed == "commit":
+        return Verdict("deny", "commit-failed",
+                       f"The commit on {router} ended in an error, so Holddown does not know "
+                       f"whether the change is on {router} and will not confirm it. It looks "
+                       f"at {router} after the timer. Tell the human.",
+                       label, pending.change_hash)
     if pending.differs:
         return Verdict("deny", "commit-differs",
                        f"What {router} changed at the commit is not what the dry run showed "

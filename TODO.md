@@ -116,8 +116,13 @@ already listed further down, this names its section and the item stays there.
       break-glass should be refused when nobody can be told.
 - [ ] Send a break-glass notification from a real `holddown approve --alone`, and one to a
       real chat service; so far the receiver was a local listener.
-- [ ] Notify when a production commit is refused as a lockout, and when a confirm was
-      refused until its timer ran out (`state-not-reached`).
+- [ ] Notify when a production commit is refused as a lockout.
+- [ ] Of the notices of a failed change, the one of a change that was not confirmed and
+      rolled back was run on vSRX 20.4 (2026-12-29), with an approval in Slack and
+      without. The others were run against a stand-in only. Then on a router: cut the path during a commit and during a
+      confirm, on NX-OS above all, where a confirm cut off halfway leaves the change in
+      place and not saved. A proxy that is killed (not stopped) during a commit leaves no
+      record of it.
 - [ ] Run the look after a timer on IOS, IOS XE and IOS XR.
 - [ ] Run the BGP check on IOS and IOS XE; their parsers were written from the output
       format and tested with examples.

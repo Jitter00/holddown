@@ -149,14 +149,12 @@ topology:
 #   command: [ssh, -F, ~/.config/holddown/witness_ssh_config]
 #   required: false               # confirm also when the witness could not read the router
 
-# Tell a person when break-glass is used, when a commit changed something else than its
-# dry run, or when an unconfirmed change was not rolled back. Try it: holddown notify-test
+# Tell a person when a change that was sent to a router does not end confirmed (always, with
+# this section), and when break-glass is used. Try it: holddown notify-test
 # notify:
 #   webhook: https://hooks.example.com/...      # gets {{"text": "..."}} as JSON
 #   command: [/usr/local/bin/holddown-notify]   # gets the event as JSON on stdin
-#   events: [break-glass, commit-differs, not-rolled-back, change-set-split,
-#            change-set-stopped, rolled-back-early]
-#   # also: approval-requested, approval-given, approval-denied
+#   events: [break-glass]       # also: approval-requested, approval-given, approval-denied
 #   # approval_detail: true   # an approval-requested message then ends with what
 #   #                         # `holddown show` prints, the diff included; that sends
 #   #                         # configuration to the chat service
