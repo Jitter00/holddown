@@ -293,9 +293,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 - [ ] On IOS XR, show the router's own diff of the pending change (`get-cli-config-diff`)
       next to the server's comparison.
-- [ ] Which IOS XE changes the router's timer does not undo was tested on 17.3.8a and
-      17.13.1a (2026-12-27, `docs/platforms/iosxe.md`): BGP on both, a local user and a VTY
-      line setting on 17.13.1a. Open: a release after 17.13 (needs a newer Catalyst 8000V
+- [ ] Which IOS XE changes the router's timer does not undo was tested on 17.3.8a,
+      17.12.2 and 17.13.1a (`docs/platforms/iosxe.md`): BGP on all three, a local user and a
+      VTY line setting on the last two. Open: a release after 17.13 (needs a newer Catalyst 8000V
       image than the lab has), and a report to Cisco (none filed; no public one was found).
 - [ ] After a timer on IOS XE, have Holddown compare the running configuration with the one
       before the change and say so when they differ, whatever the server's watchdog did.

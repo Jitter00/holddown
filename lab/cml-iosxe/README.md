@@ -77,7 +77,10 @@ change in place too. Changes that need no such sync, such as an interface descri
 static route, are rolled back. Turning `netconf-yang feature side-effect-sync` off, or
 keeping the session open, changes nothing. Which other changes behave this way, and on
 which releases, is in [docs/iosxe.md](../../docs/platforms/iosxe.md#the-routers-timer-does-not-undo-every-change);
-`timer_test.py` in this folder repeats the test.
+`timer_test.py` in this folder repeats the test. `results-xe2.json` (17.13.1a) holds every run
+in order, those with earlier versions of the script among them: its first `logging-host` run
+says `NOT-UNDONE` because NETCONF's reading had lacked the BGP configuration, and the later
+runs show it undone. `results-cat8k.json` is one run on 17.12.2.
 
 **The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
 the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
