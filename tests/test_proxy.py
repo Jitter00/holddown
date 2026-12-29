@@ -685,8 +685,10 @@ def test_a_vrf_that_cannot_be_read_leaves_the_sessions_unread(monkeypatch):
 def test_sessions_that_cannot_be_read_are_not_taken_for_good(monkeypatch):
     up = bgp_output("junos", "10.0.1.2", True)
     diff = CASES["junos"]["dry_run_reply"].split("Changes:\n")[1]
+    monkeypatch.setattr(proxy, "PROBE_AGAIN", 0)
     _, _, results = confirm_with_sessions("junos", monkeypatch, diff, [up, "Error: no route"])
-    assert "could not be read" in results[3].content[0].text
+    assert "(router-unreachable)" in results[3].content[0].text
+    assert "could not be read" in audit_events("state-checked")[-1]["problems"][0]
 
 
 def test_a_commit_that_differs_is_told_to_a_person(tmp_path, monkeypatch):

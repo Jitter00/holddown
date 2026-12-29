@@ -7,7 +7,7 @@ that a person hears of them without having to ask.
     notify:
       webhook: https://hooks.example.com/...        # gets {"text": "..."} as JSON
       command: [/usr/local/bin/holddown-notify]     # gets the event as JSON on stdin
-      events: [break-glass, commit-differs, not-rolled-back, change-set-split]
+      events: [break-glass, approval-requested]     # see ALWAYS
       approval_detail: true                         # see below
 
 A message says what happened, where, and to which change. It carries no configuration and
@@ -22,10 +22,12 @@ import json
 import urllib.request
 from dataclasses import dataclass
 
-EVENTS = ("break-glass", "commit-differs", "not-rolled-back", "change-set-split",
-          "change-set-stopped", "rolled-back-early", "approval-requested",
-          "approval-given", "approval-denied")
-DEFAULT = EVENTS[:6]
+# A change that was sent to a router and did not end confirmed. A person is always told of
+# these where there is a `notify` section, whatever its `events` lists.
+ALWAYS = ("change-failed", "router-unreachable", "commit-differs", "not-rolled-back",
+          "change-set-split", "change-set-stopped", "rolled-back-early")
+EVENTS = ("break-glass", *ALWAYS, "approval-requested", "approval-given", "approval-denied")
+DEFAULT = ("break-glass", *ALWAYS)
 TIMEOUT = 10        # seconds a webhook or a command gets
 DETAIL = 3000       # characters of an approval request's description a message carries
 
@@ -40,8 +42,26 @@ def _plain(value, limit=200):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+def _origin(record):
+    """The approval and the reason a failed change goes back to, as the end of a message."""
+    parts = []
+    if record.get("request"):
+        by = f", approved by {_plain(record['approver'])}" if record.get("approver") else ""
+        parts.append(f"Request {_plain(record['request'])}{by}.")
+    if record.get("reason"):
+        parts.append(f'The agent\'s reason: "{_plain(record["reason"], 300)}"')
+    return "\n" + " ".join(parts) if parts else ""
+
+
 def notice(record):
     """(name, text) for an audit record that a person should hear of, else None."""
+    found = _notice(record)
+    if found and found[0] in ALWAYS:
+        return found[0], found[1] + _origin(record)
+    return found
+
+
+def _notice(record):
     event, get = record.get("event"), lambda key: _plain(record.get(key, "?"))
     # The commit's owner where the record names one: after a timer, the proxy that looks
     # at the router is not always the one that made the commit.
@@ -58,11 +78,64 @@ def notice(record):
         return "commit-differs", (
             f"Holddown: a commit on {get('router')}{whose} changed something else than its "
             f"dry run showed ({get('note')}; change {get('hash')}). {end}")
+    if event == "commit-failed" and record.get("state") == "not-applied":
+        if record.get("change_set"):        # change-set-stopped tells of it
+            return None
+        return "change-failed", (
+            f"Holddown: {get('router')}: change failed at its commit, and nothing was changed "
+            f"on the router (change {get('hash')}{whose}). `holddown log` has what the "
+            f"router's server said.")
+    if event == "router-unreachable":
+        left = record.get("left") or 0
+        end = (f"The router rolls the change back by itself in {_plain(left)} seconds if it "
+               f"is not confirmed by then" if left else "Its timer has run out")
+        if record.get("failed") == "commit":
+            end = "The change may or may not be on the router"
+        return "router-unreachable", (
+            f"Holddown: {get('router')}: cannot be reached {get('when')} of a change that is "
+            f"not confirmed (change {get('hash')}{whose}). {end}. Holddown looks at it "
+            f"again after that and tells you how it ended.")
+    if event == "change-set-failed":
+        return None if record.get("told") else ("change-failed", (
+            f"Holddown: {get('router')}: change set failed and is off the routers again "
+            f"(change set {get('change_set')}{whose}). It was not confirmed. Why: "
+            f"{_plain(record.get('why', '?'), 400)}."))
+    if event == "timer-expired" and record.get("state") == "rolled-back":
+        if record.get("told") or record.get("change_set"):      # a set is told of as one
+            return None
+        if record.get("failed") == "commit":
+            return "change-failed", (
+                f"Holddown: {get('router')}: change failed, its commit ended in an error "
+                f"(change {get('hash')}{whose}). Holddown looked at the router since: the "
+                f"change is not on it.")
+        return "change-failed", (
+            f"Holddown: {get('router')}: change failed and was rolled back (change "
+            f"{get('hash')}{whose}). It was not confirmed before its timer ran out. Why: "
+            f"{_plain(record.get('why', '?'), 400)}.")
+    if event == "timer-expired" and record.get("state") == "still-in-place" \
+            and record.get("failed"):
+        if record["failed"] == "commit":
+            return "not-rolled-back", (
+                f"Holddown: the commit of a change on {get('router')}{whose} ended in an "
+                f"error, but the change is on the router and stays (change {get('hash')}). "
+                f"Nobody checked or confirmed it, and it may not be saved to the startup "
+                f"configuration.")
+        return "not-rolled-back", (
+            f"Holddown: an unconfirmed change on {get('router')}{whose} outlived its timer "
+            f"and was not rolled back (change {get('hash')}). Its confirm ended in an error "
+            f"and may have gone through in part: the change stays, and may not be saved to "
+            f"the startup configuration.")
     if event == "timer-expired" and record.get("state") == "still-in-place":
         return "not-rolled-back", (
             f"Holddown: an unconfirmed change on {get('router')}{whose} outlived its timer "
             f"and was not rolled back (change {get('hash')}). Something else made it "
             f"permanent, without the check and the confirm.")
+    if (event == "timer-expired" and record.get("state") == "unclear"
+            and record.get("failed") == "commit"):
+        return "not-rolled-back", (
+            f"Holddown: the commit of a change on {get('router')}{whose} ended in an error, "
+            f"and Holddown could not tell whether the change is on the router "
+            f"({get('note')}; change {get('hash')}).")
     if event == "timer-expired" and record.get("state") == "unclear":
         return "not-rolled-back", (
             f"Holddown: the timer of an unconfirmed change on {get('router')}{whose} ran "
@@ -172,7 +245,7 @@ class Notifier:
         cannot be sent must not stop the proxy. `detail` is the description of an approval
         request, which the message ends with when the policy asks for it."""
         found = notice(record)
-        if not found or found[0] not in self.events:
+        if not found or found[0] not in (*self.events, *ALWAYS):
             return None
         name, text = found
         if detail and self.detail and name == "approval-requested":

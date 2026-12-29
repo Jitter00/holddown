@@ -271,6 +271,14 @@ class Server:
         return import_module(f"{__name__}.{module}").PLATFORM if module else None
 
 
+# What a server says of a commit that failed and left the router as it was. A failed commit
+# whose reply says none of this may be on the router all the same: the connection can drop
+# after the router took it.
+UNTOUCHED = re.compile(
+    r"nothing was (?:changed|(?:loaded or )?committed)|nothing to commit"
+    r"|the whole change was taken back|no configuration changes detected", re.I)
+
+
 @dataclass(frozen=True)
 class Adapter:
     """A platform and its server, for one router. A field of either reads as its own:

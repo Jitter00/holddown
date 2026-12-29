@@ -79,6 +79,21 @@ class Pending:
     # When the checks have to have passed: after it, a change that is not in the state it
     # is held to is rolled back at once. 0: it has until its timer.
     check_by: float = 0
+    # For the person who is told when the change does not end confirmed. `failed` is the
+    # call that ended in an error, "commit" or "confirm" (a commit on record for that may
+    # or may not be on the router).
+    failed: str = ""
+    why: str = ""           # why it is not confirmed so far, in Holddown's own words
+    told: bool = False      # a person was told already that it will roll back
+    lost: bool = False      # a person was told that the router cannot be reached
+    # The members of its change set whose timers ran out before this one's: {router:
+    # [state, why, told]}. The last one's look tells of the whole set.
+    ended: dict = field(default_factory=dict)
+    # What it goes back to, for the same person: the approval it was committed with, where
+    # it needed one, and the agent's reason.
+    request: str = ""
+    approver: str = ""
+    reason: str = ""
 
 
 @dataclass

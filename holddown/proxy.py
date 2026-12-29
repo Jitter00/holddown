@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 from pathlib import Path
 
@@ -263,6 +264,20 @@ PROBE_AGAIN = 5     # seconds between two tries
 LOOK_AGAIN = 60     # seconds between two tries
 
 
+def origin(change):
+    """The approval and the reason of an unconfirmed commit, or of a verdict, as fields of
+    an audit record: a person who is told of it can find what was approved."""
+    return {key: value for key in ("request", "approver", "reason")
+            if (value := getattr(change, key, "")) and not (
+                key == "reason" and isinstance(change, pol.Verdict))}
+
+
+def why_not(pending):
+    """Why an unconfirmed change was not confirmed, for the person who is told."""
+    return pending.why or ("the agent did not confirm it" if pending.checked else
+                           "the agent did not look at the router and confirm it")
+
+
 async def rolled_back(upstream, policy, session, router, pending):
     """Ask the router, with a new dry run of the change, whether it rolled back an
     unconfirmed change; returns "rolled-back", "still-in-place", "unclear", or "unseen" when
@@ -287,10 +302,16 @@ async def rolled_back(upstream, policy, session, router, pending):
     state = "unclear" if state == "unseen" else state
     session.notices.append(st.audit(
         "timer-expired", router=router, hash=pending.change_hash[:8], state=state,
-        owner=pending.user, **_in_set(pending),
+        owner=pending.user, **_in_set(pending), why=why_not(pending), told=pending.told,
+        **origin(pending), **({"failed": pending.failed} if pending.failed else {}),
         note=note or {"rolled-back": "a dry run of the change shows its diff again",
                       "still-in-place": "a dry run of the change changes nothing"}[state]))
-    if state == "still-in-place":
+    if state == "still-in-place" and pending.failed:
+        session.alerts.append(
+            f"Holddown: the {pending.failed} of the change on {router} ended in an error, "
+            f"but {router} holds the change and does not roll it back. It was not checked "
+            f"and confirmed as it should be, and may not be saved. Tell the human now.")
+    elif state == "still-in-place":
         session.alerts.append(
             f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
             f"{router} still holds the change: it was not rolled back. Something else "
@@ -307,11 +328,44 @@ async def rolled_back(upstream, policy, session, router, pending):
 async def look_after_timers(upstream, policy, session):
     """Look at every router whose unconfirmed commit has outlived its timer and the grace
     period, tell who has to be told, and return {router: state}."""
-    states = {}
-    for router, pending in session.expire(policy.grace).items():
+    states, expired = {}, session.expire(policy.grace)
+    for router, pending in expired.items():
         states[router] = await rolled_back(upstream, policy, session, router, pending)
+    sets = {}
+    for router, pending in expired.items():
+        if pending.change_set:
+            sets.setdefault(pending.change_set, {})[router] = pending
+    for key, members in sets.items():
+        set_ended(session, key, members, states)
     await tell_people(policy, session)
     return states
+
+
+def set_ended(session, key, members, states):
+    """Tell of a change set that was not confirmed once, when the last of its members has
+    been looked at: their timers do not run out in the same second. What is known by then
+    is kept with the members that are left."""
+    ended = {}
+    for router, pending in members.items():
+        ended.update(pending.ended)
+        if states[router] != "unseen":
+            ended[router] = [states[router], why_not(pending), pending.told]
+    left = [(router, pending) for router, pending in list(session.pending.items())
+            if pending.change_set == key]
+    for router, pending in left:
+        pending.ended = {**pending.ended, **ended}
+        session.pending[router] = pending
+    gone = {router: rest for router, (state, *rest) in ended.items() if state == "rolled-back"}
+    if left or not gone:
+        return
+    reasons = {}
+    for router, (why, _) in gone.items():
+        reasons.setdefault(why, []).append(router)
+    first = next(iter(members.values()))
+    session.notices.append(st.audit(
+        "change-set-failed", change_set=key[:8], router=", ".join(gone),
+        owner=first.user, **origin(first), told=all(told for _, told in gone.values()),
+        why="; ".join(f"{', '.join(routers)}: {why}" for why, routers in reasons.items())))
 
 
 async def watch_inherited(upstream, policy, session, now=time.time):
@@ -1606,10 +1660,81 @@ def build(upstream, policy, session, source=None):
             return note
         session.pending.pop(router, None)
         record = st.audit("rolled-back-now", router=router, hash=held.change_hash[:8],
-                          owner=held.user, why=why, **_in_set(held))
+                          owner=held.user, why=why, **origin(held), **_in_set(held))
         if tell:
             session.notices.append(record)
         return ""
+
+    def not_confirmed(router, why, **fields):
+        """Keep with an unconfirmed change why it is not confirmed so far, for the person
+        who is told if it ends that way. Returns it, None when there is none."""
+        held = session.pending.get(router)
+        if held is not None:
+            held.why = why
+            for name, value in fields.items():
+                setattr(held, name, value)
+            session.pending[router] = held      # written back: it may be on disk
+        return held
+
+    def unreachable(routers, when):
+        """Have a person told, once for each change, that Holddown cannot reach these
+        routers while their change is not confirmed: there may be time to act."""
+        new = [router for router in routers
+               if (held := session.pending.get(router)) is not None and not held.lost]
+        for router in new:
+            not_confirmed(router, f"Holddown could not reach {router} {when}", lost=True)
+        if new:
+            held = session.pending[new[0]]
+            session.notices.append(st.audit(
+                "router-unreachable", router=", ".join(new), hash=held.change_hash[:8],
+                owner=held.user, when=when, left=max(map(left_of, new)),
+                **origin(held), **({"failed": held.failed} if held.failed else {}),
+                **_in_set(held)))
+
+    async def lost(router, when):
+        """Whether a router with an unconfirmed change cannot be reached; if so, a person
+        is told now."""
+        if await reached(router):
+            return False
+        unreachable([router], when)
+        return True
+
+    def commit_failed(router, a, args, verdict, said):
+        """Put a commit that ended in an error on record. Where the server says that it
+        changed nothing, that is the end of it. Else the router may hold the change: it is
+        looked at as after any timer. Not before: a dry run can confirm a timed commit that
+        did go in (Junos' commit check does). Returns what to tell the agent."""
+        digest, timer = verdict.change_hash, args.get(a.timer)
+        untouched = bool(adapters.UNTOUCHED.search(said))
+        plan, member_of = session.plans.get(digest), session.sets.get(verdict.change_set)
+        reason = getattr(member_of or plan, "reason", "")
+        record = st.audit(
+            "commit-failed", router=router, hash=digest[:8], owner=session.user, timer=timer,
+            state="not-applied" if untouched else "unclear",
+            note=" ".join(said.split())[:300], **_in_set(verdict), **origin(verdict),
+            **({"reason": reason} if reason else {}))
+        if untouched:
+            session.notices.append(record)
+            return ""
+        seconds = a.timer_seconds * int(timer or 0)
+        pending = session.pending[router] = st.Pending(
+            digest, time.time() + seconds, user=session.user,
+            differs="the commit ended in an error",
+            args={key: args[key] for key in (a.router, a.config, a.format)
+                  if key and key in args},
+            diff=plan.diff if plan else None, change_set=verdict.change_set,
+            failed="commit", why="its commit ended in an error", request=verdict.request,
+            approver=verdict.approver, reason=reason)
+        start(watch(router, pending))
+        return (f"Holddown: this commit ended in an error that does not say whether the "
+                f"change is on {router}. Holddown lets nothing else be committed there "
+                f"until it has looked, about {seconds + (policy.grace(router) or 0)} seconds "
+                f"from now. Tell the human.")
+
+    def start(look):
+        task = asyncio.create_task(look)
+        watchers.add(task)
+        task.add_done_callback(watchers.discard)
 
     def left_of(router):
         held = session.pending.get(router)
@@ -1631,6 +1756,9 @@ def build(upstream, policy, session, source=None):
                 st.audit("checks-failed", router=router, hash=now.change_hash[:8],
                          problems=problems)
                 note = await roll_back(router, why)
+                if note:
+                    not_confirmed(router, f"it was not in the state it is held to ({why})")
+                    await lost(router, "when the checks were due")
                 session.alerts.append(
                     f"Holddown: the change on {router} was not in the state it is held "
                     f"to when its checks were due ({why}). " + (
@@ -1657,21 +1785,23 @@ def build(upstream, policy, session, source=None):
     async def undo_set(change_set, why):
         """Roll back every member of a set that is committed and not confirmed, the last
         one committed first. Returns (routers rolled back, {router: why not})."""
-        done, failed = [], {}
+        done, failed, back_to = [], {}, {}
         for member in reversed(change_set.members):
             router = member["router"]
             held = session.pending.get(router)
             if (member["hash"] in change_set.confirmed or held is None
                     or held.change_set != change_set.hash):
                 continue
+            back_to = origin(held)
             note = await roll_back(router, why, tell=False)
             if note:
                 failed[router] = note
+                not_confirmed(router, f"the set was not in the state it is held to ({why})")
             else:
                 done.append(router)
         session.notices.append(st.audit(
             "change-set-rolled-back", change_set=change_set.id, rolled_back=done,
-            failed=failed, why=why, owner=change_set.user))
+            failed=failed, why=why, owner=change_set.user, **back_to))
         if not failed:
             session.sets.pop(change_set.hash, None)
         return done, failed
@@ -2156,6 +2286,8 @@ def build(upstream, policy, session, source=None):
                 if (now is None or now.change_hash != member["hash"]
                         or now.change_set != change_set.hash):
                     return reply, "the commit failed"
+                if now.failed:
+                    return reply, "the commit failed, and the change may be on it"
                 if now.differs:
                     return reply, (f"what it changed is not what its dry run showed "
                                    f"({now.differs})")
@@ -2183,9 +2315,16 @@ def build(upstream, policy, session, source=None):
                 if not change_set.committed:    # a set serves one commit, begun or not
                     change_set.committed.append("")
                     session.sets[change_set.hash] = change_set
+                for member in change_set.members:
+                    now = session.pending.get(member["router"])
+                    if (now is not None and now.change_set == change_set.hash
+                            and now.failed != "commit"):
+                        not_confirmed(member["router"], f"the set's commit failed on {router}",
+                                      told=True)
                 session.notices.append(st.audit(
                     "change-set-stopped", change_set=change_set.id, router=router,
-                    note=problem, committed=done))
+                    note=problem, committed=done, **origin(verdict),
+                    **({"reason": change_set.reason} if change_set.reason else {})))
                 where = ("failed on " + ", ".join(f"{r} ({p})" for r, p in failed)
                          if policy.set_commit == "together" else
                          f"stopped at {router}: {problem}")
@@ -2203,9 +2342,7 @@ def build(upstream, policy, session, source=None):
                      approver=verdict.approver)
             by, soon = set_check_by(change_set), ""
             if by:
-                task = asyncio.create_task(check_set_later(change_set.hash, by))
-                watchers.add(task)
-                task.add_done_callback(watchers.discard)
+                start(check_set_later(change_set.hash, by))
                 soon = (f" Holddown looks at the set itself in {int(by - time.time())} "
                         f"seconds, and rolls it back at once if it is not in the state "
                         f"it is held to by then.")
@@ -2250,25 +2387,29 @@ def build(upstream, policy, session, source=None):
                            ("bad-argument", f"{name} takes `change_set` and nothing else.")),
                    routers, verdict.label, verdict.change_set)
         left = [m for m in change_set.members if m["hash"] not in change_set.confirmed]
-        lost, unsettled = await set_problems(change_set, left)
+        away, unsettled = await set_problems(change_set, left)
         by = set_check_by(change_set)
-        if (lost or unsettled) and by and time.time() >= by:
-            why = said(lost, unsettled)
+        if (away or unsettled) and by and time.time() >= by:
+            why = said(away, unsettled)
             st.audit("checks-failed", change_set=change_set.id, problems=unsettled,
-                     unreachable=lost)
+                     unreachable=away)
             done, failed = await undo_set(change_set, why)
             refuse(name, "checks-failed", undone(change_set, why, done, failed), routers,
                    verdict.label, change_set.hash)
         soon = (f" The checks are due in {int(by - time.time())} seconds: if the set is "
                 f"not in that state by then, Holddown rolls it back at once." if by else "")
-        if lost:
+        if away:
+            unreachable(away, "before the confirm")
             refuse(name, "member-unreachable",
-                   f"Holddown cannot reach {', '.join(lost)} with change set "
+                   f"Holddown cannot reach {', '.join(away)} with change set "
                    f"{change_set.id} in place, so no member was confirmed. Every member "
                    f"rolls back by itself when its timer runs out. If the router should "
                    f"be reachable, call {name} again; if not, let the set roll back, and "
                    f"tell the human.{soon}", routers, verdict.label, change_set.hash)
         if unsettled:
+            for router, problems in unsettled.items():
+                not_confirmed(router, f"it was not in the state the set is held to "
+                                      f"({', '.join(problems)})")
             what = "; ".join(f"{router}: {', '.join(problems)}"
                              for router, problems in unsettled.items())
             refuse(name, "state-not-reached",
@@ -2308,9 +2449,14 @@ def build(upstream, policy, session, source=None):
                                   f"every router: {', '.join(routers)}."))
             return content
         kept = [m["router"] for m in change_set.members if m["hash"] in change_set.confirmed]
+        back_to = {}
+        for router in failed:
+            held = not_confirmed(router, "its confirm ended in an error", failed="confirm",
+                                 told=True)
+            back_to = origin(held) if held else back_to
         session.notices.append(st.audit(
             "change-set-split", change_set=change_set.id, router=", ".join(failed),
-            confirmed=kept, failed=failed))
+            confirmed=kept, failed=failed, **back_to))
         raise Refused(
             f"Holddown: change set {change_set.id} is SPLIT. Confirmed, and staying: "
             f"{', '.join(kept) or 'none'}. Not confirmed: {', '.join(failed)}, which roll "
@@ -2375,6 +2521,9 @@ def build(upstream, policy, session, source=None):
                 st.audit("checks-failed", router=router, hash=held.change_hash[:8],
                          problems=problems)
                 note = await roll_back(router, why)
+                if note:
+                    not_confirmed(router, f"it was not in the state it is held to ({why})")
+                    await lost(router, "at the confirm")
                 raise Refused(
                     f"Holddown refused this call (checks-failed). The change on {router} "
                     f"was not in the state it is held to when its checks were due ({why}). "
@@ -2384,7 +2533,16 @@ def build(upstream, policy, session, source=None):
                     + " Tell the human; do not make the change again before they have "
                       "looked.")
             if problems:
+                not_confirmed(router, f"it was not in the state it is held to "
+                                      f"({'; '.join(problems)})")
+                away = held is not None and await lost(router, "at the confirm")
                 left = left_of(router)
+                if away:
+                    raise Refused(
+                        f"Holddown refused this call (router-unreachable). Holddown cannot "
+                        f"reach {router}, so the change is not confirmed. {router} rolls it "
+                        f"back by itself in {left} seconds. If it should be reachable, call "
+                        f"{policy.confirm} again before that. Tell the human now.")
                 soon = (f" The checks are due in {int(due - time.time())} seconds: after "
                         f"that Holddown rolls the change back at once." if due else "")
                 raise Refused(
@@ -2407,7 +2565,22 @@ def build(upstream, policy, session, source=None):
                          reason=str(error), hash="", findings=[],
                          command=args.get(s.command), dry_run=False)
                 raise Refused(f"Holddown refused this call (bad-argument). {error}.") from None
-        result = await upstream.call_tool(name, args)
+        real = name == policy.commit and not args.get(a.dry_run)
+        try:
+            result = await upstream.call_tool(name, args)
+        except BaseException as error:  # also a cancelled call: the agent went away
+            said, note = f"{type(error).__name__}: {error}", ""
+            if real:
+                note = commit_failed(router, a, args, verdict, said)
+            elif name == policy.confirm and not_confirmed(
+                    router, "its confirm ended in an error", failed="confirm"):
+                st.audit("confirm-failed", router=router, note=said[:300])
+            if (isinstance(error, Exception) and (real or name == policy.confirm)
+                    and not verdict.change_set and session.pending.get(router)):
+                await lost(router, f"after the {'commit' if real else 'confirm'}")
+            if note and isinstance(error, Exception):
+                raise Refused(f"{said}\n\n{note}") from error
+            raise
         text = _text(result)
         content = list(result.content)
         failed = bool(result.isError) or text.lstrip().startswith(a.failure_prefixes)
@@ -2489,6 +2662,9 @@ def build(upstream, policy, session, source=None):
                         before=seen or {},
                         expected=(member_of.expected.get(router, {}) if member_of
                                   else plan.expected if plan else {}),
+                        told=bool(differs),     # the notice of it says that it rolls back
+                        request=verdict.request, approver=verdict.approver,
+                        reason=getattr(member_of or plan, "reason", "") or why,
                         change_set=verdict.change_set,
                         check_by=time.time() + window if 0 < window < seconds else 0)
                     looks = [watch(router, pending)]
@@ -2499,9 +2675,7 @@ def build(upstream, policy, session, source=None):
                             f"rolls the change back at once if it is not in the state it "
                             f"is held to by then.")))
                     for look in looks:
-                        task = asyncio.create_task(look)
-                        watchers.add(task)
-                        task.add_done_callback(watchers.discard)
+                        start(look)
                 change_set = session.sets.get(verdict.change_set)
                 if change_set is not None:
                     change_set.committed.append(digest)
@@ -2515,7 +2689,9 @@ def build(upstream, policy, session, source=None):
                     # The rules and the approver judged the dry run's diff. This is not it.
                     session.notices.append(st.audit(
                         "commit-differs", router=router, hash=digest[:8], note=differs,
-                        timer=timer, planned=policy.redact.text(plan.diff),
+                        timer=timer, **origin(verdict),
+                        **({"reason": said} if said else {}),
+                        planned=policy.redact.text(plan.diff),
                         committed=policy.redact.text(a.committed_diff(text))))
                     after = (f"Holddown will not confirm it, and {router} rolls back by "
                              f"itself when the timer runs out." if timer else
@@ -2524,6 +2700,13 @@ def build(upstream, policy, session, source=None):
                         f"Holddown: what {router} changed is not what the dry run showed "
                         f"({differs}). {after} Tell the human; do not commit again before "
                         f"they have looked.")))
+            elif real:
+                note = commit_failed(router, a, args, verdict, text)
+                if note:
+                    content.append(types.TextContent(type="text", text=note))
+                    text = f"{text}\n\n{note}"
+                    if not verdict.change_set:
+                        await lost(router, "after the commit")
         elif name in policy.command and not failed:
             for router in pol.answered(a, args, text):
                 waiting = session.pending.get(router)
@@ -2535,6 +2718,12 @@ def build(upstream, policy, session, source=None):
             done = session.pending.pop(args.get(a.router, ""), None)
             st.audit("confirmed", router=args.get(a.router),
                      hash=done.change_hash[:8] if done else "")
+        elif name == policy.confirm:
+            held = not_confirmed(router, "its confirm ended in an error", failed="confirm")
+            if held is not None:
+                st.audit("confirm-failed", router=router, hash=held.change_hash[:8],
+                         note=" ".join(text.split())[:300])
+                await lost(router, "after the confirm")
 
         if result.isError:
             raise Refused(text or "upstream error")
@@ -2635,6 +2824,11 @@ async def run(user=""):
             sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
+        if policy.notify is None:
+            st.audit("notify-missing", note="the policy has no notify section: nobody is told "
+                                            "when a change fails")
+            print("holddown: the policy has no `notify` section, so nobody is told when a "
+                  "change fails (docs/notifications.md)", file=sys.stderr)
         without = sorted(name for name, a in policy.adapters().items()
                          if not a.witness_command)
         if policy.witness and without:

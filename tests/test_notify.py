@@ -35,7 +35,11 @@ def test_what_a_person_is_told(record, name, words):
 
 
 @pytest.mark.parametrize("record", [
-    {"event": "timer-expired", "router": "vsrx1", "state": "rolled-back"},
+    # A person knows of these already, or is told of the change set as a whole.
+    {"event": "timer-expired", "router": "vsrx1", "state": "rolled-back", "told": True},
+    {"event": "timer-expired", "router": "vsrx1", "state": "rolled-back", "change_set": "ab"},
+    {"event": "change-set-failed", "router": "vsrx1", "told": True},
+    {"event": "commit-failed", "router": "vsrx1", "state": "unclear"},
     {"event": "decision", "tool": "confirm_commit", "verdict": "allow"},
     {"event": "notified", "notice": "break-glass"},
 ])
