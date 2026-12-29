@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.0](https://github.com/Jitter00/holddown/compare/v0.52.0...v0.53.0) (2026-12-29)
+
+
+### Features
+
+* a person is told whenever a change fails ([#136](https://github.com/Jitter00/holddown/issues/136)) ([5772ca9](https://github.com/Jitter00/holddown/commit/5772ca94fb7c7bba5a77992f438e2426e6da3a8c))
+
 ## [0.52.0](https://github.com/Jitter00/holddown/compare/v0.51.0...v0.52.0) (2026-12-28)
 
 
