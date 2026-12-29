@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.1](https://github.com/Jitter00/holddown/compare/v0.53.0...v0.53.1) (2026-12-29)
+
+
+### Bug fixes
+
+* an IOS XE rollback no longer deletes configuration the change did not touch ([#138](https://github.com/Jitter00/holddown/issues/138)) ([ea037cf](https://github.com/Jitter00/holddown/commit/ea037cf8865cdadd699df21afba1c7a3689bdfaf))
+
 ## [0.53.0](https://github.com/Jitter00/holddown/compare/v0.52.0...v0.53.0) (2026-12-29)
 
 
