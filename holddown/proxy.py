@@ -315,8 +315,8 @@ async def rolled_back(upstream, policy, session, router, pending):
         session.alerts.append(
             f"Holddown: the timer of the unconfirmed change on {router} ran out, but "
             f"{router} still holds the change: it was not rolled back. Something else "
-            f"made it permanent, without the check and the confirm. Tell the human "
-            f"now.")
+            f"made it permanent, or this software release does not undo such a change. It "
+            f"is there without the check and the confirm. Tell the human now.")
     elif state == "unclear":
         session.alerts.append(
             f"Holddown: the timer of the unconfirmed change on {router} ran out, and "

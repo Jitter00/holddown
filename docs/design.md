@@ -211,7 +211,7 @@ The reply to the agent says what a commit will meet: it can go ahead, it needs a
 | --- | --- | --- | --- |
 | Junos | `junos`, junos-mcp-server | Load under a lock, the router's own diff, `commit check`, roll the candidate back | `commit confirmed`, in minutes |
 | Junos | `junos_netconf` (the default), multivendor-netconf-mcp | Load, validate, diff of candidate against running, discard | `commit confirmed`, in whole minutes |
-| IOS XE | `iosxe`, multivendor-netconf-mcp | Edit the candidate, validate, diff, discard | NETCONF confirmed commit. On 17.13 the router does not undo every change, so the server restores it itself |
+| IOS XE | `iosxe`, multivendor-netconf-mcp | Edit the candidate, validate, diff, discard | NETCONF confirmed commit. Needs a recent release: 17.13 does not undo every change, 26.02.01 does |
 | IOS XR | `iosxr`, multivendor-netconf-mcp | Edit the candidate, validate, diff, discard | NETCONF confirmed commit |
 | Arista EOS | `eos`, multivendor-netconf-mcp | Edit only: the switch does not validate before the commit | A job in the switch's scheduler that puts the saved configuration back |
 | Cisco IOS | `ios`, `holddown-ios-mcp` | Worked out by the server against the running configuration; the router first sees the change at the commit | `configure terminal revert timer` |
@@ -440,7 +440,7 @@ Two kinds of evidence exist: unit tests that need no router, and dated runs on l
 | Nokia SR Linux | 26.7, in containerlab |
 | Arista EOS | cEOS 4.35, in containerlab |
 | Cisco IOS | IOL 17.12, in Cisco Modeling Labs |
-| Cisco IOS XE | Catalyst 8000V 17.13 |
+| Cisco IOS XE | Catalyst 8000V 17.13; the rollback also on 26.02.01 |
 | Cisco IOS XR | IOS XRv 9000 7.11 |
 
 What this does not show:
@@ -514,7 +514,7 @@ The attacker is the agent, in two strengths. In A it can only send MCP calls to 
 | Load | Nothing limits how many calls or approval requests an agent makes |
 | An edited audit log | The `holddown` user and every approver can edit it on the bastion, and it is not copied anywhere else |
 
-**Status.** Holddown is a proof of concept and is not to be relied on for a production network yet. Whoever puts it in front of one is responsible for validating it there first, with their own tests. Three platform limits matter most: with `ios` the dry run is not the router's; on IOS XE 17.13 the rollback of some changes is the server's and not the router's; and on Junos anybody's commit confirms a pending change, whatever Holddown's checks would have said.
+**Status.** Holddown is a proof of concept and is not to be relied on for a production network yet. Whoever puts it in front of one is responsible for validating it there first, with their own tests. Three platform limits matter most: with `ios` the dry run is not the router's; older IOS XE releases (17.13 among them) leave some unconfirmed changes in place, where 26.02.01 undoes them; and on Junos anybody's commit confirms a pending change, whatever Holddown's checks would have said.
 
 ## Related work
 
@@ -566,7 +566,6 @@ The plan's four phases were overtaken: the proxy came first, and the hooks and t
 - [ ] Should a change whose own diff takes a BGP session down always need an approval? Today it needs one only by its findings.
 - [ ] Should `get_router_list` show management addresses to the agent's machine? It needs only the router names.
 - [ ] What should the policy format for approver rules per finding or per router look like?
-- [ ] Which IOS XE changes besides `router bgp` does the router's timer not undo, and do later releases undo them?
 - [ ] How should tools whose effect is not in their arguments be judged, such as an Ansible job template or a Terraform apply? This was asked in the plan; no adapter for such a server exists (in `TODO.md` under "From the first design, not built").
 
 **Resolved**

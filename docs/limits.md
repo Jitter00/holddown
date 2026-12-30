@@ -14,10 +14,10 @@ or Arista.
   the lab server, the router does not check the syntax until the commit, and what the router
   then changed is not compared with the dry run. The `iosxe` and `iosxr` adapters do not
   have this limit.
-- **With the `iosxe` adapter the rollback of some changes is the lab server's, not the
-  router's.** On IOS XE 17.13 the router leaves an unconfirmed BGP change in place when its
-  timer runs out, so the lab server restores the earlier configuration itself (see
-  `lab/cml-iosxe/README.md`). That depends on the machine running it staying up.
+- **With the `iosxe` adapter the rollback needs a recent IOS XE.** Releases up to 17.13.1a
+  leave an unconfirmed BGP change in place when the timer runs out; 26.02.01 undoes it.
+  Holddown alerts when a change is still there after its timer, and does not repair it. Check
+  your release first: `docs/platforms/iosxe.md` says how.
 - **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout is long (management interfaces, logins, management servers,

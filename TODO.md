@@ -293,19 +293,11 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 - [ ] On IOS XR, show the router's own diff of the pending change (`get-cli-config-diff`)
       next to the server's comparison.
-- [ ] Which IOS XE changes the router's timer does not undo was tested on 17.3.8a,
-      17.12.2 and 17.13.1a (`docs/platforms/iosxe.md`): BGP on all three, a local user and a
-      VTY line setting on the last two. Open: a release after 17.13 (needs a newer Catalyst 8000V
-      image than the lab has), and a report to Cisco (none filed; no public one was found).
 - [ ] After a timer on IOS XE, have Holddown compare the running configuration with the one
-      before the change and say so when they differ, whatever the server's watchdog did.
-- [ ] Upgrade the bastion to multivendor-netconf-mcp 0.5.2: up to 0.5.1 it can delete working
-      BGP configuration when it takes a change back on IOS XE (`docs/platforms/iosxe.md`,
+      before the change and say so when they differ.
+- [ ] Upgrade the bastion's multivendor-netconf-mcp to the pinned version: up to 0.5.1 it
+      can delete working BGP configuration when it takes a change back on IOS XE (`docs/platforms/iosxe.md`,
       Limits).
-- [ ] Check in multivendor-netconf-mcp that the candidate is discarded after a timer has
-      undone a change.
-- [ ] The IOS XE watchdog dies with its machine. A rollback the router itself holds (an
-      EEM applet or `configure replace` armed on the router) would not.
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] Several upstreams behind one proxy; today a proxy guards one server. Routers of
       several platforms behind one server share a proxy (`upstream.server`); two servers
