@@ -219,15 +219,18 @@ A link that is planned, being decommissioned or on a circuit that is not active 
 out, because it is no path round another one. So is a link whose status the token may not
 view. `topology-loaded` in the audit log names each with the reason. A link left out that
 an IGP adjacency is up on still counts, as "seen by the IGP", and one that the file lists
-is added. Two limits: the status is what the source of truth records, not what the link
-does, and of the circuits on a link only those an end's own cable goes to are checked, not
-one behind a patch panel.
+is added. The status is what the source of truth records, not what the link does.
+
+Every circuit on a link counts, also one behind a patch panel. Where Holddown cannot check
+those, a link that starts at a patch panel is left out: on NetBox when some circuit is not
+active and the token may not view circuit terminations, or NetBox is read through its MCP
+server, which has no tool for a cable's path.
 
 The read-only token needs to view these object types:
 
 | Source | Object types |
 |---|---|
-| NetBox | `dcim.device`, `dcim.interface`, `dcim.site`, `extras.tag`, `ipam.ipaddress`, `ipam.vrf`, `circuits.circuit` |
+| NetBox | `dcim.device`, `dcim.interface`, `dcim.site`, `extras.tag`, `ipam.ipaddress`, `ipam.vrf`, `circuits.circuit`, `circuits.circuittermination` |
 | Nautobot | `dcim.device`, `dcim.interface`, `dcim.location`, `dcim.cablepath`, `extras.tag`, `extras.role`, `extras.status`, `ipam.ipaddress`, `ipam.vrf`, `circuits.circuit`, `circuits.circuittermination` |
 
 Until the first read, the topology is what the file holds, or nothing. A read that fails

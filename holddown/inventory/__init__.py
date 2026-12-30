@@ -11,6 +11,10 @@ GraphQL API.
       source: netbox
       env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=..., NETBOX_TOKEN=...
       refresh_minutes: 5
+      only: {site: [ams, lon]}     # optional: read these devices only (site, tag, tenant)
+      max_objects: 20000           # optional: the most objects of a type that are read
+
+It is read again after `refresh_minutes`, and at every dry run and commit.
 
 The agent never talks to the source. Give Holddown a read-only token: whoever can write to
 the source of truth decides what Holddown treats as production.
@@ -19,6 +23,7 @@ A source module supplies `async fetch(client, settings, environment) -> {router:
 where `client` is the MCP session to its server, or None for a source asked directly: one
 with DIRECT set, or whose `direct(settings)` says so (NetBox without a `command`).
 """
+import asyncio
 import os
 import time
 from dataclasses import dataclass, field
@@ -26,6 +31,10 @@ from importlib import import_module
 from pathlib import Path
 
 NAMES = ("netbox", "nautobot")
+# What `only` can name. NetBox ignores a filter it does not know, so a misspelt one would
+# read everything: it is refused here.
+SCOPES = ("site", "tag", "tenant")
+MAX_OBJECTS = 20000
 
 
 @dataclass(frozen=True)
@@ -46,6 +55,7 @@ class Inventory:
     topology_extra: dict = field(default_factory=dict)
     topology: object = None
     topology_error: str = ""
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)    # one read at a time
     left_out: tuple = ()          # links the source records that are not in service, and why
 
     @property
@@ -68,7 +78,12 @@ class Inventory:
             return bool(decides(self.settings))
         return bool(getattr(self.source, "DIRECT", False))
 
-    def stale(self, now=None):
+    def stale(self, now=None, since=None):
+        """Whether it is due to be read again: after `refresh_minutes`, or where the last
+        read began before `since`, when a call came in that is judged on what the source
+        says now."""
+        if since is not None and self.fetched_at < since:
+            return True
         return (now or time.time()) - self.fetched_at >= self.ttl
 
     def label(self, router):
@@ -124,8 +139,27 @@ class Inventory:
         return {**os.environ, **extra}
 
 
+def scope(settings):
+    """{what: [names]} of the policy's `only`: the devices that are read."""
+    return {name: [str(one) for one in (value if isinstance(value, list) else [value])]
+            for name, value in (settings.get("only") or {}).items()}
+
+
+def most(settings):
+    return settings.get("max_objects", MAX_OBJECTS)
+
+
 def load(settings):
-    return Inventory(dict(settings)) if settings else None
+    if not settings:
+        return None
+    only, limit = settings.get("only"), most(settings)
+    if only is not None and (not isinstance(only, dict) or not only or any(
+            name not in SCOPES or value in (None, "", []) for name, value in only.items())):
+        raise SystemExit(f"holddown: inventory: only: a mapping with one or more of "
+                         f"{', '.join(SCOPES)}, each with a name or a list of names")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise SystemExit("holddown: inventory: max_objects is a whole number above 0")
+    return Inventory(dict(settings))
 
 
 def production(value):

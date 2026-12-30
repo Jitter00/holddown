@@ -436,11 +436,20 @@ async def write_journal(policy, session):
                  **({"note": error} if error else {}))
 
 
-async def refresh_inventory(policy, source):
-    """Read the inventory again if it is due. A failure is logged and leaves every router
-    production until a later read succeeds."""
+async def refresh_inventory(policy, source, fresh=False):
+    """Read the inventory again if it is due. For a call that needs it `fresh` that is
+    unless a read has begun since the call came in: calls that wait together share one.
+    A failure is logged and leaves every router production until a later read succeeds."""
+    if policy.inventory is None:
+        return
+    since = time.time() if fresh else None
+    async with policy.inventory.lock:
+        await _refresh_inventory(policy, source, since)
+
+
+async def _refresh_inventory(policy, source, since):
     inventory = policy.inventory
-    if inventory is None or not inventory.stale():
+    if not inventory.stale(since=since):
         return
     if source is None and not inventory.direct:      # its MCP server could not be started
         return
@@ -1187,6 +1196,14 @@ def build(upstream, policy, session, source=None):
             f"of another diff does not count, so nothing was committed. {again} to have "
             f"the change judged, and approved where it needs to be, as it stands now.")
 
+    def inventory_refusal(moved, again):
+        return Refused(
+            f"Holddown refused this call (inventory-changed). The source of truth "
+            f"({policy.inventory.settings.get('source')}) says something else than when "
+            f"this change was judged (and shown to the approver, where it needs one): "
+            f"{'; '.join(moved)}. Nothing was committed. Tell the human what changed; "
+            f"{again} to have it judged again.")
+
     def state_refusal(changed, again):
         return Refused(
             f"Holddown refused this call (state-changed). The network is not what it was "
@@ -1239,7 +1256,9 @@ def build(upstream, policy, session, source=None):
     @server.call_tool(validate_input=False)
     async def call_tool(name, arguments):
         args = arguments or {}
-        await refresh_inventory(policy, source)
+        # A change is judged, shown and committed on what the source of truth says now.
+        await refresh_inventory(policy, source, fresh=name in (
+            policy.commit, pol.SET_TOOL, pol.SET_COMMIT, policy.template or policy.commit))
         await expire()
         alerts = [types.TextContent(type="text", text=alert) for alert in session.alerts]
         session.alerts.clear()
@@ -1456,7 +1475,33 @@ def build(upstream, policy, session, source=None):
                     f"cannot set that aside. {pol.CLASH}")
         return None
 
+    def hold_to_inventory(name, args):
+        """Refuse the commit of one change that the source of truth would now have judged
+        otherwise than at its dry run. Before the approval is used, so that the answer
+        says what changed."""
+        router = args.get(s.router, "")
+        a = policy.adapter_for(router) if isinstance(router, str) else None
+        if (policy.inventory is None or name != policy.commit or a is None
+                or args.get(a.dry_run) or policy.label(router) != "production"):
+            return
+        digest = pol.change_hash(a, router, args)
+        plan = session.plans.get(digest)
+        if plan is None or pol.set_member(session, router, digest):
+            return
+        moved = pol.inventory_moved(
+            policy, plan.impact, impact_of(policy, [(router, plan.diff)], plan.state),
+            [(router, "production", plan.mgmt)])
+        if moved:
+            session.plans.pop(digest, None)
+            session.requests.pop(digest, None)
+            st.audit("decision", tool=name, routers=[router], label="production",
+                     verdict="deny", rule="inventory-changed", reason="; ".join(moved),
+                     hash=digest[:8], findings=list(plan.findings), command=None,
+                     dry_run=False)
+            raise inventory_refusal(moved, "dry-run the change again")
+
     async def judged(name, args, alone=True, why="", proof=(), brief=None):
+        hold_to_inventory(name, args)
         verdict = pol.decide(policy, session, name, args)
         if not schemas:
             await upstream_tools()
@@ -2077,7 +2122,8 @@ def build(upstream, policy, session, source=None):
                        f"{_text(types.CallToolResult(content=reply))[:500]}", routers,
                        policy.label(router))
             members.append({"router": router, "hash": digest, "args": dict(change),
-                            "diff": plan.diff, "state": plan.state,
+                            "diff": plan.diff, "state": plan.state, "mgmt": plan.mgmt,
+                            "label": policy.label(router),
                             "findings": list(plan.findings), "config_text": plan.config_text})
             content += [types.TextContent(type="text", text=f"== {len(members)}. {router} =="),
                         *reply]
@@ -2108,6 +2154,7 @@ def build(upstream, policy, session, source=None):
         change_set = st.ChangeSet(
             st.set_hash([m["hash"] for m in members], established, **about), members,
             session.user, established=established, **about)
+        change_set.impact = pol.set_impact(policy, change_set)
         # A change on a router is a member of one open set: an older set of this agent
         # that names one of these routers is dropped.
         for key in list(session.sets):
@@ -2223,6 +2270,20 @@ def build(upstream, policy, session, source=None):
                            f"Another commit or dry run is being made on {router} right "
                            f"now. Nothing of the set was committed. Try again in a moment.",
                            routers, change_set=change_set.hash)
+            if (policy.inventory and change_set and not change_set.committed
+                    and pol.set_label(policy, change_set) == "production"):
+                moved = pol.inventory_moved(
+                    policy, change_set.impact, pol.set_impact(policy, change_set),
+                    [(m["router"], m.get("label", ""), m.get("mgmt"))
+                     for m in change_set.members])
+                if moved:
+                    session.sets.pop(change_set.hash, None)
+                    session.requests.pop(change_set.hash, None)
+                    st.audit("decision", tool=name, routers=routers, label="production",
+                             verdict="deny", rule="inventory-changed",
+                             reason="; ".join(moved), hash="", findings=[], command=None,
+                             dry_run=False, change_set=change_set.id)
+                    raise inventory_refusal(moved, f"make the set again with {pol.SET_TOOL}")
             verdict = pol.decide(policy, session, name, args)
             if verdict.decision != "deny" and not set(args) <= {"change_set", "timer_seconds"}:
                 verdict = pol.Verdict("deny", "bad-argument",
@@ -2633,6 +2694,7 @@ def build(upstream, policy, session, source=None):
                 plan = st.Plan(router, diff, await findings_now(router, a, diff),
                                args.get(a.config, ""), reason=why, evidence=list(proof),
                                impact=impact_of(policy, [(router, diff)], now), state=now,
+                               mgmt=list(policy.mgmt(router) or ()),
                                **(brief or {}))
                 if (why and alone and policy.reason_validator
                         and verdict.label == "production"):

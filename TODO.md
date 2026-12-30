@@ -344,13 +344,7 @@ Holddown reads both, and writes how each change ended to the device's journal. T
 the rest, in the order to do it. The rule for all of it: Holddown judges a change by this
 data, so whatever it relies on is never the agent's to change by itself.
 
-1. **Read the data when it matters.** Writes make old data more likely.
-   - [ ] Read a router's label and the topology again at the dry run and just before the
-         commit, and ask for the approval again when either changed the outcome. Today they
-         are up to `refresh_minutes` old.
-   - [ ] Limit what is read by site, tag or tenant, and make the limit of 20,000 objects of
-         a type a setting. The refresh is made during an agent's call, which waits for it.
-   - [ ] Check the status of a circuit behind a patch panel.
+1. **Read the data when it matters.** Done.
 2. **The rules for a write**, before the first one is built.
    - [ ] Never the agent's: the `env:` tags, `mgmt_only`, a device's name, and Holddown's own
          accounts and tokens.

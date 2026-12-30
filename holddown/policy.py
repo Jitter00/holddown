@@ -1648,6 +1648,33 @@ def set_impact(policy, change_set):
                           if (m.get("state") or {}).get(m["router"])})
 
 
+def inventory_moved(policy, was, now, members):
+    """What the source of truth says otherwise than when a change was judged: [text], empty
+    when it makes no difference to the change. `was` and `now` are its impact analysis
+    then and now, from the same diffs and the same state of the routers, so that they can
+    only differ by the topology. `members` is [(router, label, management interfaces)] as
+    they were."""
+    from . import impact
+    moved = []
+    for router, label, mgmt in members:
+        if label != "production" and policy.label(router) == "production":
+            moved.append(f"{router} is production now, and was {label}")
+        new = sorted(policy.mgmt(router) or ())
+        if new != sorted(mgmt or ()):
+            moved.append(f"the management interfaces of {router} are now "
+                         f"{', '.join(new) or 'not named'}, and were "
+                         f"{', '.join(sorted(mgmt or ())) or 'not named'}")
+    if json.dumps(was, sort_keys=True) != json.dumps(now, sort_keys=True):
+        one, two = (impact.HEADLINE.get((record or {}).get("verdict"), "not known").rstrip(".")
+                    for record in (was, now))
+        new = [line for line in (now or {}).get("lines") or ()
+               if line not in ((was or {}).get("lines") or ())]
+        moved.append(f"the impact analysis is now \"{two}\""
+                     + (f", and was \"{one}\"" if one != two else "")
+                     + (f" ({' '.join(new[:3])})" if new else ""))
+    return moved
+
+
 def set_label(policy, change_set):
     """production if any member is; else what the first one is."""
     labels = [policy.label(router) for router in change_set.routers]
