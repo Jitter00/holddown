@@ -393,11 +393,11 @@ data, so whatever it relies on is never the agent's to change by itself.
    - [ ] The agent proposes a correction with the router's output as evidence, which
          Holddown reads itself; a person approves it.
 
-To decide first:
-- Whether a link that is approved and planned may be counted as a path within the change set
-  that brings it up.
-- Whether these writes are tools of Holddown's own, or NetBox's MCP server behind Holddown
-  as one more upstream. The second gives Nautobot nothing.
+Decided on 2026-12-30:
+- The tools for these writes are Holddown's own, for NetBox and Nautobot alike, and not
+  NetBox's MCP server behind Holddown.
+- A planned link is not counted as a path, also not within the change set that brings it up.
+  A corner case, to look at again if somebody needs it.
 
 ## Project
 
