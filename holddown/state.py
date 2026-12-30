@@ -421,6 +421,7 @@ class Session:
     user: str = ""                                 # who the agent works for (proxy --user)
     alerts: list = field(default_factory=list)     # what to tell the agent at its next call
     notices: list = field(default_factory=list)    # audit records a person may have to hear of
+    outcomes: list = field(default_factory=list)   # audit records for the journal
 
     def due(self, grace=0, now=None):
         """The routers whose confirm timer ran out `grace` seconds ago or longer. `grace`
@@ -446,6 +447,8 @@ context = {}        # fields for every audit line of this process, e.g. the prox
 # hold what a router said (an error, a diff), and the log is read by other people and
 # programs: every record goes through it, whatever wrote it.
 scrubber = None
+# Called with every record once it is written, where a proxy or a sweep keeps a journal.
+listener = None
 
 
 def audit(event, **fields):
@@ -454,6 +457,8 @@ def audit(event, **fields):
         record = scrubber.value(record)[0]
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
+    if listener is not None:
+        listener(record)
     return record
 
 

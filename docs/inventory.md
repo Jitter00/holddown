@@ -50,3 +50,35 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
 - **Give it a read-only token, in a file only the proxy's user can read.** Whoever can write
   to the source of truth decides what Holddown treats as production, so the agent must not
   be able to.
+
+## The history of changes in the source of truth
+
+With a `journal` section in the policy, Holddown writes how each change ended to the
+router's page in NetBox or Nautobot:
+
+    journal:
+      source: netbox                            # default: the inventory's source
+      env_file: ~/.config/holddown/journal.env  # NETBOX_URL=... and NETBOX_TOKEN=...
+
+It works with or without an `inventory` section. `NETBOX_VERIFY_SSL=false` (or
+`NAUTOBOT_VERIFY_SSL=false`) accepts a self-signed certificate.
+
+| Source | Where it is seen | What is made | The token may |
+|---|---|---|---|
+| `netbox` | the device's **Journal** tab | a journal entry: the text in `comments`, and a `kind` of success, warning or danger | view `dcim.device`, add `extras.journalentry` |
+| `nautobot` | the device's **Notes** tab | a note: the text in `note` | view `dcim.device`, add `extras.note` |
+
+An entry is written when a change is confirmed, rolled back (at its timer or before it),
+committed without a timer, refused by the router at its commit, or still on the router
+when it should not be. A change set makes one entry on each of its routers. It says what
+happened, the change's short hash as in `holddown log`, whose agent made it, who approved it
+and the agent's reason. It has no configuration and no diff, but the reason is the agent's
+own text and is read by whoever can see the device.
+
+- **Nothing of the device is changed**: not its fields, tags, cables or addresses.
+- **Holddown never reads an entry back**, so what is in the journal decides nothing.
+- **Use another token than the inventory's**, which stays read-only.
+- **An entry that cannot be written changes nothing about the change.** The audit log says
+  `journal-failed` with the reason, or `journaled`. It is not tried again.
+- **The router's name has to be the device's**, and only one device may have it.
+- **The agent's call waits for the entry**, at most 10 seconds for each of its two requests.

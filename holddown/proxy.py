@@ -22,6 +22,7 @@ from mcp.server.stdio import stdio_server
 
 from . import adapters, events, filters, impact, notify, policy_use, redact, signing, slack, witness
 from . import effects as fx
+from . import journal as jn
 from . import policy as pol
 from . import state as st
 
@@ -411,6 +412,28 @@ async def tell_people(policy, session):
             st.audit("notify-failed" if errors else "notified", notice=name,
                      router=record.get("router"), **({"note": "; ".join(errors)}
                                                      if errors else {}))
+    await write_journal(policy, session)
+
+
+def keep_journal(policy, session):
+    """Have the records that end a change kept for the journal, where the policy has one."""
+    def keep(record):
+        if jn.entry(record):
+            session.outcomes.append(record)
+    st.listener = keep if policy.journal else None
+
+
+async def write_journal(policy, session):
+    """Write how changes ended to the source of truth. A failure goes to the audit log and
+    nowhere else: the change has ended, whatever becomes of its entry."""
+    outcomes, session.outcomes[:] = list(session.outcomes), []
+    if not policy.journal or not outcomes:
+        return
+    errors = await asyncio.gather(*map(policy.journal.write, outcomes))
+    for record, error in zip(outcomes, errors, strict=True):
+        st.audit("journal-failed" if error else "journaled", router=record["router"],
+                 hash=record.get("hash", ""), source=policy.journal.source,
+                 **({"note": error} if error else {}))
 
 
 async def refresh_inventory(policy, source):
@@ -434,7 +457,10 @@ async def refresh_inventory(policy, source):
         else:
             policy.topology = inventory.topology
             st.audit("topology-loaded", source=inventory.settings.get("source"),
-                     routers=len(policy.topology.sites), links=len(policy.topology.links))
+                     routers=len(policy.topology.sites), links=len(policy.topology.links),
+                     **({"note": f"{len(inventory.left_out)} links left out: "
+                                 + "; ".join(inventory.left_out[:20])}
+                        if inventory.left_out else {}))
 
 
 def build(upstream, policy, session, source=None):
@@ -442,6 +468,7 @@ def build(upstream, policy, session, source=None):
     server = Server("holddown")
     s = policy.server       # what is the same for every router; a router's adapter has the rest
     st.scrubber = policy.redact
+    keep_journal(policy, session)
 
     schemas = {}        # tool name -> the input schema the upstream declares
 
@@ -2436,11 +2463,11 @@ def build(upstream, policy, session, source=None):
             if not done:
                 failed[router] = text
                 continue
-            session.pending.pop(router, None)
+            held = session.pending.pop(router, None)
             change_set.confirmed.append(member["hash"])
             session.sets[change_set.hash] = change_set
             st.audit("confirmed", router=router, hash=member["hash"][:8],
-                     change_set=change_set.id)
+                     change_set=change_set.id, **(origin(held) if held else {}))
         if not failed:
             del session.sets[change_set.hash]
             st.audit("change-set-confirmed", change_set=change_set.id, routers=routers)
@@ -2684,6 +2711,7 @@ def build(upstream, policy, session, source=None):
                 st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
                          request=verdict.request, approver=verdict.approver,
                          **{a.timer: timer}, **_in_set(verdict),
+                         **({} if timer else {"permanent": True}),
                          **({"reason": said} if said else {}))
                 if differs:
                     # The rules and the approver judged the dry run's diff. This is not it.
@@ -2717,7 +2745,8 @@ def build(upstream, policy, session, source=None):
         elif name == policy.confirm and text.startswith(a.confirm_ok):
             done = session.pending.pop(args.get(a.router, ""), None)
             st.audit("confirmed", router=args.get(a.router),
-                     hash=done.change_hash[:8] if done else "")
+                     hash=done.change_hash[:8] if done else "",
+                     **(origin(done) if done else {}))
         elif name == policy.confirm:
             held = not_confirmed(router, "its confirm ended in an error", failed="confirm")
             if held is not None:
@@ -2757,6 +2786,7 @@ async def sweep():
     st.context["by"] = "sweep"
     st.scrubber = policy.redact
     session = st.Session(pending=st.DiskPending(policy.scope))
+    keep_journal(policy, session)
     if not session.due(policy.grace):
         return {}, len(session.pending)     # the usual case: the upstream is not started
     params, _ = upstream_command(policy)

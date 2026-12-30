@@ -101,6 +101,18 @@ topology:
   # source: inventory   # read it from the inventory's NetBox or Nautobot instead, each
   #                     # time the inventory is read; the file then adds what it lacks
 
+# NetBox or Nautobot as the source of the labels and management interfaces, in place of the
+# `devices` list above, which is then not used (docs/inventory.md). The token is read-only.
+# inventory:
+#   source: netbox                # or nautobot
+#   env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=... and NETBOX_TOKEN=...
+
+# How each change ended, written to the router's Journal tab in NetBox or Notes tab in
+# Nautobot (docs/inventory.md). The token is another one, that may only add entries.
+# journal:
+#   source: netbox                # or nautobot; default: the inventory's
+#   env_file: ~/.config/holddown/journal.env     # NETBOX_URL=... and NETBOX_TOKEN=...
+
 # Standing checks: BGP sessions that have to be Established before any change on a router
 # is confirmed (a change file can set one aside for its own change), and what Holddown
 # tries from the router itself: a ping, and a prefix in the routing table.

@@ -167,6 +167,27 @@ def _device_of(topo, neighbour):
     return topo.loopbacks.get(("", neighbour))
 
 
+# An IS-IS system ID as a router shows it where it does not know the neighbour's name.
+SYSTEM_ID = re.compile(r"[0-9A-Fa-f]{4}(\.[0-9A-Fa-f]{4}){2}")
+
+
+def _igp_names(topo, state, device):
+    """{adjacency key: text} for the approver: a neighbour shown by its bare IS-IS system ID
+    also gets the name of the router the topology has at the other end of that interface.
+    The ID stays, since it is what the router said and the name is what was recorded. No
+    name where the topology or the router has more than one neighbour there."""
+    shown = igp_adjacencies(state, device) or ()
+    names = {}
+    for interface, neighbour, _ in shown:
+        if topo is None or not SYSTEM_ID.fullmatch(neighbour):
+            continue
+        far = {link.other(device).device for link in topo.links_on(device, interface)}
+        here = {other for port, other, _ in shown if _same_port(port, interface)}
+        if len(far) == 1 and len(here) == 1:
+            names[f"{interface} {neighbour}"] = f"{interface} {far.pop()} ({neighbour})"
+    return names
+
+
 def igp_seen(topo, state):
     """Links the routers' IGP has an adjacency over that the topology does not list:
     (Link, ...) with seen=True. The far end's interface is the one its own router shows
@@ -497,8 +518,9 @@ def state_lines(state, topo=None, bearing=None):
                 continue
             listed = {name: ok for name, ok in shown[kind].items()
                       if kind != "bgp" or bearing is None or bearing(router, name)}
-            up = sorted(name for name, ok in listed.items() if ok)
-            down = sorted(name for name, ok in listed.items() if not ok)
+            named = _igp_names(topo, state, router) if kind == "igp" else {}
+            up = [named.get(name, name) for name, ok in sorted(listed.items()) if ok]
+            down = [named.get(name, name) for name, ok in sorted(listed.items()) if not ok]
             name = {"bgp": "BGP", "ospf": "OSPF", "igp": "IGP"}[kind]
             if up:
                 said.append(f"{name} up: {', '.join(up)}")

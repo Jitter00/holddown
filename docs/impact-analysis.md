@@ -203,7 +203,8 @@ time the inventory is read:
 What is read:
 - **Sites:** each device's site (its location on Nautobot).
 - **Links:** an interface's cable to another device's interface, followed through a
-  circuit where the cable ends on one, and named by the circuit's ID.
+  circuit where the cable ends on one, and named by the circuit's ID. Only a link in
+  service counts: every cable on it has the status connected, and the circuit is active.
 - **Addresses:** each interface's addresses from IPAM. One with the `loopback` role, or on
   an interface named like a loopback, is a loopback.
 - **VRFs:** an interface's own VRF. An address's VRF in IPAM is not used: it is often an
@@ -213,6 +214,21 @@ Management interfaces (`mgmt_only`) are left out. A loopback that two devices sh
 VRF (lab pairs that reuse addresses) cannot tell them apart, so it is left out for both.
 From the file, a device the source of truth does not have, and links between devices it
 does not link, are added.
+
+A link that is planned, being decommissioned or on a circuit that is not active is left
+out, because it is no path round another one. So is a link whose status the token may not
+view. `topology-loaded` in the audit log names each with the reason. A link left out that
+an IGP adjacency is up on still counts, as "seen by the IGP", and one that the file lists
+is added. Two limits: the status is what the source of truth records, not what the link
+does, and of the circuits on a link only those an end's own cable goes to are checked, not
+one behind a patch panel.
+
+The read-only token needs to view these object types:
+
+| Source | Object types |
+|---|---|
+| NetBox | `dcim.device`, `dcim.interface`, `dcim.site`, `extras.tag`, `ipam.ipaddress`, `ipam.vrf`, `circuits.circuit` |
+| Nautobot | `dcim.device`, `dcim.interface`, `dcim.location`, `dcim.cablepath`, `extras.tag`, `extras.role`, `extras.status`, `ipam.ipaddress`, `ipam.vrf`, `circuits.circuit`, `circuits.circuittermination` |
 
 Until the first read, the topology is what the file holds, or nothing. A read that fails
 keeps the topology last read (`topology-unavailable` in the audit log); a missing link

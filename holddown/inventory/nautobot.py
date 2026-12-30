@@ -77,14 +77,36 @@ TOPOLOGY_QUERY = (
     "location { name } interfaces { name mgmt_only vrf { name } "
     "ip_addresses { address role { name } } "
     "connected_interface { name device { name } } "
-    "cable_peer_circuit_termination { circuit { cid } } } } }")
+    "_path { is_active } _cable_peer_type { model } "
+    "cable_peer_circuit_termination { circuit { cid status { name } } } } } }")
+
+
+def _idle(port):
+    """Why the link on an interface is not one that carries traffic, or "". A path is
+    active when every cable of it is connected; that says nothing about the status of a
+    circuit on it. What the token may not view comes back as null, with no error (seen on
+    Nautobot 2.4.47)."""
+    path = port.get("_path")
+    if not path:
+        return "the token may not view cable paths"
+    if path.get("is_active") is not True:
+        return "a cable is not connected"
+    if (port.get("_cable_peer_type") or {}).get("model") != "circuittermination":
+        return ""
+    circuit = (port.get("cable_peer_circuit_termination") or {}).get("circuit") or {}
+    status = (circuit.get("status") or {}).get("name")
+    if not status:
+        return "the token may not view its circuit's status"
+    return "" if status.lower() == "active" else f"its circuit is {status.lower()}"
 
 
 async def topology(client, settings, environment):
     """The topology structure (holddown.topology.parse) from Nautobot: each device's
     location as its site, the addresses of its interfaces, an interface's VRF, and its
     links: the interface it is connected to, through a circuit where its cable ends on
-    one, named by the circuit's ID. Management interfaces are left out."""
+    one, named by the circuit's ID. A link with a cable that is not connected, or a
+    circuit that is not active, is left out: it is no path round anything. Management
+    interfaces are left out."""
     from ..topology import Port, from_source
     url, token = environment.get("NAUTOBOT_URL"), environment.get("NAUTOBOT_TOKEN")
     if not url or not token:
@@ -100,7 +122,7 @@ async def topology(client, settings, environment):
             break
     else:
         raise RuntimeError(f"Nautobot: more than {MAX_PAGES * PAGE} devices")
-    sites, ports, links = {}, [], []
+    sites, ports, links, inactive = {}, [], [], []
     for device in devices:
         name = device.get("name")
         if not name:
@@ -116,8 +138,11 @@ async def topology(client, settings, environment):
                               or ""))
             far = port.get("connected_interface") or {}
             there = (far.get("device") or {}).get("name")
-            if there and far.get("name"):
+            why = _idle(port)
+            if there and far.get("name") and why:
+                inactive.append((name, port["name"], there, far["name"], why))
+            elif there and far.get("name"):
                 circuit = ((port.get("cable_peer_circuit_termination") or {}).get("circuit")
                            or {}).get("cid") or ""
                 links.append((name, port["name"], there, far["name"], str(circuit)))
-    return from_source(sites, ports, links)
+    return from_source(sites, ports, links, inactive)

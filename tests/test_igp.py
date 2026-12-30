@@ -296,3 +296,31 @@ def test_an_unlisted_interface_without_an_adjacency_is_an_edge_port():
                       "igp": {"ge-0/0/0.0 192.0.2.2": True}}}
     impact = im.analyse(SINGLE, [("ams1", (E(fx.LINK_DOWN, "ge-0/0/7"),))], state)
     assert impact.verdict == im.UNKNOWN and "an edge port" in impact.lines[0]
+
+
+def test_a_neighbour_known_by_its_system_id_is_named_from_the_topology():
+    """What srl1 of lab/srlinux showed on SR Linux 26.7.2. The ID stays: it is what the
+    router said, and the name is what the topology has."""
+    topo = tp.parse({
+        "devices": {"srl1": {}, "srl2": {}, "srl3": {}, "srl4": {}},
+        "links": [{"a": "srl1:ethernet-1/2", "b": "srl3:ethernet-1/1"},
+                  {"a": "srl1:ethernet-1/3", "b": "srl3:ethernet-1/2"},
+                  {"a": "srl1:ethernet-1/5", "b": "srl3:ethernet-1/5"},
+                  {"a": "srl1:ethernet-1/5", "b": "srl4:ethernet-1/5"},
+                  {"a": "srl1:ethernet-1/6", "b": "srl4:ethernet-1/6"}]})
+
+    def said(shown):
+        [line] = im.state_lines({"srl1": {"igp": shown}}, topo)
+        return line.removeprefix("Now on srl1: ").removesuffix(".")
+
+    assert said({"ethernet-1/2.0 0000.0000.0003": True,
+                 "ethernet-1/3.0 0000.0000.0003": False}) == (
+        "IGP up: ethernet-1/2.0 srl3 (0000.0000.0003); "
+        "IGP already down: ethernet-1/3.0 srl3 (0000.0000.0003)")
+    for unsure in ("ethernet-1/4.0 0000.0000.0009",         # on no link of the topology
+                   "ethernet-1/5.0 0000.0000.0003",         # two routers it could be
+                   "ethernet-1/2.0 10.255.0.9",             # a router ID, not a system ID
+                   "ethernet-1/2.0 core7"):                 # a name, and not srl3's
+        assert said({unsure: True}) == f"IGP up: {unsure}"
+    assert "srl4" not in said({"ethernet-1/6.0 0000.0000.0004": True,      # a shared segment
+                               "ethernet-1/6.0 0000.0000.0005": True})

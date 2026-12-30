@@ -49,7 +49,7 @@ def test_a_file_adds_what_the_source_lacks():
     assert len(topo.links) == 1
 
 
-def netbox_server(broken=False):
+def netbox_server(broken=False, reachable=(True, True), circuit="active"):
     server = FastMCP("fake-netbox")
     rows = {
         "dcim.device": [{"name": "ams1", "site": {"name": "ams"}},
@@ -66,6 +66,7 @@ def netbox_server(broken=False):
              "link_peers_type": "circuits.circuittermination",
              "link_peers": [{"circuit": {"cid": "AMS-LON-01"}}]},
             {"id": 3, "name": "lo0", "device": {"name": "ams1"}, "vrf": None}],
+        "circuits.circuit": [{"id": 7, "status": {"value": circuit}}],
         "ipam.ipaddress": [
             {"address": "10.0.1.1/30", "role": None, "assigned_object_id": 1},
             {"address": "10.0.1.2/30", "role": None, "assigned_object_id": 2},
@@ -73,11 +74,17 @@ def netbox_server(broken=False):
              "assigned_object_id": 3}],
     }
 
+    for row, is_reachable in zip(rows["dcim.interface"], reachable, strict=False):
+        row["connected_endpoints_reachable"] = is_reachable
+        row["link_peers"][0]["circuit"]["id"] = 7
+
     @server.tool()
     def netbox_get_objects(object_type: str, filters: dict, fields: list[str] | None = None,
                            limit: int = 5, offset: int = 0) -> dict:
         if broken and object_type == "ipam.ipaddress":
             raise RuntimeError("NetBox is not answering")
+        if circuit is None and object_type == "circuits.circuit":
+            raise RuntimeError("403 Client Error: Forbidden for url: /api/circuits/circuits/")
         found = [{"tags": [], **row} for row in rows[object_type]]
         page = found[offset:offset + limit]
         return {"count": len(found), "next": None, "previous": None, "results": page}
@@ -105,6 +112,30 @@ def test_netbox_topology():
     assert topo.loopbacks == {("", "192.0.2.1"): "ams1"}
 
 
+@pytest.mark.parametrize("said, why", [
+    ({"reachable": (False, False)}, "a cable is not connected"),
+    ({"reachable": (True, False)}, "a cable is not connected"),      # one end is enough
+    ({"reachable": (None, None)}, "a cable is not connected"),
+    ({"circuit": "offline"}, "its circuit is offline"),
+    ({"circuit": "planned"}, "its circuit is planned"),
+    ({"circuit": None}, "the token may not view circuits")])
+def test_a_netbox_link_not_in_service_is_left_out(said, why):
+    ok, inventory = refresh(netbox_server(**said))
+    assert ok and inventory.topology_error == ""
+    assert inventory.topology.links == ()
+    assert inventory.left_out == (f"ams1:ge-0/0/0 - lon1:ge-0/0/0 ({why})",)
+
+
+def test_a_planned_link_is_no_redundant_path():
+    ports = [Port(name, port) for name in ("a", "b") for port in ("e1", "e2")]
+    links = [("a", "e1", "b", "e1", ""), ("a", "e2", "b", "e2", "")]
+    both = tp.parse(tp.from_source({"a": "", "b": ""}, ports, links))
+    one = tp.parse(tp.from_source({"a": "", "b": ""}, ports, links,
+                                  [("b", "e2", "a", "e2", "a cable is not connected")]))
+    assert both.reaches("a", "b", without=both.links_on("a", "e1"))
+    assert not one.reaches("a", "b", without=one.links_on("a", "e1"))
+
+
 def test_a_failed_read_keeps_the_last_topology():
     ok, inventory = refresh(netbox_server())
     before = inventory.topology
@@ -116,15 +147,17 @@ def test_a_failed_read_keeps_the_last_topology():
     assert "not answering" in inventory.topology_error and inventory.topology is before
 
 
-def test_nautobot_topology(monkeypatch):
-    devices = [
+def nautobot_devices():
+    return [
         {"name": "ams1", "location": {"name": "ams"}, "interfaces": [
             {"name": "fxp0", "mgmt_only": True, "vrf": None,
              "ip_addresses": [{"address": "192.168.1.5/24", "role": None}]},
             {"name": "ge-0/0/0", "mgmt_only": False, "vrf": None,
              "ip_addresses": [{"address": "10.0.1.1/30", "role": None}],
              "connected_interface": {"name": "ge-0/0/0", "device": {"name": "lon1"}},
-             "cable_peer_circuit_termination": {"circuit": {"cid": "AMS-LON-01"}}},
+             "_path": {"is_active": True}, "_cable_peer_type": {"model": "circuittermination"},
+             "cable_peer_circuit_termination": {
+                 "circuit": {"cid": "AMS-LON-01", "status": {"name": "Active"}}}},
             {"name": "ge-0/0/1", "mgmt_only": False, "vrf": {"name": "CUST"},
              "ip_addresses": [{"address": "10.9.9.1/30", "role": None}]},
             {"name": "lo0", "mgmt_only": False, "vrf": None,
@@ -132,10 +165,38 @@ def test_nautobot_topology(monkeypatch):
         {"name": "lon1", "location": {"name": "lon"}, "interfaces": [
             {"name": "ge-0/0/0", "mgmt_only": False, "vrf": None,
              "ip_addresses": [{"address": "10.0.1.2/30", "role": None}],
+             "_path": {"is_active": True}, "_cable_peer_type": {"model": "circuittermination"},
+             "cable_peer_circuit_termination": {
+                 "circuit": {"cid": "AMS-LON-01", "status": {"name": "Active"}}},
              "connected_interface": {"name": "ge-0/0/0", "device": {"name": "ams1"}}}]}]
+
+
+def read_nautobot(monkeypatch, devices):
     monkeypatch.setattr(nautobot, "_post", lambda *args: devices)
-    topo = tp.parse(asyncio.run(nautobot.topology(
-        None, {}, {"NAUTOBOT_URL": "http://x", "NAUTOBOT_TOKEN": "t"})))
+    return asyncio.run(nautobot.topology(
+        None, {}, {"NAUTOBOT_URL": "http://x", "NAUTOBOT_TOKEN": "t"}))
+
+
+# What Nautobot 2.4.47 answered: a hidden object is null, and a path stays active when its
+# circuit is offline.
+@pytest.mark.parametrize("said, why", [
+    ({"_path": {"is_active": False}}, "a cable is not connected"),
+    ({"_path": None}, "the token may not view cable paths"),
+    ({"cable_peer_circuit_termination": {"circuit": {"cid": "X", "status": {
+        "name": "Offline"}}}}, "its circuit is offline"),
+    ({"cable_peer_circuit_termination": None}, "the token may not view its circuit's status"),
+    ({"cable_peer_circuit_termination": {"circuit": {"cid": "X", "status": None}}},
+     "the token may not view its circuit's status")])
+def test_a_nautobot_link_not_in_service_is_left_out(monkeypatch, said, why):
+    devices = nautobot_devices()
+    devices[1]["interfaces"][0].update(said)            # seen from one end only
+    raw = read_nautobot(monkeypatch, devices)
+    assert raw["links"] == [] and raw["left_out"] == [
+        f"ams1:ge-0/0/0 - lon1:ge-0/0/0 ({why})"]
+
+
+def test_nautobot_topology(monkeypatch):
+    topo = tp.parse(read_nautobot(monkeypatch, nautobot_devices()))
     assert [(str(link.a), str(link.b), link.circuit) for link in topo.links] == [
         ("ams1:ge-0/0/0", "lon1:ge-0/0/0", "AMS-LON-01")]
     assert "fxp0" not in topo.addresses["ams1"]

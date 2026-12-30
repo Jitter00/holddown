@@ -28,7 +28,7 @@ MAX_PAGES = 200
 
 # Where the REST API keeps each kind of object.
 PATHS = {"dcim.device": "dcim/devices", "dcim.interface": "dcim/interfaces",
-         "ipam.ipaddress": "ipam/ip-addresses"}
+         "ipam.ipaddress": "ipam/ip-addresses", "circuits.circuit": "circuits/circuits"}
 
 
 def direct(settings):
@@ -125,16 +125,45 @@ def _name(value):
     return (value or {}).get("name") if isinstance(value, dict) else None
 
 
+async def _circuits(client, environment):
+    """{circuit id: status}, or None where the token may not view circuits."""
+    try:
+        rows = await _all(client, "circuits.circuit", {}, ["id", "status"], environment)
+    except RuntimeError as error:
+        if "403" in str(error):
+            return None
+        raise
+    return {row.get("id"): _role(row.get("status")) for row in rows}
+
+
+def _idle(port, circuits):
+    """Why the link on an interface is not one that carries traffic, or "". NetBox's
+    `connected_endpoints_reachable` is true when every cable of the path is connected; it
+    says nothing about the status of a circuit on the path (seen on NetBox 4.7.6)."""
+    if port.get("connected_endpoints_reachable") is not True:
+        return "a cable is not connected"
+    if port.get("link_peers_type") != "circuits.circuittermination":
+        return ""
+    if circuits is None:
+        return "the token may not view circuits"
+    for peer in port.get("link_peers") or ():
+        status = circuits.get((peer.get("circuit") or {}).get("id"))
+        if status != "active":
+            return f"its circuit is {status or 'of unknown status'}"
+    return ""
+
+
 async def topology(client, settings, environment=None):
     """The topology structure (holddown.topology.parse) from NetBox: each device's site,
     the addresses of its interfaces (IPAM), the VRF of an interface, and its links: a
     cable to another device's interface, or through a circuit, named by the circuit's
-    ID. Management interfaces are left out."""
+    ID. A link with a cable that is not connected, or a circuit that is not active, is
+    left out: it is no path round anything. Management interfaces are left out."""
     from ..topology import Port, from_source
     devices = await _all(client, "dcim.device", {}, ["name", "site"], environment)
     interfaces = await _all(client, "dcim.interface", {"mgmt_only": False}, [
         "id", "name", "device", "vrf", "connected_endpoints", "connected_endpoints_type",
-        "link_peers", "link_peers_type"], environment)
+        "connected_endpoints_reachable", "link_peers", "link_peers_type"], environment)
     addresses = await _all(client, "ipam.ipaddress", {"assigned_object_type": "dcim.interface"},
                            ["address", "role", "assigned_object_id"], environment)
     sites = {d["name"]: _name(d.get("site")) or "" for d in devices if d.get("name")}
@@ -142,7 +171,10 @@ async def topology(client, settings, environment=None):
     for one in addresses:
         held.setdefault(one.get("assigned_object_id"), []).append(
             (one["address"], "loopback" if _role(one.get("role")) == "loopback" else ""))
-    ports, links = [], []
+    circuits = {}
+    if any(port.get("link_peers_type") == "circuits.circuittermination" for port in interfaces):
+        circuits = await _circuits(client, environment)
+    ports, links, inactive = [], [], []
     for port in interfaces:
         device = _name(port.get("device"))
         if not device or not port.get("name"):
@@ -155,8 +187,11 @@ async def topology(client, settings, environment=None):
         if port.get("link_peers_type") == "circuits.circuittermination":
             circuit = next((str((peer.get("circuit") or {}).get("cid") or "")
                             for peer in port.get("link_peers") or ()), "")
+        why = _idle(port, circuits)
         for far in port.get("connected_endpoints") or ():
             there = _name(far.get("device"))
-            if there and far.get("name"):
+            if there and far.get("name") and why:
+                inactive.append((device, port["name"], there, far["name"], why))
+            elif there and far.get("name"):
                 links.append((device, port["name"], there, far["name"], circuit))
-    return from_source(sites, ports, links)
+    return from_source(sites, ports, links, inactive)

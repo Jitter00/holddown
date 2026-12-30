@@ -291,7 +291,7 @@ class Port:
     vrf: str = ""                  # the VRF the interface itself is in, where it has one
 
 
-def from_source(sites, ports, links):
+def from_source(sites, ports, links, inactive=()):
     """The YAML structure of a topology (see parse) from a source of truth: `sites` is
     {device: site}, `ports` [Port], `links` [(device, interface, device, interface,
     circuit)]. An address with the loopback role, or on an interface named like a
@@ -300,7 +300,9 @@ def from_source(sites, ports, links):
     bookkeeping, not one on the router. A loopback that two devices share in one VRF
     (lab pairs that reuse addresses) cannot tell them apart, so it is left out for
     both. Links whose ends are not among the devices are left out, and each pair is
-    listed once."""
+    listed once. `inactive` is [(device, interface, device, interface, why)]: links that
+    are recorded but not in service, or not known to be. One end saying so is enough. They
+    are not links, and `left_out` names them with the reason."""
     devices = {name: {"site": site or "", "interfaces": {}, "loopbacks": [], "vrfs": {}}
                for name, site in sites.items()}
     owners = {}
@@ -333,7 +335,11 @@ def from_source(sites, ports, links):
     for device in devices.values():
         device["vrfs"] = {vrf: inside for vrf, inside in device["vrfs"].items()
                           if inside["interfaces"] or inside["loopbacks"]}
-    seen, listed = set(), []
+    idle = {}
+    for one, here, two, there, why in inactive:
+        if one in devices and two in devices:
+            idle.setdefault(frozenset(((one, here), (two, there))), why)
+    seen, listed = set(idle), []
     for one, here, two, there, circuit in links:
         if one not in devices or two not in devices or one == two:
             continue
@@ -343,7 +349,10 @@ def from_source(sites, ports, links):
         seen.add(key)
         listed.append({"a": f"{one}:{here}", "b": f"{two}:{there}",
                        **({"circuit": circuit} if circuit else {})})
-    return {"devices": devices, "links": sorted(listed, key=lambda link: (link["a"], link["b"]))}
+    left_out = sorted(" - ".join(f"{device}:{port}" for device, port in sorted(ends))
+                      + f" ({why})" for ends, why in idle.items())
+    return {"devices": devices, "links": sorted(listed, key=lambda link: (link["a"], link["b"])),
+            "left_out": left_out}
 
 
 def merge(primary, extra):
