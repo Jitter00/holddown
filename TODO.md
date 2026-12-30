@@ -352,10 +352,6 @@ data, so whatever it relies on is never the agent's to change by itself.
 6. **Taking something out of service.** Done.
 7. **The record is wrong.** Done.
 
-Not run on real routers yet (the tests cover them, and the writes were run on both tools):
-- [ ] A change set with a reserved VLAN, and one with a customer's VRF and prefix.
-- [ ] An IGP neighbour that is not the router the topology has at the other end of the link.
-
 Decided on 2026-12-30:
 - The tools for these writes are Holddown's own, for NetBox and Nautobot alike, and not
   NetBox's MCP server behind Holddown.
