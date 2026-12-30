@@ -1,0 +1,48 @@
+Wed Dec 30 20:50:33.828 UTC
+Capability codes:
+	(R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+	(W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+
+------------------------------------------------
+Local Interface: GigabitEthernet0/0/0/0
+Chassis id: 001e.be07.e32a
+Port id: GigabitEthernet0/0/0/0
+Port Description - not advertised
+System Name: xr1
+
+System Description:
+ 7.11.1, IOS-XRv 9000
+
+Time remaining: 105 seconds
+Hold Time: 120 seconds
+Age: 45 seconds
+System Capabilities: R
+Enabled Capabilities: R
+Management Addresses:
+  IPv4 address: 10.0.3.1
+
+Peer MAC Address: 52:54:00:00:e4:4d
+
+
+------------------------------------------------
+Local Interface: GigabitEthernet0/0/0/1
+Chassis id: 001e.be07.e32a
+Port id: GigabitEthernet0/0/0/1
+Port Description: second link to xr2
+System Name: xr1
+
+System Description:
+ 7.11.1, IOS-XRv 9000
+
+Time remaining: 105 seconds
+Hold Time: 120 seconds
+Age: 45 seconds
+System Capabilities: R
+Enabled Capabilities: R
+Management Addresses:
+  IPv4 address: 10.0.3.5
+
+Peer MAC Address: 52:54:00:09:48:7e
+
+
+Total entries displayed: 2

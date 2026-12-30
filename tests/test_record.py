@@ -330,6 +330,16 @@ def test_a_diff_that_differs_from_the_reservation_is_said(
     assert not refused and says in text and says in change_set.text("diff")
 
 
+@pytest.mark.parametrize("address, told", [
+    ("198.18.64.1/29", False), ("198.18.64.1/32", False),       # a loopback from inside it
+    ("198.18.64.1/24", True), ("198.18.64.9/32", True)])
+def test_an_address_belongs_to_a_reserved_prefix_with_its_whole_network(address, told):
+    items = [{"type": rec.wr.PREFIX, "ends": ["198.18.64.0/29"], "name": "prefix"}]
+    said = rec.differs(items, [("nx1", f"+ interface loopback300 / ip address {address}")],
+                       ["198.18.64.0/24"])
+    assert any("in a pool and is not reserved" in one for one in said) is told
+
+
 # -- a VLAN and a customer -----------------------------------------------------------------
 
 
@@ -518,7 +528,7 @@ def test_a_router_is_compared_and_nothing_is_written(source, policy):  # noqa: F
     assert f"xe1 has 10.0.0.8/31 on Et1, and {where} does not have it" in text
     assert f"{where} has 10.0.0.0/31 on xe1:Et1, and xe1 does not" in text
     assert f'Et1 is described as "to xe2" on xe1, and as "" in {where}' in text
-    assert "not read: its LLDP neighbours" in text and len(ids(text)) == 3
+    assert "not read: its LLDP or CDP neighbours" in text and len(ids(text)) == 3
     assert all(method == "POST" and "graphql" in path for method, path, _ in source.log)
 
 
@@ -554,7 +564,7 @@ def sees(monkeypatch, table):
     def parse(text):
         port, system, far = text.split()
         return {port: [(system, far)]}
-    monkeypatch.setitem(iosxe.PLATFORM.__dict__, "lldp", ("show lldp", parse))
+    monkeypatch.setitem(iosxe.PLATFORM.__dict__, "lldp", (("LLDP", "show lldp", parse),))
     return {(router, "show lldp"): line for router, line in table.items()}
 
 

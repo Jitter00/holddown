@@ -1,0 +1,64 @@
+----------------------------------------
+Device ID:switch(9QT4U6CT2MZ)
+System Name: switch
+
+Interface address(es): 1
+    IPv4 Address: 0.0.0.0
+Platform: N9K-C9300v, Capabilities: Router Switch Supports-STP-Dispute
+Interface: mgmt0, Port ID (outgoing port): mgmt0
+Holdtime: 89 sec
+
+Version:
+Cisco Nexus Operating System (NX-OS) Software, Version 10.6(4)
+
+Advertisement Version: 2
+Duplex: full
+
+MTU: 1500
+Local Interface MAC: 52:52:2f:ac:1b:01
+Remote Interface MAC: 52:d8:92:63:1b:01
+DC_UUID: 9QT4U6CT2MZ
+----------------------------------------
+Device ID:nx2(9QT4U6CT2MZ)
+System Name: nx2
+
+Interface address(es): 1
+    IPv4 Address: 192.168.15.52
+Platform: N9K-C9300v, Capabilities: Router Switch Supports-STP-Dispute
+Interface: mgmt0, Port ID (outgoing port): mgmt0
+Holdtime: 149 sec
+
+Version:
+Cisco Nexus Operating System (NX-OS) Software, Version 10.6(4)
+
+Advertisement Version: 2
+Duplex: full
+
+MTU: 1500
+Mgmt address(es):
+    IPv4 Address: 192.168.15.52
+Local Interface MAC: 52:52:2f:ac:1b:01
+Remote Interface MAC: 52:d8:92:63:1b:01
+DC_UUID: 9QT4U6CT2MZ
+----------------------------------------
+Device ID:nx2(9QT4U6CT2MZ)
+System Name: nx2
+
+Interface address(es): 1
+    IPv4 Address: 10.0.1.2
+Platform: N9K-C9300v, Capabilities: Router Switch Supports-STP-Dispute
+Interface: Ethernet1/1, Port ID (outgoing port): Ethernet1/1
+Holdtime: 132 sec
+
+Version:
+Cisco Nexus Operating System (NX-OS) Software, Version 10.6(4)
+
+Advertisement Version: 2
+Duplex: full
+
+MTU: 1500
+Mgmt address(es):
+    IPv4 Address: 192.168.15.52
+Local Interface MAC: 52:52:2f:ac:01:01
+Remote Interface MAC: 52:d8:92:63:01:01
+DC_UUID:

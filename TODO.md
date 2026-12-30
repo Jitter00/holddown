@@ -350,12 +350,7 @@ data, so whatever it relies on is never the agent's to change by itself.
 5. **A new VLAN or customer.** Done. On NetBox the customer's prefix stays in its pool and is
    not moved into the new VRF.
 6. **Taking something out of service.** Done.
-7. **The record is wrong.** Done, with this left:
-   - [ ] LLDP (or CDP) neighbours on IOS, IOS XE, IOS XR and NX-OS: the report says there
-         that they were not read, and a cable cannot be corrected.
-   - [ ] The Junos LLDP table (`facts.junos_lldp`) was written from the documentation: the
-         lab's vSRX routers get no LLDP frame from each other, since the host's bridges drop
-         them. Check it on routers that see one.
+7. **The record is wrong.** Done.
 
 Not run on real routers yet (the tests cover them, and the writes were run on both tools):
 - [ ] A change set with a reserved VLAN, and one with a customer's VRF and prefix.

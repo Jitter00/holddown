@@ -1,0 +1,52 @@
+Capability codes:
+  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+Device ID            Local Intf      Hold-time  Capability  Port ID
+
+Chassis id: 5254.00d8.9263
+Port id: mgmt0
+Local Port id: mgmt0
+Port Description: mgmt0
+System Name: nx2
+System Description: Cisco Nexus Operating System (NX-OS) Software 10.6(4)
+TAC support: http://www.cisco.com/tac
+Copyright (c) 2002-2026, Cisco Systems, Inc. All rights reserved.
+Time remaining: 107 seconds
+System Capabilities: B, R
+Enabled Capabilities: B, R
+Management Address: 192.168.15.52
+Management Address IPV6: not advertised
+Vlan ID: 3
+Max Frame Size: not advertised
+Vlan Name TLV:
+[Vlan ID: Vlan Name]  not advertised
+Link Aggregation TLV:
+Capability: enabled
+Status : not aggregated
+Link agg ID : 0
+
+
+Chassis id: 52d8.9263.0101
+Port id: Ethernet1/1
+Local Port id: Eth1/1
+Port Description: to nx1
+System Name: nx2
+System Description: Cisco Nexus Operating System (NX-OS) Software 10.6(4)
+TAC support: http://www.cisco.com/tac
+Copyright (c) 2002-2026, Cisco Systems, Inc. All rights reserved.
+Time remaining: 108 seconds
+System Capabilities: B, R
+Enabled Capabilities: B, R
+Management Address: 192.168.15.52
+Management Address IPV6: not advertised
+Vlan ID: not advertised
+Max Frame Size: 1500
+Vlan Name TLV:
+[Vlan ID: Vlan Name]  not advertised
+Link Aggregation TLV:
+Capability: enabled
+Status : not aggregated
+Link agg ID : 0
+System UUID: 9QT4U6CT2MZ
+
+Total entries displayed: 2
