@@ -46,6 +46,7 @@ class Inventory:
     topology_extra: dict = field(default_factory=dict)
     topology: object = None
     topology_error: str = ""
+    left_out: tuple = ()          # links the source records that are not in service, and why
 
     @property
     def source(self):
@@ -105,6 +106,7 @@ class Inventory:
         try:
             raw = await self.source.topology(client, self.settings, self.environment())
             self.topology = topology.parse(topology.merge(raw, self.topology_extra))
+            self.left_out = tuple(raw.get("left_out") or ())
             self.topology_error = ""
         except Exception as error:  # noqa: BLE001
             self.topology_error = f"{type(error).__name__}: {error}"

@@ -434,7 +434,10 @@ async def refresh_inventory(policy, source):
         else:
             policy.topology = inventory.topology
             st.audit("topology-loaded", source=inventory.settings.get("source"),
-                     routers=len(policy.topology.sites), links=len(policy.topology.links))
+                     routers=len(policy.topology.sites), links=len(policy.topology.links),
+                     **({"note": f"{len(inventory.left_out)} links left out: "
+                                 + "; ".join(inventory.left_out[:20])}
+                        if inventory.left_out else {}))
 
 
 def build(upstream, policy, session, source=None):

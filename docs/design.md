@@ -314,7 +314,7 @@ Holddown needs three kinds of fact that are not in a change itself: whether the 
 | --- | --- | --- | --- |
 | Production or lab | The `devices` list of the policy; a router not listed is production | A tag on the device, `env:production` or `env:lab`; no tag, or two, is production | Which rules apply |
 | Management interfaces | Each adapter's assumption (`fxp0`, `mgmt0`, and so on) | Interfaces with `mgmt_only` set | The `lockout.mgmt` finding |
-| Topology: sites, links, addresses, VRFs | `topology.yaml`, which every policy has to name | Device sites, cables followed through circuits, interface addresses from IPAM, each interface's VRF | The impact analysis |
+| Topology: sites, links, addresses, VRFs | `topology.yaml`, which every policy has to name | Device sites, cables in service followed through active circuits, interface addresses from IPAM, each interface's VRF | The impact analysis |
 | Platform of each router | The policy file | The policy file: it is not read from the inventory yet | Which classifier reads the diff |
 
 NetBox is read through its REST API, or through NetBox Labs' MCP server; Nautobot through its GraphQL API.
