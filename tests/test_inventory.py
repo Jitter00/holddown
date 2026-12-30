@@ -213,8 +213,8 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
     assert not first.isError and next(iter(session.plans.values())).findings == ("lockout.mgmt",)
     # xe2 is lab in the policy file; the inventory makes it production.
     assert again.isError and "(plan-first)" in again.content[0].text
-    # One read of the inventory served both calls.
-    assert len([c for c in source_calls if c[0] == "dcim.device"]) == 1
+    # The dry run and the commit were each judged on a read of their own.
+    assert len([c for c in source_calls if c[0] == "dcim.device"]) == 2
 
 
 def nautobot_reply(body):

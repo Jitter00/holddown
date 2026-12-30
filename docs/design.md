@@ -226,6 +226,7 @@ The reply to the agent says what a commit will meet: it can go ahead, it needs a
 | `approval-required` | a finding is not on the allowlist and no valid approval is on file. A `lockout` finding is refused with or without one |
 | `contradicts-check` | the diff takes down a BGP session the change is held to have Established |
 | `state-changed` | something that was up at the dry run is down just before the commit |
+| `inventory-changed` | NetBox or Nautobot now says something else that bears on the change than at its dry run |
 | `config-changed` | the dry run, made again just before the commit, no longer gives the approved diff |
 | `baseline-unread` | a kind of state the baseline names cannot be read before the commit |
 | `commit-differs` | the change list in the commit's reply, or the witness's read on Junos, is not what the dry run showed |
@@ -405,7 +406,7 @@ A failure either stops a change before it reaches the router or leaves it to rol
 | A router with no platform in a policy for several kinds | Commands, commits and confirms are refused; reads are forwarded | `unknown-platform` |
 | Evidence cannot be read, or the reason validator fails | The dry run is refused and nothing is put on record | `evidence-not-read`, `validator-failed` |
 | The baseline cannot be read before the commit | The commit is refused; nothing is sent | `baseline-unread` |
-| The state or the diff moved since the dry run | The commit is refused; the change is dry-run and approved again | `state-changed`, `config-changed` |
+| The state, the diff or the source of truth moved since the dry run | The commit is refused; the change is dry-run and approved again | `state-changed`, `config-changed`, `inventory-changed` |
 | Nobody answers an approval request | It lapses after 15 minutes by default; asking again makes a new request | `holddown pending` no longer lists it |
 | A member of a change set fails at its commit | The rest are not committed; nothing is confirmed; what was committed rolls back | `change-set-stopped`, notified |
 | The commit is not what the dry run showed | The confirm is refused; the router rolls back at its timer | `commit-differs`, notified |

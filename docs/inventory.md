@@ -36,6 +36,14 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
       source: nautobot
       env_file: ~/.config/holddown/inventory.env
 
+- **It is read again at every dry run and commit**, and otherwise when `refresh_minutes` have
+  passed. A change is judged on a read that began after the call came in, and the call
+  waits for it.
+- **A commit that would now be judged otherwise is refused** (`inventory-changed`): the
+  impact analysis came out differently, the router's management interfaces are others, or
+  a member of a change set became production. The answer says what changed. Nothing is
+  committed, an approval already given is void, and the change starts again with its dry
+  run. What moved in the source without touching the change makes no difference.
 - **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
   inventory does not know is production. So is one with no environment tag, or with two.
 - **If the inventory cannot be read, every router is production** until a later read
@@ -50,6 +58,27 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
 - **Give it a read-only token, in a file only the proxy's user can read.** Whoever can write
   to the source of truth decides what Holddown treats as production, so the agent must not
   be able to.
+
+## Reading a part of a large source
+
+Holddown reads every device, interface, address and circuit, unless the policy says less:
+
+    inventory:
+      source: netbox
+      env_file: ~/.config/holddown/inventory.env
+      only: {site: [ams, lon], tag: holddown}
+      max_objects: 50000
+
+- **`only`** names the devices to read by `site` (the location on Nautobot), `tag` and
+  `tenant`: NetBox's slugs, and on Nautobot what its filters take, a name or a slug.
+  Several names under one of them mean any of them; two of them mean both. Of the rest,
+  only what belongs to those devices is read. A name the source does not know is an error,
+  and so is anything else under `only`.
+- **A device left out is not known**: it is production, its management interfaces are the
+  adapter's assumption, and links to it are not in the topology. Name everything Holddown
+  guards, and the neighbours whose links matter.
+- **`max_objects`** is the most objects of one type that are read, 20000 by default. More is
+  an error, as for a source that cannot be read, and never a part of the data.
 
 ## The history of changes in the source of truth
 

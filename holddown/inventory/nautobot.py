@@ -10,7 +10,8 @@ What is read, as for NetBox:
   (`environment_tag_prefix` changes the prefix);
 - its management interfaces: those with `mgmt_only` set.
 
-A device with no such tag, or with two that disagree, is production.
+A device with no such tag, or with two that disagree, is production. So is one that the
+policy's `only` leaves out: it is not read.
 """
 import asyncio
 import json
@@ -18,11 +19,12 @@ import ssl
 import urllib.error
 import urllib.request
 
-from . import Facts, production
+from . import Facts, most, production, scope
 
 DIRECT = True                 # no MCP server to start
 PAGE = 200
-MAX_PAGES = 100
+# What `only` names, as an argument of the devices query.
+ARGUMENTS = {"site": "location", "tag": "tags", "tenant": "tenant"}
 QUERY = ("query ($limit: Int, $offset: Int) { devices(limit: $limit, offset: $offset) "
          "{ name tags { name } interfaces { name mgmt_only } } }")
 
@@ -40,24 +42,38 @@ def _post(url, token, verify, body):
         raise RuntimeError(f"Nautobot answered {error.code} {error.reason}") from error
     if answer.get("errors"):
         raise RuntimeError(f"Nautobot GraphQL: {str(answer['errors'])[:200]}")
-    return answer["data"]["devices"]
+    [rows] = answer["data"].values()        # every query here asks for one list
+    return rows
 
 
-async def fetch(client, settings, environment):
+async def _all(settings, environment, query):
+    """Every row of a query's one list, a page at a time."""
     url, token = environment.get("NAUTOBOT_URL"), environment.get("NAUTOBOT_TOKEN")
     if not url or not token:
         raise RuntimeError("NAUTOBOT_URL and NAUTOBOT_TOKEN are not set (see env_file)")
     verify = str(environment.get("NAUTOBOT_VERIFY_SSL", "true")).lower() not in ("false", "0", "no")
-    prefix = settings.get("environment_tag_prefix", "env:")
-    devices = []
-    for page in range(MAX_PAGES):
-        rows = await asyncio.to_thread(_post, url, token, verify, {
-            "query": QUERY, "variables": {"limit": PAGE, "offset": page * PAGE}})
-        devices += rows
-        if len(rows) < PAGE:
+    rows, limit = [], most(settings)
+    for offset in range(0, limit, PAGE):
+        page = await asyncio.to_thread(_post, url, token, verify, {
+            "query": query, "variables": {"limit": PAGE, "offset": offset}})
+        rows += page
+        if len(rows) > limit:
             break
-    else:
-        raise RuntimeError(f"Nautobot: more than {MAX_PAGES * PAGE} devices")
+        if len(page) < PAGE:
+            return rows
+    raise RuntimeError(f"Nautobot: more than {limit} objects of a type (max_objects)")
+
+
+def _scoped(query, settings):
+    """A devices query for the devices the policy's `only` names."""
+    only = "".join(f", {ARGUMENTS[name]}: {json.dumps(names)}"
+                   for name, names in scope(settings).items())
+    return query.replace("offset: $offset)", f"offset: $offset{only})", 1)
+
+
+async def fetch(client, settings, environment):
+    prefix = settings.get("environment_tag_prefix", "env:")
+    devices = await _all(settings, environment, _scoped(QUERY, settings))
     facts = {}
     for device in devices:
         name = device.get("name")
@@ -77,11 +93,16 @@ TOPOLOGY_QUERY = (
     "location { name } interfaces { name mgmt_only vrf { name } "
     "ip_addresses { address role { name } } "
     "connected_interface { name device { name } } "
-    "_path { is_active } _cable_peer_type { model } "
+    "_path { is_active path } _cable_peer_type { model } "
     "cable_peer_circuit_termination { circuit { cid status { name } } } } } }")
 
 
-def _idle(port):
+# The circuits' ends: a path lists what it runs through by id, those among them.
+ENDS_QUERY = ("query ($limit: Int, $offset: Int) { circuit_terminations(limit: $limit, "
+              "offset: $offset) { id circuit { status { name } } } }")
+
+
+def _idle(port, ends):
     """Why the link on an interface is not one that carries traffic, or "". A path is
     active when every cable of it is connected; that says nothing about the status of a
     circuit on it. What the token may not view comes back as null, with no error (seen on
@@ -91,6 +112,10 @@ def _idle(port):
         return "the token may not view cable paths"
     if path.get("is_active") is not True:
         return "a cable is not connected"
+    for node in path.get("path") or ():             # "<content type>:<id>"
+        status = ends.get(str(node).partition(":")[2], "active")
+        if status != "active":
+            return f"its circuit is {status or 'of unknown status'}"
     if (port.get("_cable_peer_type") or {}).get("model") != "circuittermination":
         return ""
     circuit = (port.get("cable_peer_circuit_termination") or {}).get("circuit") or {}
@@ -108,20 +133,13 @@ async def topology(client, settings, environment):
     circuit that is not active, is left out: it is no path round anything. Management
     interfaces are left out."""
     from ..topology import Port, from_source
-    url, token = environment.get("NAUTOBOT_URL"), environment.get("NAUTOBOT_TOKEN")
-    if not url or not token:
-        raise RuntimeError("NAUTOBOT_URL and NAUTOBOT_TOKEN are not set (see env_file)")
-    verify = str(environment.get("NAUTOBOT_VERIFY_SSL", "true")).lower() not in (
-        "false", "0", "no")
-    devices = []
-    for page in range(MAX_PAGES):
-        rows = await asyncio.to_thread(_post, url, token, verify, {
-            "query": TOPOLOGY_QUERY, "variables": {"limit": PAGE, "offset": page * PAGE}})
-        devices += rows
-        if len(rows) < PAGE:
-            break
-    else:
-        raise RuntimeError(f"Nautobot: more than {MAX_PAGES * PAGE} devices")
+    devices = await _all(settings, environment, _scoped(TOPOLOGY_QUERY, settings))
+    ends = {}
+    if any(len((port.get("_path") or {}).get("path") or ()) > 1     # more than one cable
+           for device in devices for port in device.get("interfaces") or ()):
+        ends = {end.get("id"): str((((end.get("circuit") or {}).get("status") or {})
+                                    .get("name")) or "").lower()
+                for end in await _all(settings, environment, ENDS_QUERY)}
     sites, ports, links, inactive = {}, [], [], []
     for device in devices:
         name = device.get("name")
@@ -138,7 +156,7 @@ async def topology(client, settings, environment):
                               or ""))
             far = port.get("connected_interface") or {}
             there = (far.get("device") or {}).get("name")
-            why = _idle(port)
+            why = _idle(port, ends)
             if there and far.get("name") and why:
                 inactive.append((name, port["name"], there, far["name"], why))
             elif there and far.get("name"):

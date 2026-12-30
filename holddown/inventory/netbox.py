@@ -10,7 +10,8 @@ What is read:
   (`environment_tag_prefix` in the policy's `inventory` section changes the prefix);
 - its management interfaces: those with `mgmt_only` set.
 
-A device with no such tag, or with two that disagree, is production.
+A device with no such tag, or with two that disagree, is production. So is one that the
+policy's `only` leaves out: it is not read.
 """
 import asyncio
 import json
@@ -19,16 +20,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import Facts, production
+from . import MAX_OBJECTS, Facts, most, production, scope
 
 TOOL = "netbox_get_objects"
 PAGE = 100                    # the server's maximum
-MAX_PAGES = 200
+DEVICES = 50                  # device ids in one request, where `only` limits what is read
+AT_ONCE = 8                   # requests at a time for the paths through circuits
 
 
 # Where the REST API keeps each kind of object.
 PATHS = {"dcim.device": "dcim/devices", "dcim.interface": "dcim/interfaces",
-         "ipam.ipaddress": "ipam/ip-addresses", "circuits.circuit": "circuits/circuits"}
+         "ipam.ipaddress": "ipam/ip-addresses", "circuits.circuit": "circuits/circuits",
+         "circuits.circuittermination": "circuits/circuit-terminations"}
 
 
 def direct(settings):
@@ -45,41 +48,50 @@ def _get(url, token, verify):
         with urllib.request.urlopen(request, timeout=30, context=context) as reply:
             return json.load(reply)
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"NetBox answered {error.code} {error.reason}") from error
+        said = " ".join(error.read(300).decode(errors="replace").split())
+        raise RuntimeError(f"NetBox answered {error.code} {error.reason}: {said}") from error
 
 
-async def _rest(environment, object_type, filters, fields):
-    """Every object of a type from the REST API, a page at a time."""
+def _where(environment):
+    """(address, token, whether to verify the certificate)"""
     url, token = (environment or {}).get("NETBOX_URL"), (environment or {}).get("NETBOX_TOKEN")
     if not url or not token:
         raise RuntimeError("NETBOX_URL and NETBOX_TOKEN are not set (see env_file)")
     verify = all(str((environment or {}).get(name, "true")).lower() not in ("false", "0", "no")
                  for name in ("NETBOX_VERIFY_SSL", "VERIFY_SSL"))
+    return url.rstrip("/"), token, verify
+
+
+async def _rest(environment, object_type, filters, fields, limit=MAX_OBJECTS):
+    """Every object of a type from the REST API, a page at a time."""
+    url, token, verify = _where(environment)
     query = {key: str(value).lower() if isinstance(value, bool) else value
              for key, value in filters.items()}
     query.update(fields=",".join(fields), limit=PAGE)
     rows = []
-    for page_number in range(MAX_PAGES):
-        query["offset"] = page_number * PAGE
+    for offset in range(0, limit, PAGE):
+        query["offset"] = offset
         page = await asyncio.to_thread(
-            _get, f"{url.rstrip('/')}/api/{PATHS[object_type]}/?"
-                  f"{urllib.parse.urlencode(query)}", token, verify)
+            _get, f"{url}/api/{PATHS[object_type]}/?"
+                  f"{urllib.parse.urlencode(query, doseq=True)}", token, verify)
         rows += page["results"]
+        if len(rows) > limit:
+            break
         if not page.get("next") or len(rows) >= page.get("count", 0):
             return rows
-    raise RuntimeError(f"NetBox {object_type}: more than {MAX_PAGES * PAGE} objects")
+    raise RuntimeError(f"NetBox {object_type}: more than {limit} objects (max_objects)")
 
 
-async def _all(client, object_type, filters, fields, environment=None):
+async def _all(client, object_type, filters, fields, environment=None, limit=MAX_OBJECTS):
     """Every object of a type: through the MCP server where there is one (`client`),
     else from the REST API."""
     if client is None:
-        return await _rest(environment, object_type, filters, fields)
+        return await _rest(environment, object_type, filters, fields, limit)
     rows = []
-    for page_number in range(MAX_PAGES):
+    for offset in range(0, limit, PAGE):
         result = await client.call_tool(TOOL, {
             "object_type": object_type, "filters": filters, "fields": fields,
-            "limit": PAGE, "offset": page_number * PAGE})
+            "limit": PAGE, "offset": offset})
         text = "\n".join(c.text for c in result.content if getattr(c, "text", None))
         if result.isError:
             raise RuntimeError(f"{TOOL} {object_type}: {text[:200]}")
@@ -87,16 +99,34 @@ async def _all(client, object_type, filters, fields, environment=None):
         if set(page) == {"result"}:             # how an MCP SDK wraps a plain return value
             page = page["result"]
         rows += page["results"]
+        if len(rows) > limit:
+            break
         if not page.get("next") or len(rows) >= page.get("count", 0):
             return rows
-    raise RuntimeError(f"{TOOL} {object_type}: more than {MAX_PAGES * PAGE} objects")
+    raise RuntimeError(f"{TOOL} {object_type}: more than {limit} objects (max_objects)")
+
+
+async def _of_devices(client, object_type, filters, fields, environment, settings, devices):
+    """The objects of a type that belong to `devices`, where the policy's `only` limits
+    what is read, else all of them: an interface or an address cannot be asked for by its
+    device's tag or tenant."""
+    limit = most(settings)
+    if not scope(settings):
+        return await _all(client, object_type, filters, fields, environment, limit)
+    ids, rows = [device["id"] for device in devices if device.get("id")], []
+    for at in range(0, len(ids), DEVICES):
+        rows += await _all(client, object_type,
+                           {**filters, "device_id": ids[at:at + DEVICES]}, fields,
+                           environment, limit)
+    return rows
 
 
 async def fetch(client, settings, environment=None):
     prefix = settings.get("environment_tag_prefix", "env:")
-    devices = await _all(client, "dcim.device", {}, ["name", "tags"], environment)
-    interfaces = await _all(client, "dcim.interface", {"mgmt_only": True}, ["name", "device"],
-                             environment)
+    devices = await _all(client, "dcim.device", scope(settings), ["name", "tags", "id"],
+                         environment, most(settings))
+    interfaces = await _of_devices(client, "dcim.interface", {"mgmt_only": True},
+                                   ["name", "device"], environment, settings, devices)
     mgmt = {}
     for interface in interfaces:
         device = (interface.get("device") or {}).get("name")
@@ -125,10 +155,14 @@ def _name(value):
     return (value or {}).get("name") if isinstance(value, dict) else None
 
 
-async def _circuits(client, environment):
+PANEL = ("dcim.frontport", "dcim.rearport")
+
+
+async def _circuits(client, environment, limit):
     """{circuit id: status}, or None where the token may not view circuits."""
     try:
-        rows = await _all(client, "circuits.circuit", {}, ["id", "status"], environment)
+        rows = await _all(client, "circuits.circuit", {}, ["id", "status"], environment,
+                          limit)
     except RuntimeError as error:
         if "403" in str(error):
             return None
@@ -136,12 +170,50 @@ async def _circuits(client, environment):
     return {row.get("id"): _role(row.get("status")) for row in rows}
 
 
-def _idle(port, circuits):
+async def _through(client, environment, circuits, limit):
+    """{interface id: why} for the interfaces whose path runs through a circuit that is not
+    active, wherever on the path it is; None when that cannot be told. Only the paths of
+    such circuits are read, so it costs nothing where every circuit is active."""
+    inactive = {key: status for key, status in (circuits or {}).items() if status != "active"}
+    if not inactive:
+        return {} if circuits is not None else None
+    if client is not None:              # the MCP server has no tool for a path
+        return None
+    try:
+        ends = [(end["id"], inactive[(end.get("circuit") or {}).get("id")]) for end in await _all(
+            client, "circuits.circuittermination", {"cabled": True}, ["id", "circuit"],
+            environment, limit) if (end.get("circuit") or {}).get("id") in inactive]
+    except RuntimeError as error:
+        if "403" in str(error):
+            return None
+        raise
+    url, token, verify = _where(environment)
+    turn = asyncio.Semaphore(AT_ONCE)
+
+    async def paths(end):
+        async with turn:
+            return await asyncio.to_thread(
+                _get, f"{url}/api/circuits/circuit-terminations/{end}/paths/", token, verify)
+    found = {}
+    for (_, status), listed in zip(
+            ends, await asyncio.gather(*(paths(end) for end, _ in ends)), strict=True):
+        for one in listed:
+            for node in (node for group in one.get("path") or () for node in group or ()):
+                if "/dcim/interfaces/" in str(node.get("url")):
+                    found[node.get("id")] = f"its circuit is {status or 'of unknown status'}"
+    return found
+
+
+def _idle(port, circuits, through):
     """Why the link on an interface is not one that carries traffic, or "". NetBox's
     `connected_endpoints_reachable` is true when every cable of the path is connected; it
     says nothing about the status of a circuit on the path (seen on NetBox 4.7.6)."""
     if port.get("connected_endpoints_reachable") is not True:
         return "a cable is not connected"
+    if port.get("id") in (through or {}):
+        return through[port["id"]]
+    if through is None and port.get("link_peers_type") in PANEL:
+        return "circuits behind its patch panel cannot be checked"
     if port.get("link_peers_type") != "circuits.circuittermination":
         return ""
     if circuits is None:
@@ -160,20 +232,26 @@ async def topology(client, settings, environment=None):
     ID. A link with a cable that is not connected, or a circuit that is not active, is
     left out: it is no path round anything. Management interfaces are left out."""
     from ..topology import Port, from_source
-    devices = await _all(client, "dcim.device", {}, ["name", "site"], environment)
-    interfaces = await _all(client, "dcim.interface", {"mgmt_only": False}, [
+    limit = most(settings)
+    devices = await _all(client, "dcim.device", scope(settings), ["name", "site", "id"],
+                         environment, limit)
+    interfaces = await _of_devices(client, "dcim.interface", {"mgmt_only": False}, [
         "id", "name", "device", "vrf", "connected_endpoints", "connected_endpoints_type",
-        "connected_endpoints_reachable", "link_peers", "link_peers_type"], environment)
-    addresses = await _all(client, "ipam.ipaddress", {"assigned_object_type": "dcim.interface"},
-                           ["address", "role", "assigned_object_id"], environment)
+        "connected_endpoints_reachable", "link_peers", "link_peers_type"],
+        environment, settings, devices)
+    addresses = await _of_devices(
+        client, "ipam.ipaddress", {"assigned_object_type": "dcim.interface"},
+        ["address", "role", "assigned_object_id"], environment, settings, devices)
     sites = {d["name"]: _name(d.get("site")) or "" for d in devices if d.get("name")}
     held = {}
     for one in addresses:
         held.setdefault(one.get("assigned_object_id"), []).append(
             (one["address"], "loopback" if _role(one.get("role")) == "loopback" else ""))
-    circuits = {}
-    if any(port.get("link_peers_type") == "circuits.circuittermination" for port in interfaces):
-        circuits = await _circuits(client, environment)
+    circuits, through = {}, {}
+    if any(port.get("link_peers_type") in ("circuits.circuittermination", *PANEL)
+           for port in interfaces):
+        circuits = await _circuits(client, environment, limit)
+        through = await _through(client, environment, circuits, limit)
     ports, links, inactive = [], [], []
     for port in interfaces:
         device = _name(port.get("device"))
@@ -187,7 +265,7 @@ async def topology(client, settings, environment=None):
         if port.get("link_peers_type") == "circuits.circuittermination":
             circuit = next((str((peer.get("circuit") or {}).get("cid") or "")
                             for peer in port.get("link_peers") or ()), "")
-        why = _idle(port, circuits)
+        why = _idle(port, circuits, through)
         for far in port.get("connected_endpoints") or ():
             there = _name(far.get("device"))
             if there and far.get("name") and why:

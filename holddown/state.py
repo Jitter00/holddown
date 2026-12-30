@@ -47,6 +47,9 @@ class Plan:
     # holddown.impact.STATE_KINDS): the approver is shown it, the impact analysis uses it,
     # and the commit is refused when what was up then is down at the commit.
     state: dict = field(default_factory=dict)
+    # The router's management interfaces as the inventory named them at the dry run, which
+    # the findings were made with.
+    mgmt: list = field(default_factory=list)
 
     def __post_init__(self):
         self.findings = tuple(self.findings)        # a list, when read back from disk
@@ -141,6 +144,8 @@ class ChangeSet:
     # router -> what its member is meant to take down, as in a Plan. Part of what is
     # approved.
     expected: dict = field(default_factory=dict)
+    # The impact analysis of the set when it was made: what its approver is shown.
+    impact: dict = field(default_factory=dict)
     committed: list = field(default_factory=list)   # member hashes committed, once each
     confirmed: list = field(default_factory=list)   # member hashes the router confirmed
 
