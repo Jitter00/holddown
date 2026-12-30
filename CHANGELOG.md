@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.59.0](https://github.com/Jitter00/holddown/compare/v0.58.0...v0.59.0) (2026-12-30)
+
+
+### Features
+
+* read LLDP and CDP neighbours on Cisco routers ([#152](https://github.com/Jitter00/holddown/issues/152)) ([4f9fc41](https://github.com/Jitter00/holddown/commit/4f9fc419ba12b3f06d56d43eccd51bdf2743d206))
+
 ## [0.58.0](https://github.com/Jitter00/holddown/compare/v0.57.0...v0.58.0) (2026-12-30)
 
 
