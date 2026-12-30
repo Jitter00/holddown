@@ -30,7 +30,7 @@ With:     AI agent ──► Holddown ──► MCP server ──► network dev
 ```
 
 **Integrated into [NetClaw](https://github.com/automateyournetwork/netclaw):** NetClaw ships the
-`holddown` skill and `scripts/holddown-enable.sh`, which puts Holddown in front of its Junos
+`holddown` skill and `scripts/integrations/holddown-enable.sh`, which puts Holddown in front of its Junos
 server, on one machine or on a bastion, and checks that Holddown is what answers and that no tool
 can approve ([NetClaw's guide](https://github.com/automateyournetwork/netclaw/blob/main/docs/HOLDDOWN.md)).
 
