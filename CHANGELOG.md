@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.58.0](https://github.com/Jitter00/holddown/compare/v0.57.0...v0.58.0) (2026-12-30)
+
+
+### Features
+
+* reserve, retire and correct records in NetBox or Nautobot with an approval ([#149](https://github.com/Jitter00/holddown/issues/149)) ([36e81b6](https://github.com/Jitter00/holddown/commit/36e81b610bac9156a0925edf615dcd92c7d6eb27))
+
 ## [0.57.0](https://github.com/Jitter00/holddown/compare/v0.56.0...v0.57.0) (2026-12-30)
 
 
