@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.55.0](https://github.com/Jitter00/holddown/compare/v0.54.0...v0.55.0) (2026-12-30)
+
+
+### Features
+
+* write how each change ended to NetBox or Nautobot, and ignore inactive links ([#143](https://github.com/Jitter00/holddown/issues/143)) ([6ca94af](https://github.com/Jitter00/holddown/commit/6ca94afc12f7b6bf0f2a4eee6084f421bca758db))
+
 ## [0.54.0](https://github.com/Jitter00/holddown/compare/v0.53.1...v0.54.0) (2026-12-30)
 
 
