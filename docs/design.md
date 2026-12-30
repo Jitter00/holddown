@@ -23,7 +23,7 @@ Holddown turns "the agent promised to follow change management" into "the agent 
 **Non-goals**
 
 - Not a sandbox. Holddown assumes the deployment keeps the agent away from device credentials and the management network. The Containment contract section lists the conditions.
-- Not an ITSM or a source of truth. It reads device facts from NetBox or Nautobot, and it does not look a change request up in a ticket system.
+- Not an ITSM or a source of truth. It reads device facts from NetBox or Nautobot and can write how each change ended to a device's journal there, and it does not look a change request up in a ticket system.
 - Not a rule engine. There is no rule language for site-specific conditions; what the fixed rules do not settle goes to the human approver.
 - Not a config generator or an LLM reviewer. An optional model may reword the impact analysis for the approver; it never changes a verdict.
 - Not a defence against root on the host, a compromised upstream MCP server, or an approver who approves blindly.
@@ -317,7 +317,7 @@ Holddown needs three kinds of fact that are not in a change itself: whether the 
 | Topology: sites, links, addresses, VRFs | `topology.yaml`, which every policy has to name | Device sites, cables in service followed through active circuits, interface addresses from IPAM, each interface's VRF | The impact analysis |
 | Platform of each router | The policy file | The policy file: it is not read from the inventory yet | Which classifier reads the diff |
 
-NetBox is read through its REST API, or through NetBox Labs' MCP server; Nautobot through its GraphQL API.
+NetBox is read through its REST API, or through NetBox Labs' MCP server; Nautobot through its GraphQL API. With a `journal` section, how each change ended is written to the device's journal (NetBox) or notes (Nautobot) through the REST API, with a token of its own that may only add entries. Holddown never reads them back.
 
 **Incomplete or unreachable data** fails towards more caution:
 
@@ -555,7 +555,7 @@ The plan's four phases were overtaken: the proxy came first, and the hooks and t
 | Approvals | A way to approve without a shell on the bastion; every check a change is held to shown to the approver; the timer signed; a limit on open requests |
 | Change requests | Read from ServiceNow or Jira in place of a file; `changes: required` for a commit of one change; the change request in the commit comment |
 | Vendors and servers | Several upstreams behind one proxy; each upstream pinned, with a refusal to start when its tools differ; an adapter for a third-party SR Linux or gNMI server; a router's platform from the inventory; read-only servers behind a plain tool allowlist |
-| Inventory | A guarded source-of-truth server for the agent, with writes on approval; each change written to the device's journal |
+| Inventory | A guarded source-of-truth server for the agent, with writes on approval |
 | Impact analysis | Another path judged by the far routers' sessions, not by links alone; route reflectors judged from their clients; BGP attributes that only move traffic; a session that carries a full table |
 | Redaction | Show commands that print a secret outside the configuration; secrets withheld on the router itself where the platform can |
 | Project | The demo prompts scripted; setup notes for agents other than Claude Code; a recorded remediation demo |

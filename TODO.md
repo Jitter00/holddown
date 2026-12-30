@@ -338,7 +338,6 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
 - [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.
 - [ ] A guarded source-of-truth server for the agent: reads allowed, writes on approval.
-- [ ] Write each committed, approved or rolled-back change to the device's journal.
 
 ## Project
 
