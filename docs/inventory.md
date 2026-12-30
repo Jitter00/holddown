@@ -211,12 +211,14 @@ that no router uses any more, with no change set.
 
     holddown_compare_record(routers=["srl1", "srl3"])
 
-compares routers with their record and writes nothing: LLDP neighbours against the cables,
-the addresses and descriptions of the running configuration against the interfaces, and IGP
-neighbours against the topology. LLDP is read on SR Linux, EOS and Junos (not yet
-checked against a Junos router that has a neighbour); elsewhere the report says that it was
-not read. Management interfaces are left out. Each difference that
-can be corrected has an id, which the agent gives to
+compares routers with their record and writes nothing: LLDP or CDP neighbours against the
+cables, the addresses and descriptions of the running configuration against the interfaces,
+and IGP neighbours against the topology. LLDP is read on every platform, and CDP too on IOS,
+IOS XE, IOS XR and NX-OS, for the ports where LLDP shows nothing. Where neither is on, the
+report says that the neighbours were not read. A Junos neighbour sends a number and the
+description of its port by default, so only the device is compared; with `set protocols lldp
+port-id-subtype interface-name` on it, the port is compared too. Management interfaces are
+left out. Each difference that can be corrected has an id, which the agent gives to
 
     holddown_change_record(correct=["srl1/5e0f1a2b"], reason="...")
 

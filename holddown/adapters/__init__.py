@@ -125,9 +125,10 @@ class Platform:
     # parser giving {"interface neighbour": adjacent} (igp_key) or None when it cannot
     # read the output. Their results are merged.
     igp: tuple = ()
-    # The LLDP neighbours, for the report of what differs from the source of truth:
-    # (show command, parser giving {port: [(system name, its port)]}, None when it cannot
-    # read the output). Empty: not read on this platform.
+    # The LLDP and CDP neighbours, for the report of what differs from the source of truth:
+    # (protocol, show command, parser giving {port: [(system name, its port)]}, None when
+    # it cannot read the output or the protocol is off), the one that counts more first.
+    # Empty: not read on this platform.
     lldp: tuple = ()
     # The members of a BGP group, read at the dry run for a group the change touches as a
     # whole: (command(group, vrf), parser(text, group, vrf)), the parser giving the

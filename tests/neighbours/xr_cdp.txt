@@ -1,0 +1,31 @@
+Wed Dec 30 20:50:34.191 UTC
+
+-------------------------
+Device ID: xr1
+SysName : xr1
+Entry address(es):
+  IPv4 address: 10.0.3.1
+Platform: cisco IOS-XRv 9000,  Capabilities: Router
+Interface: GigabitEthernet0/0/0/0
+Port ID (outgoing port): GigabitEthernet0/0/0/0
+Holdtime : 137 sec
+
+Version :
+ 7.11.1
+
+advertisement version: 2
+
+-------------------------
+Device ID: xr1
+SysName : xr1
+Entry address(es):
+  IPv4 address: 10.0.3.5
+Platform: cisco IOS-XRv 9000,  Capabilities: Router
+Interface: GigabitEthernet0/0/0/1
+Port ID (outgoing port): GigabitEthernet0/0/0/1
+Holdtime : 140 sec
+
+Version :
+ 7.11.1
+
+advertisement version: 2

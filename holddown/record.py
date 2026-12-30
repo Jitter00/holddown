@@ -122,7 +122,8 @@ def differs(items, members, pools):
                 if "/" in word and str(one) != held and one.network.prefixlen != \
                         one.network.max_prefixlen:
                     said.append(f"{router}: its diff has {one}, and {held} is reserved")
-            elif one.network not in networks and any(
+            elif not any(one.version == net.version and one.network.subnet_of(net)
+                         for net in networks) and any(
                     one.ip in net for net in watched if net.version == one.version):
                 said.append(f"{router}: its diff has {word}, which is in a pool and is not "
                             f"reserved for this set")
@@ -200,7 +201,7 @@ class Record:
                 name=COMPARE,
                 description=(
                     f"Compare routers with what {where} has of them: cables against the LLDP "
-                    f"neighbours, interface addresses and descriptions against the running "
+                    f"and CDP neighbours, interface addresses and descriptions against the running "
                     f"configuration, and the topology against the IGP neighbours. It writes "
                     f"nothing. Each difference that can be corrected has an id for "
                     f"{CHANGE}."),
@@ -510,8 +511,8 @@ class Record:
     # -- the record alone --------------------------------------------------------------------
 
     async def seen(self, router):
-        """What a router shows now: its interfaces, LLDP and IGP neighbours; None for what
-        cannot be read."""
+        """What a router shows now: its interfaces, LLDP or CDP and IGP neighbours; None for
+        what cannot be read."""
         a = self.policy.adapter_for(router)
 
         async def read(command, parse):
@@ -521,7 +522,8 @@ class Record:
             except Exception:       # noqa: BLE001  output the parser does not know
                 return None
         return {"interfaces": await read(a.running, facts.interfaces) if a.running else None,
-                "lldp": await read(*a.lldp) if a.lldp else None,
+                "lldp": facts.neighbours([(protocol, await read(command, parse))
+                                          for protocol, command, parse in a.lldp]),
                 "igp": await self.igp_now(router, a) if a.igp else None}
 
     def _device(self, name):
@@ -533,8 +535,8 @@ class Record:
         return short if name not in known and short in known else name
 
     def _neighbours(self, seen):
-        """{port: (device, its port)} for the ports with one LLDP neighbour."""
-        return {port: (self._device(near[0][0]), near[0][1])
+        """{port: (device, its port, protocol)} for the ports with one neighbour."""
+        return {port: (self._device(near[0][0]), *near[0][1:])
                 for port, near in (seen["lldp"] or {}).items() if len(near) == 1 and near[0][0]}
 
     async def differences(self, router):
@@ -551,15 +553,15 @@ class Record:
         def named(port):
             return next((name for name in sorted(have, key=len)
                          if facts.same_port(name, port)), None)
-        for what, key in (("its interfaces", "interfaces"), ("its LLDP neighbours", "lldp"),
+        for what, key in (("its interfaces", "interfaces"), ("its LLDP or CDP neighbours", "lldp"),
                           ("its IGP neighbours", "igp")):
             if seen[key] is None:
                 unread.append(what)
-        for port, (device, far) in sorted(self._neighbours(seen).items()):
+        for port, (device, far, how) in sorted(self._neighbours(seen).items()):
             name = None if skip(port) else named(port)
             if skip(port):
                 continue
-            shows = f"{router} sees {device}{f' port {far}' if far else ''} on {port} (LLDP)"
+            shows = f"{router} sees {device}{f' port {far}' if far else ''} on {port} ({how})"
             if name is None:
                 found.append(Difference(router, f"{shows}, and {where} has no such interface"))
                 continue
@@ -578,7 +580,7 @@ class Record:
             if seen["lldp"] and one["far"] and not skip(name) and not any(
                     facts.same_port(name, port) for port in seen["lldp"]):
                 found.append(Difference(router, f"{where} has a cable from {name} to "
-                                                f"{one['far']}, and {router} sees no LLDP "
+                                                f"{one['far']}, and {router} sees no "
                                                 f"neighbour there"))
         if seen["interfaces"] is not None:
             found += self._configured(router, have, seen["interfaces"], skip, named)
@@ -698,7 +700,7 @@ class Record:
         if not self._known(device):
             cannot(f"it does not read {_plain(device)}, so only one end says so")
         back = self._neighbours(await self.seen(device))
-        port = next((port for port, (near, its) in back.items() if near == one.router
+        port = next((port for port, (near, its, _) in back.items() if near == one.router
                      and (not INTERFACE_NAME.match(its) or facts.same_port(its, one.port))
                      and (not INTERFACE_NAME.match(far) or facts.same_port(port, far))), None)
         if port is None:

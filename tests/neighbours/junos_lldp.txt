@@ -1,0 +1,131 @@
+LLDP Neighbor Information:
+Local Information:
+Index: 2 Time to live: 120 Time mark: Wed Dec 30 20:40:31 2026 Age: 10 secs
+Local Interface    : ge-0/0/0
+Parent Interface   : -
+Local Port ID      : 517
+Ageout Count       : 0
+
+Neighbour Information:
+Chassis type       : Mac address
+Chassis ID         : 2c:6b:f5:95:52:c0
+Port type          : Interface name
+Port ID            : ge-0/0/0
+Port description   : a very long description: to hd-srx1 port ge-0/0/0, circuit LAB-0001, floor 2
+System name        : hd-vmx1
+
+System Description : Juniper Networks, Inc. vmx internet router, kernel JUNOS 24.4R1.9, Build date: 2024-12-19 08:02:32 UTC Copyright (c) 1996-2024 Juniper Networks, Inc.
+
+
+System capabilities
+        Supported: Bridge Router
+        Enabled  : Bridge Router
+
+Management address
+        Address Type      : IPv4(1)
+        Address           : 192.168.122.143
+        Interface Number  : 1
+        Interface Subtype : ifIndex(2)
+        OID               : 1.3.6.1.2.1.31.1.1.1.1.1.
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : MAC/PHY Configuration/Status (1)
+       Info     : Autonegotiation [not supported, disabled (0x0)], PMD Autonegotiation Capability (0x6c1d), MAU Type (0x0)
+       Index    : 1
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : Link Aggregation (3)
+       Info     : Aggregation Status [supported, disabled (0x1)], Aggregation Port ID (0)
+       Index    : 2
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : Maximum Frame Size (4)
+       Info     : MTU Size (1514)
+       Index    : 3
+
+Organization Info
+       OUI      : Ethernet Bridged (0x0080c2)
+       Subtype  : (7)
+       Info     : 0100000000
+       Index    : 4
+
+Organization Info
+       OUI      : Juniper Specific (0x009069)
+       Subtype  : Chassis Serial Type (1)
+       Info     : Juniper Slot Serial [VM67EAB73D9E]
+       Index    : 5
+
+Organization Info
+       OUI      : Juniper Specific (0x009069)
+       Subtype  : (12)
+       Info     : 0000006500000000
+       Index    : 6
+
+LLDP Neighbor Information:
+Local Information:
+Index: 1 Time to live: 120 Time mark: Wed Dec 30 20:39:04 2026 Age: 97 secs
+Local Interface    : ge-0/0/0
+Parent Interface   : -
+Local Port ID      : 517
+Ageout Count       : 0
+
+Neighbour Information:
+Chassis type       : Mac address
+Chassis ID         : 2c:6b:f5:95:52:c0
+Port type          : Locally assigned
+Port ID            : 528
+Port description   : a very long description: to hd-srx1 port ge-0/0/0, circuit LAB-0001, floor 2
+System name        : hd-vmx1
+
+System Description : Juniper Networks, Inc. vmx internet router, kernel JUNOS 24.4R1.9, Build date: 2024-12-19 08:02:32 UTC Copyright (c) 1996-2024 Juniper Networks, Inc.
+
+
+System capabilities
+        Supported: Bridge Router
+        Enabled  : Bridge Router
+
+Management address
+        Address Type      : IPv4(1)
+        Address           : 192.168.122.143
+        Interface Number  : 1
+        Interface Subtype : ifIndex(2)
+        OID               : 1.3.6.1.2.1.31.1.1.1.1.1.
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : MAC/PHY Configuration/Status (1)
+       Info     : Autonegotiation [not supported, disabled (0x0)], PMD Autonegotiation Capability (0x6c1d), MAU Type (0x0)
+       Index    : 1
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : Link Aggregation (3)
+       Info     : Aggregation Status [supported, disabled (0x1)], Aggregation Port ID (0)
+       Index    : 2
+
+Organization Info
+       OUI      : IEEE 802.3 Private (0x00120f)
+       Subtype  : Maximum Frame Size (4)
+       Info     : MTU Size (1514)
+       Index    : 3
+
+Organization Info
+       OUI      : Ethernet Bridged (0x0080c2)
+       Subtype  : (7)
+       Info     : 0100000000
+       Index    : 4
+
+Organization Info
+       OUI      : Juniper Specific (0x009069)
+       Subtype  : Chassis Serial Type (1)
+       Info     : Juniper Slot Serial [VM67EAB73D9E]
+       Index    : 5
+
+Organization Info
+       OUI      : Juniper Specific (0x009069)
+       Subtype  : (12)
+       Info     : 0000006500000000
+       Index    : 6

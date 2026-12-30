@@ -4,7 +4,7 @@ import ipaddress
 import re
 
 from .. import effects as fx
-from .. import policy_use
+from .. import facts, policy_use
 from . import (
     ADDRESS,
     CISCO_COUNTERS,
@@ -528,6 +528,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    lldp=facts.CISCO,
     bgp_received=BGP_RECEIVED,
     bgp_advertised=BGP_ADVERTISED,
     bgp_sent=BGP_SENT,

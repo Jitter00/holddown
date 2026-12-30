@@ -1,9 +1,13 @@
 """What a router says of itself, from what routers printed on 2026-12-30: SR Linux 26.7.2
-(lab/srlinux), cEOS 4.35.0F (lab/ceos) and vSRX 20.4R3.8. The Junos LLDP table has no
-real text yet: the lab's vSRX routers receive no LLDP frame from each other."""
+(lab/srlinux), cEOS 4.35.0F (lab/ceos) and vSRX 20.4R3.8. The listings in tests/neighbours
+are whole: IOS 17.12.1 (ios), IOS XE 17.13.1a (xe), IOS XR 7.11.1 (xr), NX-OS 10.6(4) (nx),
+and vSRX 20.4R3.8 with a vMX 24.4R1.9 as its neighbour (junos)."""
+from pathlib import Path
+
 import pytest
 
 from holddown import facts
+from holddown.adapters import ios, iosxe, iosxr, nxos
 
 # srl1, the fields after port-id-type left out.
 SRL_LLDP = """{
@@ -81,8 +85,57 @@ def test_eos_neighbours():
     assert facts.eos_lldp("% LLDP is not enabled") is None
 
 
+def printed(name):
+    return (Path(__file__).parent / "neighbours" / f"{name}.txt").read_text()
+
+
+def test_junos_neighbours():
+    # The neighbour had just been set to send its port's name: the older entry, with a number
+    # for the port, is still there until it ages out.
+    text = printed("junos_lldp")
+    by_name, by_number = facts.junos_lldp(text)["ge-0/0/0"]
+    assert by_name == ("hd-vmx1", "ge-0/0/0")
+    assert by_number == ("hd-vmx1", "a very long description: to hd-srx1 port ge-0/0/0, "
+                                    "circuit LAB-0001, floor 2")
+
+
 def test_junos_with_no_neighbour():
     assert facts.junos_lldp("\n") == {} and facts.junos_lldp("error: x") is None
+
+
+@pytest.mark.parametrize("name, read, found", [
+    ("ios_lldp", facts.cisco_lldp, {p: [("ios2.holddown.lab", p)]
+                                    for p in ("Et0/0", "Et0/1", "Et0/2")}),
+    ("ios_cdp", facts.cisco_cdp, {p: [("ios2.holddown.lab", p)] for p in
+                                  ("Ethernet0/0", "Ethernet0/1", "Ethernet0/2")}),
+    ("xe_lldp", facts.cisco_lldp, {p: [("xe2.holddown.lab", p)]
+                                   for p in ("Gi1", "Gi2", "Gi3")}),
+    ("xe_cdp", facts.cisco_cdp, {p: [("xe2.holddown.lab", p)] for p in
+                                 ("GigabitEthernet2", "GigabitEthernet3")}),
+    ("xr_lldp", facts.cisco_lldp, {p: [("xr1", p)] for p in
+                                   ("GigabitEthernet0/0/0/0", "GigabitEthernet0/0/0/1")}),
+    ("xr_cdp", facts.cisco_cdp, {p: [("xr1", p)] for p in
+                                 ("GigabitEthernet0/0/0/0", "GigabitEthernet0/0/0/1")}),
+    ("nx_lldp", facts.nxos_lldp, {"mgmt0": [("nx2", "mgmt0")],
+                                  "Eth1/1": [("nx2", "Ethernet1/1")]}),
+    # nx2 was still called "switch" when it started: that entry is there until it ages out.
+    ("nx_cdp", facts.cisco_cdp, {"mgmt0": [("switch", "mgmt0"), ("nx2", "mgmt0")],
+                                 "Ethernet1/1": [("nx2", "Ethernet1/1")]}),
+])
+def test_cisco_neighbours(name, read, found):
+    assert read(printed(name)) == found
+
+
+def test_cisco_with_the_protocol_off_was_not_read():
+    for text in ("% LLDP is not enabled", "% CDP is not enabled", ""):
+        assert facts.cisco_lldp(text) is facts.cisco_cdp(text) is facts.nxos_lldp(text) is None
+    nothing = "Total entries displayed: 0\n"
+    assert facts.cisco_lldp(nothing) == facts.nxos_lldp(nothing) == {}
+
+
+@pytest.mark.parametrize("platform", [ios, iosxe, iosxr, nxos])
+def test_every_cisco_platform_reads_both(platform):
+    assert [how for how, _, _ in platform.PLATFORM.lldp] == ["LLDP", "CDP"]
 
 
 @pytest.mark.parametrize("text, found", [

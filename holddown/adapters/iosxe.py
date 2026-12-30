@@ -4,6 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from .. import effects as fx
+from .. import facts
 from . import ADDRESS, Platform, Server, carries, expectations, group_members, ios, vlan
 from .ios import BASELINE, BGP_RECEIVED, IGP, KEYWORDS, ROUTE, bgp_states, neighbor_role, ping
 
@@ -436,6 +437,7 @@ PLATFORM = Platform(
     bgp_vrf_command=lambda vrf: f"show ip bgp vpnv4 vrf {vrf} summary",
     baseline=BASELINE,
     igp=IGP,
+    lldp=facts.CISCO,
     bgp_received=BGP_RECEIVED,
     bgp_advertised=ios.BGP_ADVERTISED,
     bgp_sent=ios.BGP_SENT,

@@ -1,0 +1,77 @@
+------------------------------------------------
+Local Intf: Gi3
+Local Intf service instance: -
+Chassis id: 001e.bd06.6800
+Port id: Gi3
+Port Description: second link to xe1
+System Name: xe2.holddown.lab
+
+System Description:
+Cisco IOS Software [IOSXE], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.13.1a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+Compiled Wed 13-Dec-23 21:43 by
+
+Time remaining: 96 seconds
+System Capabilities: B,R
+Enabled Capabilities: R
+Management Addresses:
+    IP: 10.0.2.6
+Auto Negotiation - not supported
+Physical media capabilities - not advertised
+Media Attachment Unit type - not advertised
+Vlan ID: - not advertised
+Peer Source MAC: 5254.00a4.955f
+
+------------------------------------------------
+Local Intf: Gi2
+Local Intf service instance: -
+Chassis id: 001e.bd06.6800
+Port id: Gi2
+Port Description: GigabitEthernet2
+System Name: xe2.holddown.lab
+
+System Description:
+Cisco IOS Software [IOSXE], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.13.1a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+Compiled Wed 13-Dec-23 21:43 by
+
+Time remaining: 96 seconds
+System Capabilities: B,R
+Enabled Capabilities: R
+Management Addresses:
+    IP: 10.0.2.2
+Auto Negotiation - not supported
+Physical media capabilities - not advertised
+Media Attachment Unit type - not advertised
+Vlan ID: - not advertised
+Peer Source MAC: 5254.00ce.9f70
+
+------------------------------------------------
+Local Intf: Gi1
+Local Intf service instance: -
+Chassis id: 001e.bd06.6800
+Port id: Gi1
+Port Description: management
+System Name: xe2.holddown.lab
+
+System Description:
+Cisco IOS Software [IOSXE], Virtual XE Software (X86_64_LINUX_IOSD-UNIVERSALK9-M), Version 17.13.1a, RELEASE SOFTWARE (fc3)
+Technical Support: http://www.cisco.com/techsupport
+Copyright (c) 1986-2023 by Cisco Systems, Inc.
+Compiled Wed 13-Dec-23 21:43 by
+
+Time remaining: 96 seconds
+System Capabilities: B,R
+Enabled Capabilities: R
+Management Addresses:
+    IP: 192.168.15.22
+Auto Negotiation - not supported
+Physical media capabilities - not advertised
+Media Attachment Unit type - not advertised
+Vlan ID: - not advertised
+Peer Source MAC: 5254.00ec.cf62
+
+
+Total entries displayed: 3

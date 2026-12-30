@@ -75,7 +75,7 @@ class Effect:
 # An interface's name in configuration or a neighbour table, told apart from a host name
 # (`xr2`) by how the vendors name their ports, long or short.
 INTERFACE_NAME = re.compile(
-    r"^(?:(?:ge|xe|et|mge|fe)-\d|ae\d|ethernet-\d|(?:Ethernet|Et|GigabitEthernet|Gi|"
+    r"^(?:(?:ge|xe|et|mge|fe)-\d|ae\d|ethernet-\d|(?:Ethernet|Eth?|GigabitEthernet|Gi|"
     r"TenGigE?|TenGigabitEthernet|Te|FastEthernet|Fa|HundredGigE?|Hu|FortyGigE?|Fo|"
     r"TwentyFiveGigE?|Twe|Port-[Cc]hannel|Po|Bundle-Ether|BE|Vlan|Tunnel|Tu|Serial|Se|"
     r"irb|reth)\d)[\w/.:-]*$")

@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 
 from .. import effects as fx
+from .. import facts
 from . import (
     ADDRESS,
     CISCO_RATE,
@@ -375,6 +376,7 @@ PLATFORM = Platform(
     running="show running-config",
     baseline=BASELINE,
     igp=((OSPF, ospf_adjacencies),),
+    lldp=facts.NXOS,
     ospf_full=(OSPF, ospf_full),
     ping=ping,
     route=(lambda prefix: f"show ip route {prefix}", route),

@@ -43,4 +43,8 @@ def call(source, settings, path, body=None, method=None):
             text = reply.read()
             return json.loads(text) if text.strip() else None
     except urllib.error.HTTPError as error:
-        raise Answered(f"{source} answered {error.code} {error.reason}", error.code) from error
+        # On 400 it says what is wrong with what was sent, such as a name that is taken.
+        said = " ".join(error.read(300).decode(errors="replace").split()) \
+            if error.code == 400 else ""
+        raise Answered(f"{source} answered {error.code} {error.reason}"
+                       + (f": {said}" if said else ""), error.code) from error

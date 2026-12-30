@@ -1,8 +1,9 @@
 # Cisco NX-OS over SSH: the `nxos` adapter
 
 For Nexus switches. Not affiliated with Cisco. Everything on this page was seen on a
-Nexus 9300v with NX-OS 10.4(2)F in Cisco Modeling Labs (2026-12-28); nothing was run on
-hardware or on another release. The lab is [`lab/cml-nxos`](../../lab/cml-nxos/README.md).
+Nexus 9300v with NX-OS 10.4(2)F in Cisco Modeling Labs (2026-12-28). On 10.6(4) a change
+set with a new VLAN and a VRF, its rollback and its confirm, and the LLDP and CDP neighbours
+were run too (2026-12-30). Nothing was run on hardware. The lab is [`lab/cml-nxos`](../../lab/cml-nxos/README.md).
 
 ## The server
 
