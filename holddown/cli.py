@@ -114,10 +114,15 @@ topology:
 #   env_file: ~/.config/holddown/journal.env     # NETBOX_URL=... and NETBOX_TOKEN=...
 
 # A planned cable or circuit that a change set brings up, set live there once the set is
-# confirmed (docs/inventory.md). A third token, that may change cables and circuits.
+# confirmed (docs/inventory.md). A third token, with the rights listed there.
 # writes:
 #   source: netbox                # or nautobot; default: the inventory's
 #   env_file: ~/.config/holddown/writes.env      # NETBOX_URL=... and NETBOX_TOKEN=...
+#   reserve:                      # what an agent can reserve for a new link or customer
+#     prefixes: {{p2p: {{from: 10.0.0.0/16, length: 31}}}}
+#     vlans: {{access: {{group: access}}}}
+#   remove_after_days: 30         # out of service this long before it can be deleted
+#   without_approval: [description]              # the only thing that can be listed
 
 # Standing checks: BGP sessions that have to be Established before any change on a router
 # is confirmed (a change file can set one aside for its own change), and what Holddown
@@ -292,8 +297,11 @@ def fields(record):
                f"{', '.join(member['findings']) or 'no change found'}"
                for index, member in enumerate(members, 1)])
     else:
-        field("Router", f"{record['router']}{_env(record['label'])}")
-        field("Category", ", ".join(record["findings"]))
+        alone = record["findings"] == ["record"]        # no router: holddown/record.py
+        field("System" if alone else "Router",
+              f"{record['router']}{_env(record['label'])}")
+        field("Category", "the record alone, no change on a router" if alone else
+              ", ".join(record["findings"]))
     request = record.get("change") or {}
     if request:
         field("For", f"change request {request.get('name')}, on file"
@@ -342,7 +350,9 @@ def fields(record):
         field("Timer", f"{'each router' if members else 'the router'} takes the change back "
               f"after {record['timer_seconds']} seconds unless the agent confirms it")
     heading = (f"Dry-run diffs on {', '.join(m['router'] for m in members)} (one approval "
-               f"covers every router)" if members else f"Dry-run diff on {record['router']}")
+               f"covers every router)" if members else
+               f"What Holddown writes in {record['router']}" if alone else
+               f"Dry-run diff on {record['router']}")
     return fields, heading, record["diff"]
 
 

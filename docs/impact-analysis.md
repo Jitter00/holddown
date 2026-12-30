@@ -137,6 +137,12 @@ Limits, so that nobody reads more into the words than is there:
   every link in the file counts. A path is a path whatever VRF it is in, and that routes
   for the same destinations arrive over it is not checked. An IGP neighbour is placed by
   its system ID (a router's name in the topology) or its router ID (a loopback there).
+- **An IGP neighbour that is not the router the topology has at the other end of the link**
+  is shown, and a change that would have been harmless for having another path is then
+  "could not be judged": a topology that is wrong there may be wrong about that path too.
+  Only where the topology has an address for the far port, and only for a neighbour the
+  topology knows by its name, loopback or address. `holddown_compare_record` tells what else
+  differs ([inventory.md](inventory.md)).
 - **An IGP adjacency that was up at the dry run and is down before the commit** asks for
   the approval again (`state-changed`), as a BGP session or an interface does.
 - **A neighbour in a VRF the topology does not give its router** is "impact not

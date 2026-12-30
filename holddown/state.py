@@ -149,6 +149,14 @@ class ChangeSet:
     # What is planned in the source of truth and set live once every member is confirmed:
     # holddown.writes.Writes.planned(). Part of what is approved.
     brings_up: list = field(default_factory=list)
+    # What else it changes in the source of truth then: a reservation that becomes active,
+    # and what goes out of service. `reservation` is its id (holddown/ledger.py), `clears`
+    # what no router may use any more before the confirm, {router: {"ports", "addresses",
+    # "vlans"}}, and `notes` what the approver is told of it (holddown/record.py).
+    record: list = field(default_factory=list)
+    reservation: str = ""
+    clears: dict = field(default_factory=dict)
+    notes: list = field(default_factory=list)
     committed: list = field(default_factory=list)   # member hashes committed, once each
     confirmed: list = field(default_factory=list)   # member hashes the router confirmed
 
@@ -156,6 +164,11 @@ class ChangeSet:
     def id(self):
         """What the agent and the audit log call the set."""
         return self.hash[:8]
+
+    @property
+    def after(self):
+        """Every write to the source of truth after the confirm."""
+        return [*self.brings_up, *self.record]
 
     @property
     def routers(self):
@@ -190,6 +203,10 @@ class ChangeSet:
                  for kind in policy.MEASURES
                  for router in order(getattr(self, kind))
                  for entry in getattr(self, kind)[router]]
+        said += [f"on {router}, nothing may use "
+                 + ", ".join([*use["ports"], *use["addresses"],
+                              *(f"VLAN {vid}" for vid in use["vlans"])]) + " any more"
+                 for router, use in self.clears.items()]
         # What the set is meant to take down is not repeated here: the approver is shown
         # it as its own field, and it is signed as its own part of the approval.
         if self.check:
@@ -197,10 +214,11 @@ class ChangeSet:
                         f"commit, Holddown rolls the set back at once")
         if part == "diff" and said:
             parts.append("== before the confirm ==\n" + "\n".join(said))
-        if part == "diff" and self.brings_up:
+        if part == "diff" and self.after:
             from . import writes
             parts.append("== after the confirm, in the source of truth ==\n"
-                         + "\n".join(writes.text(item) for item in self.brings_up))
+                         + "\n".join([*(writes.text(item) for item in self.after),
+                                      *(f"NOTE: {note}" for note in self.notes)]))
         return "\n\n".join(parts)
 
 
@@ -214,7 +232,8 @@ def claims(evidence):
 def set_hash(members, established=None, change="", down=None, timer=0, check=0, reason="",
              evidence=(), note="", summary="", affected=(), expected=None,
              reachable=None, prefixes=None, ospf_full=None, interface_errors=None,
-             traffic=None, brings_up=()):
+             traffic=None, brings_up=(), record=(), reservation="",
+             clears=None, notes=()):
     """Identity of a change set: its members' change hashes, in order, what it is held
     to (the sessions, the change request and its timer) and the reason given for it."""
     body = ["change-set", *members, sorted((established or {}).items())]
@@ -234,6 +253,9 @@ def set_hash(members, established=None, change="", down=None, timer=0, check=0, 
                                for listed in (ospf_full, interface_errors, traffic))]
     if brings_up:
         body += ["brings-up", json.dumps(brings_up, sort_keys=True)]
+    if record:
+        body += ["record", json.dumps([record, reservation, clears or {}, list(notes)],
+                                      sort_keys=True)]
     if expected:
         body += ["expected-down", json.dumps(expected, sort_keys=True)]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()

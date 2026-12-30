@@ -9,10 +9,19 @@ from . import Inventory
 TIMEOUT = 10        # seconds one request to the source gets
 
 
+class Answered(RuntimeError):
+    """The source answered with an error, or without writing what it was asked to."""
+
+    def __init__(self, text, code):
+        super().__init__(text)
+        self.code = code
+
+
 def call(source, settings, path, body=None, method=None):
     """The answer to one request, with the address and token of the settings' `env_file`.
     What is added has to be answered with 201: a redirect turns a POST into a GET, which
-    succeeds and writes nothing."""
+    succeeds and writes nothing. (GraphQL's POST adds nothing.) None for an answer with no
+    body, as that to a DELETE."""
     env, name = Inventory(settings).environment(), source.upper()
     url, token = env.get(f"{name}_URL"), env.get(f"{name}_TOKEN")
     if not url or not token:
@@ -26,8 +35,12 @@ def call(source, settings, path, body=None, method=None):
     context = None if verify else ssl._create_unverified_context()
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT, context=context) as reply:
-            if request.get_method() == "POST" and reply.status != 201:
-                raise RuntimeError(f"{source} answered {reply.status} and wrote nothing")
-            return json.load(reply)
+            wanted = {"POST": 201, "DELETE": 204}.get(request.get_method())
+            if (wanted and reply.status != wanted
+                    and not path.startswith("/api/graphql/")):
+                raise Answered(f"{source} answered {reply.status} and wrote nothing",
+                               reply.status)
+            text = reply.read()
+            return json.loads(text) if text.strip() else None
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"{source} answered {error.code} {error.reason}") from error
+        raise Answered(f"{source} answered {error.code} {error.reason}", error.code) from error

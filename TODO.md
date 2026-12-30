@@ -315,8 +315,6 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       first; `holddown init` now writes a policy for multivendor-netconf-mcp.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
       that Holddown is not only guarding this repository's own lab server there.
-- [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with
-      Junos but was only exercised there.
 - [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
       tool list or schemas differ from what the adapter was written against.
 - [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
@@ -345,37 +343,18 @@ the rest, in the order to do it. The rule for all of it: Holddown judges a chang
 data, so whatever it relies on is never the agent's to change by itself.
 
 1. **Read the data when it matters.** Done.
-2. **The rules for a write.** Done for cables and circuits (`holddown/writes.py`). Each new
-   kind of write adds to them:
-   - [ ] Addresses, prefixes, VLANs and VRFs, with approval. Descriptions without it, if a
-         policy says so.
-   - [ ] A write that was due when the proxy stopped is finished by `holddown sweep`.
+2. **The rules for a write.** Done.
 3. **A planned link goes live.** Done.
-4. **A new link or BGP peer.**
-   - [ ] Tools for the agent to look up free prefixes, addresses and VLAN IDs, through
-         Holddown and read-only.
-   - [ ] Reserve the prefix and addresses and add the cable as planned, before the dry run.
-         Two agents that ask at once must not get the same one: let the tool allocate it.
-   - [ ] Compare the addresses in the diff with those reserved, and say so when they differ.
-   - [ ] Confirmed: the reservation becomes active. Rolled back, denied or lapsed: it is
-         given back, also when the proxy is gone (`holddown sweep`).
-   - [ ] One approval for the whole: the reservation, the routers' changes and what is
-         written after the confirm.
-5. **A new VLAN or customer.**
-   - [ ] The same as 4 for a VLAN ID, a VRF and a customer's prefix, on a set of switches.
-6. **Taking something out of service.**
-   - [ ] The routers first, the record after the confirm: the status to decommissioning, the
-         addresses to deprecated.
-   - [ ] Deleting the cable or freeing the addresses is a second change with an approval of
-         its own, not before a time the policy sets.
-   - [ ] Refuse it while a router still uses the address or the link carries an adjacency.
-7. **The record is wrong.**
-   - [ ] A report of what differs between the routers (LLDP, IS-IS and OSPF neighbours,
-         addresses, descriptions) and the source of truth. It writes nothing.
-   - [ ] An IGP neighbour that is not the router the topology has at the other end of the
-         link is a finding of the impact analysis.
-   - [ ] The agent proposes a correction with the router's output as evidence, which
-         Holddown reads itself; a person approves it.
+4. **A new link or BGP peer.** Done.
+5. **A new VLAN or customer.** Done. On NetBox the customer's prefix stays in its pool and is
+   not moved into the new VRF.
+6. **Taking something out of service.** Done.
+7. **The record is wrong.** Done, with this left:
+   - [ ] LLDP (or CDP) neighbours on IOS, IOS XE, IOS XR and NX-OS: the report says there
+         that they were not read, and a cable cannot be corrected.
+   - [ ] The Junos LLDP table (`facts.junos_lldp`) was written from the documentation: the
+         lab's vSRX routers get no LLDP frame from each other, since the host's bridges drop
+         them. Check it on routers that see one.
 
 Decided on 2026-12-30:
 - The tools for these writes are Holddown's own, for NetBox and Nautobot alike, and not

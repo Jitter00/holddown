@@ -103,9 +103,10 @@ diffs, and the signature is over it:
 is rolled back, denied or left unconfirmed writes nothing, and the link stays planned.
 
 **What the agent cannot do.** It names a link, and never an object, a field or a value.
-Holddown only ever sets a cable from planned to connected and a circuit from planned to
+Here Holddown only sets a cable from planned to connected and a circuit from planned to
 active. Something else on the link (offline, decommissioning) refuses the set
-(`not-planned`). Names, tags, `mgmt_only`, addresses and everything else are never written.
+(`not-planned`). What else Holddown can write is in the sections below; everything that is
+not named there (devices, tags, `mgmt_only`) is never written.
 
 **A person always approves it**, also when every router of the set is a lab router: a
 connected link is one that Holddown counts as another path when it judges later changes.
@@ -119,22 +120,132 @@ person are told (`source-write-failed`), since the network and the record then d
 it is not tried again. `holddown log` has every write (`source-written`), with the change
 set, the request and the approver.
 
-| Source | The token may |
-|---|---|
-| `netbox` | view `dcim.device`, `dcim.interface`, `dcim.cable`, `circuits.circuit`, `circuits.circuittermination`; change `dcim.cable`, `circuits.circuit` |
-| `nautobot` | the same, and view `dcim.frontport`, `dcim.rearport`, `extras.status` |
-
-Use a token of its own, not the inventory's or the journal's. Neither tool can limit a token
-to one field, so this one could change more of a cable than Holddown does: keep its file as
-safe as the approvers' keys, where no agent can read it.
+The token's rights are under "What the token may do" below.
 
 - **Hold the set to a check that shows the link works** (`established`, `reachable`).
   Holddown does not work out by itself whether the link came up: without a check, "live"
   means that the change was confirmed.
 - **The impact analysis does not count a planned link**, also not in the set that brings it
   up. Its ports are shown as edge ports there.
-- **A proxy that is stopped between the confirm and the write** leaves the link planned.
-  Nothing tells of that. It errs on the safe side: the link is not counted as a path.
+- **A proxy that is stopped between the confirm and the write** has the write on disk, in
+  its state folder. The next proxy with the same policy finishes it, and so does `holddown
+  sweep`.
+
+## A new link, BGP peer, VLAN or customer
+
+With pools in the `writes` section, the agent can reserve what a new link needs before it
+writes the configuration:
+
+    writes:                                          # `source` and `env_file` as above
+      reserve:
+        prefixes:
+          p2p: {from: 10.0.0.0/16, length: 31}       # and `vrf`, on Nautobot `namespace`
+          customers: {from: 203.0.113.0/24, length: 29}
+        vlans:
+          access: {group: access}                    # NetBox: the VLAN group's slug
+        hold_hours: 24                               # how long an unused one is held
+        most: 10                                     # reservations one agent may hold
+
+The agent then has two more tools:
+
+    holddown_free(pool="p2p")                        # a look; nothing is held
+    holddown_reserve(pool="p2p", ends=["srl1:ethernet-1/4", "srl3:ethernet-1/3"], cable=true)
+    holddown_reserve(pool="customers", vlans="access", name="CUST-A", vrf="CUST-A")
+
+It names a pool and what it is for, and never a prefix, an address or a VLAN id. NetBox or
+Nautobot picks the next free one, so two agents that ask at once get different ones.
+Holddown passes over a prefix that has an address in it, which NetBox would hand out.
+
+| Object | Reserved as | After the confirm |
+|---|---|---|
+| prefix, addresses, VLAN | `reserved`; an address is on no interface yet | `active`, the address on its interface |
+| cable (`cable: true`) | `planned` | `connected` |
+| VRF | not made yet: a VRF has no status in either tool | made; on Nautobot the prefix is assigned to it |
+
+The agent uses these in the configuration and gives the id to the change set:
+
+    holddown_change_set(changes=[...], reservation="1a2b3c4d", established=[...])
+
+- **One approval** covers the routers' changes, the reservation and what is written after the
+  confirm. A person always gives it, also for a set of lab routers only.
+- **Holddown compares the diffs with the reservation** and tells the approver what differs: a
+  reserved address or VLAN that a router's diff does not have, another length, an address of
+  a pool that is not reserved for this set. It is told and not refused, since an address can
+  be in a diff in a form Holddown does not read.
+- **It is given back** (deleted) when the set is denied or rolled back, when `hold_hours`
+  pass without a commit, or when the agent asks with `give_back`. If the proxy is gone,
+  `holddown sweep` does it. An object that somebody changed meanwhile is left, and people
+  are told (`reservation-kept`).
+- **A set that ends split**, confirmed on one router and rolled back on another, leaves the
+  reservation as it is, and `reservation-kept` asks a person to sort it out.
+- **On NetBox a customer's prefix is not moved into the new VRF.** NetBox shows a range as
+  free again in its pool once its prefix has moved to a VRF, and would hand it out twice.
+
+Refusals: `no-such-reservation`, `reservation-used`, `too-many-reservations`, `not-planned`
+(no such interface, a management interface, a cable there already), `source-unavailable`.
+
+## Taking something out of service
+
+The routers come first. The set that takes the configuration away names the links, each by
+one end, or VLANs:
+
+    holddown_change_set(changes=[...], retires=["srl1:ethernet-1/3", "vlan:access:300"])
+
+Before the confirm Holddown reads the routers at both ends, those it guards. The confirm is
+refused (`state-not-reached`) while one of them has an IGP neighbour on the link, or has one
+of the link's addresses or the VLAN in its running configuration. What cannot be read counts
+as in use. After the confirm the cable becomes `decommissioning`, a circuit the same or
+`deprovisioning`, and the addresses, the VLAN and a prefix with nothing else in it
+`deprecated`.
+
+**Deleting them is a second change** with an approval of its own, and changes no router:
+
+    holddown_change_record(remove=["srl1:ethernet-1/3"], reason="...")
+
+It is refused (`not-planned`) until `remove_after_days` (default 30) after the last change
+of any of these objects in the source of truth, and while a router still uses them
+(`still-in-use`). A circuit is never deleted. `retire` in place of `remove` marks a link
+that no router uses any more, with no change set.
+
+## When the record is wrong
+
+    holddown_compare_record(routers=["srl1", "srl3"])
+
+compares routers with their record and writes nothing: LLDP neighbours against the cables,
+the addresses and descriptions of the running configuration against the interfaces, and IGP
+neighbours against the topology. LLDP is read on SR Linux, EOS and Junos (not yet
+checked against a Junos router that has a neighbour); elsewhere the report says that it was
+not read. Management interfaces are left out. Each difference that
+can be corrected has an id, which the agent gives to
+
+    holddown_change_record(correct=["srl1/5e0f1a2b"], reason="...")
+
+Holddown reads the routers again, so it does not depend on the agent's word: a difference
+that is gone is refused (`no-such-difference`). It works out the correction itself, and a
+person approves it with what the routers showed under it. A cable is corrected only when the
+routers at both ends say the same, and what Holddown cannot place is refused
+(`cannot-correct`).
+
+- **Which side is right is for a person to say.** A router that differs from its record may
+  be the one that is wrong. The reply tells the agent so, and the approver decides.
+- **Descriptions can go without an approval**, with `without_approval: [description]` in the
+  `writes` section. Nothing else can be listed there: Holddown judges changes by the rest.
+
+## What the token may do
+
+| For | View | Add | Change | Delete |
+|---|---|---|---|---|
+| a planned link | `dcim.device`, `dcim.interface`, `dcim.cable`, `circuits.circuit`, `circuits.circuittermination` | | `dcim.cable`, `circuits.circuit` | |
+| reservations, besides | `ipam.prefix`, `ipam.ipaddress`, `ipam.vlan`, `ipam.vlangroup`, `ipam.vrf` | `dcim.cable`, `ipam.prefix`, `ipam.ipaddress`, `ipam.vlan`, `ipam.vrf` | `ipam.prefix`, `ipam.ipaddress`, `ipam.vlan` | `dcim.cable`, `ipam.prefix`, `ipam.ipaddress`, `ipam.vlan` |
+| out of service and corrections, besides | the same | `dcim.cable`, `ipam.ipaddress` | the same, and `dcim.interface` for descriptions | the same |
+
+Nautobot needs more: view `dcim.frontport`, `dcim.rearport`, `extras.status` and
+`ipam.namespace`; for reservations and corrections add `ipam.ipaddresstointerface`, and
+`ipam.vrfprefixassignment` for a VRF.
+
+Use a token of its own, not the inventory's or the journal's. Neither tool can limit a token
+to one field, so this one could change more than Holddown does: keep its file as safe as the
+approvers' keys, where no agent can read it. Give it only the rows you use.
 
 ## The history of changes in the source of truth
 
