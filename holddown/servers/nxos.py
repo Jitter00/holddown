@@ -26,6 +26,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from .. import filters
+from ..adapters import vlan
 from ..adapters.nxos import config_problem
 
 try:
@@ -36,7 +37,8 @@ except ImportError:      # Holddown was installed without its `nxos` extra
                      "'holddown[nxos]', for example  uv tool install 'holddown[nxos]'"
                      ) from None
 
-from .ios import SECTION, changed, changes, sections, tree  # noqa: E402 - needs netmiko too
+from . import ios  # noqa: E402 - needs netmiko too
+from .ios import SECTION, sections, tree  # noqa: E402
 
 mcp = FastMCP("nxos")
 DEVICES = {}
@@ -47,6 +49,7 @@ NAME = "holddown"
 COMMITTED = re.compile(r"Configuration committed by user", re.I)
 ROLLED_BACK = re.compile(r"Rollback completed successfully", re.I)
 NOT_YET = re.compile(r"Yet to be executed", re.I)
+VLANS = re.compile(r"((?:no )?vlan) (\d+(?:[,-]\d+)+)\s*$", re.I)
 
 
 def _kept(switch):
@@ -171,6 +174,31 @@ class Switch:
 
     def save(self):
         self.run("copy running-config startup-config", wait=180)
+
+
+def _each_vlan(text):
+    """Configuration text with a line per VLAN in place of a list of them. NX-OS prints
+    every VLAN in one line (`vlan 1,300`), and one that has a name again under a line of its
+    own: a VLAN more changes the list, which is no change to the VLANs already in it."""
+    lines = text.splitlines()
+    own, out = {" ".join(line.split()).lower() for line in lines}, []
+    for number, line in enumerate(lines):
+        found = VLANS.match(line)
+        under = number + 1 < len(lines) and lines[number + 1][:1].isspace()
+        if found and not under:
+            each = [f"{found[1]} {vid}" for vid in sorted(vlan.members(found[2]))]
+            out += [one for one in each if one.lower() not in own]
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def changes(config_text, running_text):
+    return ios.changes(_each_vlan(config_text), _each_vlan(running_text))
+
+
+def changed(before_text, after_text):
+    return ios.changed(_each_vlan(before_text), _each_vlan(after_text))
 
 
 def _config_paths(config_text):

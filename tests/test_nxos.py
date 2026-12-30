@@ -228,6 +228,32 @@ def test_the_server_reads_back_what_a_commit_changed(server):
         "+ interface Ethernet1/1 / description new"]
 
 
+# The VLANs of nx1 as NX-OS 10.6(4) printed them before and after `vlan 300` with a name.
+VLANS_BEFORE = "vlan 1\n\nvrf context management\n"
+VLANS_AFTER = "vlan 1,300\nvlan 300\n  name CUST-HDTEST\n\nvrf context management\n"
+
+
+def test_the_list_of_vlans_is_read_as_its_vlans(server):
+    # The commit of a new VLAN shows what its dry run showed, and nothing about VLAN 1.
+    named = "vlan 300\n  name CUST-HDTEST"
+    diff = ["+ vlan 300", "+ vlan 300 / name CUST-HDTEST"]
+    assert server.changes(named, VLANS_BEFORE) == diff
+    assert server.changed(VLANS_BEFORE, VLANS_AFTER) == diff
+    assert server.changes(named, VLANS_AFTER) == []
+    assert server.changed(VLANS_AFTER, VLANS_BEFORE) == ["- vlan 300",
+                                                         "- vlan 300 / name CUST-HDTEST"]
+    assert "interface.l2.vlan.change" not in NXOS.findings("\n".join(diff))
+
+
+def test_vlans_without_a_name_are_only_in_the_list(server):
+    after = VLANS_BEFORE.replace("vlan 1\n", "vlan 1,300-302\n")
+    added = ["+ vlan 300", "+ vlan 301", "+ vlan 302"]
+    assert server.changes("vlan 300-302", VLANS_BEFORE) == added
+    assert server.changed(VLANS_BEFORE, after) == added
+    assert server.changes("vlan 301", after) == []
+    assert server.changes("no vlan 300-301", after) == ["- vlan 300", "- vlan 301"]
+
+
 class FakeSwitch:
     """A switch that answers the scheduler commands as NX-OS 10.4(2) did, and records what
     it was sent."""
