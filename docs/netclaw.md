@@ -177,9 +177,9 @@ NetClaw 2.1.11's installer then reports pyATS as `FAILED` (`runtime_expected_too
 
 ## Junos 20.4 and older
 
-junos-mcp-server finds a pending `commit confirmed` by an element that Junos 20.4R3.8 does not emit. There `confirm_commit` answers that nothing is pending, and every change rolls back when its timer ends. This is the server's, with Holddown or without.
+Junos 20.4R3.8 does not emit the element by which junos-mcp-server used to find a pending `commit confirmed`. With an older copy of the server, `confirm_commit` answers there that nothing is pending, and every change rolls back when its timer ends. This is the server's, with Holddown or without.
 
-Until [junos-mcp-server PR #40](https://github.com/Juniper/junos-mcp-server/pull/40) is merged, apply the patch in [`patches/`](../patches/README.md) to NetClaw's copy of the server (`mcp-servers/junos-mcp-server` in the NetClaw folder) and set `JUNOS_LEGACY_PENDING_DETECTION: "1"` under `upstream: env:` in the policy. Leave both out on newer Junos. NetClaw's installer runs `git pull` in that folder, which can refuse to go on over a patched file.
+It was fixed in the server by [PR #40](https://github.com/Juniper/junos-mcp-server/pull/40), with no setting. The fix is not in release v1.2.0: NetClaw's copy (`mcp-servers/junos-mcp-server` in the NetClaw folder) has to be at commit `4114ac3` or later. A copy that carries the patch Holddown used to ship needs that patch undone before `git pull`, and `JUNOS_LEGACY_PENDING_DETECTION` can go from the policy.
 
 ## With a change process
 

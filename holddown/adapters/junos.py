@@ -659,11 +659,7 @@ SERVER = Server(
         rendered=rendered, format_of=format_of,
         ignored=("dry_run", "commit_comment", "confirm_timeout_mins", "timeout")),
     upstream=("junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"),
-    upstream_hint=(
-        "  # cwd: /path/to/junos-mcp-server\n"
-        "  # env:\n"
-        '  #   JUNOS_LEGACY_PENDING_DETECTION: "1"   # Junos 20.4 with a patched '
-        "junos-mcp-server\n"),
+    upstream_hint="  # cwd: /path/to/junos-mcp-server\n",
     platforms={"junos": "junos"},
 )
 

@@ -71,8 +71,9 @@ already listed further down, this names its section and the item stays there.
       and 60 seconds into a 5-minute one. Not run on a router: a change set rolled back
       on several members, a confirm that comes after the window, and `rollback_commit`
       of `holddown-ios-mcp` (`configure revert now`).
-- [ ] `rollback_commit` for junos-mcp-server is a local patch so far (rollback 1 and
-      commit, refused unless a commit confirmed is pending): propose it to Juniper.
+- [ ] `rollback_commit` for junos-mcp-server is a local branch so far (rollback 1 and
+      commit, refused unless a commit confirmed is pending), rebased on the server's main and
+      run through Holddown on vSRX 20.4 on 2026-12-30: propose it to Juniper.
 - [ ] `rollback_commit` of multivendor-netconf-mcp was run on EOS, Junos, IOS XE and IOS XR
       and is not released: raise the version `holddown init` pins (`NETCONF_MCP` in
       `adapters/iosxe.py`) when it is, and run the early rollback through Holddown there.

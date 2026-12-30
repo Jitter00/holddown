@@ -5,9 +5,6 @@ upstream:
   command: junos-mcp-server/.venv/bin/python
   args: [-u, junos-mcp-server/jmcp.py, -f, devices.json, -t, stdio]
   cwd: junos-mcp-server
-  env:
-    # Junos 20.4 only: see patches/README.md
-    JUNOS_LEGACY_PENDING_DETECTION: "1"
 
 # Environment label per router. A router not listed here is production.
 devices:
