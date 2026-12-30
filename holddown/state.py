@@ -146,6 +146,9 @@ class ChangeSet:
     expected: dict = field(default_factory=dict)
     # The impact analysis of the set when it was made: what its approver is shown.
     impact: dict = field(default_factory=dict)
+    # What is planned in the source of truth and set live once every member is confirmed:
+    # holddown.writes.Writes.planned(). Part of what is approved.
+    brings_up: list = field(default_factory=list)
     committed: list = field(default_factory=list)   # member hashes committed, once each
     confirmed: list = field(default_factory=list)   # member hashes the router confirmed
 
@@ -194,6 +197,10 @@ class ChangeSet:
                         f"commit, Holddown rolls the set back at once")
         if part == "diff" and said:
             parts.append("== before the confirm ==\n" + "\n".join(said))
+        if part == "diff" and self.brings_up:
+            from . import writes
+            parts.append("== after the confirm, in the source of truth ==\n"
+                         + "\n".join(writes.text(item) for item in self.brings_up))
         return "\n\n".join(parts)
 
 
@@ -207,7 +214,7 @@ def claims(evidence):
 def set_hash(members, established=None, change="", down=None, timer=0, check=0, reason="",
              evidence=(), note="", summary="", affected=(), expected=None,
              reachable=None, prefixes=None, ospf_full=None, interface_errors=None,
-             traffic=None):
+             traffic=None, brings_up=()):
     """Identity of a change set: its members' change hashes, in order, what it is held
     to (the sessions, the change request and its timer) and the reason given for it."""
     body = ["change-set", *members, sorted((established or {}).items())]
@@ -225,6 +232,8 @@ def set_hash(members, established=None, change="", down=None, timer=0, check=0, 
     if ospf_full or interface_errors or traffic:
         body += ["measures", *(sorted((listed or {}).items())
                                for listed in (ospf_full, interface_errors, traffic))]
+    if brings_up:
+        body += ["brings-up", json.dumps(brings_up, sort_keys=True)]
     if expected:
         body += ["expected-down", json.dumps(expected, sort_keys=True)]
     return hashlib.sha256(json.dumps(body).encode()).hexdigest()

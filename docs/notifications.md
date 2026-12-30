@@ -20,6 +20,7 @@ These are always sent, whatever `events` lists:
 | `change-set-split` | some routers of a change set were confirmed and one could not be |
 | `change-set-stopped` | the commit of a change set failed part of the way; what was committed rolls back |
 | `rolled-back-early` | the checks did not pass in the time they had, and Holddown rolled the change back |
+| `source-write-failed` | a change set is confirmed, and the link it brought up could not be set live in NetBox or Nautobot |
 
 These are sent when `events` lists them. Without `events`, `break-glass` is:
 

@@ -30,6 +30,7 @@ from . import notify as nt
 from . import redact as rd
 from . import reword as rw
 from . import slack as sl
+from . import writes as wr
 from .adapters import FINDINGS, covers
 
 
@@ -92,6 +93,7 @@ class Policy:
     recheck_diff: bool = True
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
     topology: object = None                    # holddown.topology.Topology
+    writes: wr.Writes | None = None             # what is set live in the source of truth
     journal: jn.Journal | None = None          # where the end of a change is written down
     notify: nt.Notifier | None = None          # where a person is told of a few events
     slack: sl.Config | None = None             # approvals given in Slack (holddown/slack.py)
@@ -956,6 +958,7 @@ def load(path=None):
         inventory=inv.load(raw.get("inventory")),
         topology=_topology(raw, path),
         journal=jn.load(raw.get("journal"), raw.get("inventory")),
+        writes=wr.load(raw.get("writes"), raw.get("inventory")),
         notify=nt.load(raw.get("notify")),
         slack=sl.load(approvals.get("slack"), Path(path).parent),
         reword=rw.load(raw.get("impact_summary"), Path(path).parent),
@@ -1697,8 +1700,11 @@ def set_impact_verdict(policy, change_set):
 
 
 def set_needs_approval(policy, change_set):
-    # A set that says it takes something down is always for a person to approve.
-    return bool(change_set.expected) or bool(set_impact_verdict(policy, change_set)[1]) or any(
+    # A set that says it takes something down is always for a person to approve, and so is
+    # one after which Holddown writes to the source of truth, whatever its routers are.
+    if change_set.expected or change_set.brings_up:
+        return True
+    return bool(set_impact_verdict(policy, change_set)[1]) or any(
         policy.label(member["router"]) == "production"
         and not all(covers(policy.allow_findings, f) for f in member["findings"])
         for member in change_set.members)
@@ -1796,6 +1802,9 @@ def set_forecast(policy, change_set):
             f"call {SET_CONFIRM} with change_set={name}. Holddown confirms all the members "
             f"or none; a member that is not confirmed rolls back by itself when its timer "
             f"runs out.{soon}"
+            + (f" After the confirm Holddown writes to the source of truth: "
+               f"{'; '.join(wr.text(item) for item in change_set.brings_up)}."
+               if change_set.brings_up else "")
             + (impact_forecast(policy, record, change_set.affected)
                if set_label(policy, change_set) == "production" else "")
             + analysis_text(record))
@@ -1883,8 +1892,11 @@ def _commit_set(policy, state, args):
            if escalated else "")
     if four:
         why += " It has to be approved by someone other than the person you work for."
+    if change_set.brings_up:
+        why += (" After the confirm Holddown sets what the set brings up live in the source "
+                "of truth, which always needs a human approval.")
     return Verdict("ask", "approval-required",
-                   f"Change set {name} ({', '.join(change_set.routers)}) has production "
+                   f"Change set {name} ({', '.join(change_set.routers)}) has {label} "
                    f"routers and changes ({', '.join(found)}) that need a human approval, "
                    f"one for the whole set.{why}", label, change_set.hash,
                    (*found, *impacted), change_set=change_set.hash, four_eyes=four)

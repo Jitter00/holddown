@@ -23,7 +23,7 @@ Holddown turns "the agent promised to follow change management" into "the agent 
 **Non-goals**
 
 - Not a sandbox. Holddown assumes the deployment keeps the agent away from device credentials and the management network. The Containment contract section lists the conditions.
-- Not an ITSM or a source of truth. It reads device facts from NetBox or Nautobot and can write how each change ended to a device's journal there, and it does not look a change request up in a ticket system.
+- Not an ITSM or a source of truth. It reads device facts from NetBox or Nautobot, can write how each change ended to a device's journal there and can set a planned link live once its change is confirmed, and it does not look a change request up in a ticket system.
 - Not a rule engine. There is no rule language for site-specific conditions; what the fixed rules do not settle goes to the human approver.
 - Not a config generator or an LLM reviewer. An optional model may reword the impact analysis for the approver; it never changes a verdict.
 - Not a defence against root on the host, a compromised upstream MCP server, or an approver who approves blindly.
@@ -227,6 +227,8 @@ The reply to the agent says what a commit will meet: it can go ahead, it needs a
 | `contradicts-check` | the diff takes down a BGP session the change is held to have Established |
 | `state-changed` | something that was up at the dry run is down just before the commit |
 | `inventory-changed` | NetBox or Nautobot now says something else that bears on the change than at its dry run |
+| `not-planned` | `brings_up` names a link with nothing planned on it, or with something that is neither planned nor live |
+| `source-unavailable` | NetBox or Nautobot could not be read for a set that brings up a link |
 | `config-changed` | the dry run, made again just before the commit, no longer gives the approved diff |
 | `baseline-unread` | a kind of state the baseline names cannot be read before the commit |
 | `commit-differs` | the change list in the commit's reply, or the witness's read on Junos, is not what the dry run showed |

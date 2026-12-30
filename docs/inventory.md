@@ -80,6 +80,62 @@ Holddown reads every device, interface, address and circuit, unless the policy s
 - **`max_objects`** is the most objects of one type that are read, 20000 by default. More is
   an error, as for a source that cannot be read, and never a part of the data.
 
+## A planned link that goes live
+
+With a `writes` section in the policy, Holddown can finish the record of a new link. The
+cable is in NetBox or Nautobot as `planned`; the agent makes the change set that brings it
+up and names one end of it:
+
+    writes:
+      source: netbox                           # default: the inventory's source
+      env_file: ~/.config/holddown/writes.env  # NETBOX_URL=... and NETBOX_TOKEN=...
+
+    holddown_change_set(changes=[...], brings_up=["srl1:ethernet-1/1"], established=[...])
+
+Holddown follows the cable from there and finds everything on the way that is `planned`:
+cables, also behind patch panels, and circuits. The approver is shown each write under the
+diffs, and the signature is over it:
+
+    == after the confirm, in the source of truth ==
+    cable #12 (srl1:ethernet-1/1 - srl2:ethernet-1/1): status planned -> connected
+
+**When it is written.** Once every router of the set is confirmed, and not before. A set that
+is rolled back, denied or left unconfirmed writes nothing, and the link stays planned.
+
+**What the agent cannot do.** It names a link, and never an object, a field or a value.
+Holddown only ever sets a cable from planned to connected and a circuit from planned to
+active. Something else on the link (offline, decommissioning) refuses the set
+(`not-planned`). Names, tags, `mgmt_only`, addresses and everything else are never written.
+
+**A person always approves it**, also when every router of the set is a lab router: a
+connected link is one that Holddown counts as another path when it judges later changes.
+
+**It is read again** before the commit and just before each write. When the status or the
+ends are others by then, the commit is refused (`inventory-changed`), or, after the confirm,
+that object is not written.
+
+**A write that fails** changes nothing about the change, which is confirmed. The agent and a
+person are told (`source-write-failed`), since the network and the record then differ, and
+it is not tried again. `holddown log` has every write (`source-written`), with the change
+set, the request and the approver.
+
+| Source | The token may |
+|---|---|
+| `netbox` | view `dcim.device`, `dcim.interface`, `dcim.cable`, `circuits.circuit`, `circuits.circuittermination`; change `dcim.cable`, `circuits.circuit` |
+| `nautobot` | the same, and view `dcim.frontport`, `dcim.rearport`, `extras.status` |
+
+Use a token of its own, not the inventory's or the journal's. Neither tool can limit a token
+to one field, so this one could change more of a cable than Holddown does: keep its file as
+safe as the approvers' keys, where no agent can read it.
+
+- **Hold the set to a check that shows the link works** (`established`, `reachable`).
+  Holddown does not work out by itself whether the link came up: without a check, "live"
+  means that the change was confirmed.
+- **The impact analysis does not count a planned link**, also not in the set that brings it
+  up. Its ports are shown as edge ports there.
+- **A proxy that is stopped between the confirm and the write** leaves the link planned.
+  Nothing tells of that. It errs on the safe side: the link is not counted as a path.
+
 ## The history of changes in the source of truth
 
 With a `journal` section in the policy, Holddown writes how each change ended to the
