@@ -12,3 +12,10 @@ def topology(request):
         tmp = request.getfixturevalue("tmp_path")
         if not (tmp / "topology.yaml").exists():
             shutil.copy(Path(__file__).with_name("topology.yaml"), tmp / "topology.yaml")
+
+
+@pytest.fixture(autouse=True)
+def own_state(tmp_path_factory, monkeypatch):
+    """No test writes to the state folder of the person who runs it: a request for approval
+    there is sent on by their `holddown slack`."""
+    monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path_factory.mktemp("state")))
