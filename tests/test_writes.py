@@ -297,3 +297,27 @@ def test_a_section_that_cannot_work_stops_the_proxy(raw):
 def test_the_source_is_the_inventorys_by_default():
     assert wr.load({"env_file": "x"}, {"source": "nautobot"}).source == "nautobot"
     assert wr.load(None) is None and CONFIRM
+
+
+def test_what_the_source_says_is_wrong_is_passed_on(monkeypatch, tmp_path):
+    # Seen on 2026-12-30: a VLAN name that was taken in its group gave a bare "400 Bad
+    # Request". The text here is made up; only its place in the answer matters.
+    import io
+    import urllib.error
+    import urllib.request
+
+    from holddown.inventory import rest
+    said = b'{"__all__": ["Constraint \\u201cunique_group_name\\u201d is violated."]}'
+
+    def answer(code):
+        def urlopen(request, **_):
+            raise urllib.error.HTTPError(request.full_url, code, "Bad", {}, io.BytesIO(said))
+        return urlopen
+    monkeypatch.setattr(rest.Inventory, "environment", lambda self: {
+        "NETBOX_URL": "http://netbox.example", "NETBOX_TOKEN": "x"})
+    for code, told in ((400, True), (403, False)):
+        monkeypatch.setattr(urllib.request, "urlopen", answer(code))
+        with pytest.raises(rest.Answered) as problem:
+            rest.call("netbox", {"source": "netbox"}, "/api/ipam/vlans/", {})
+        assert ("unique_group_name" in str(problem.value)) is told
+        assert problem.value.code == code
