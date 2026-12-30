@@ -337,7 +337,67 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
 - [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.
-- [ ] A guarded source-of-truth server for the agent: reads allowed, writes on approval.
+
+### Writing to NetBox and Nautobot
+
+Holddown reads both, and writes how each change ended to the device's journal. The plan for
+the rest, in the order to do it. The rule for all of it: Holddown judges a change by this
+data, so whatever it relies on is never the agent's to change by itself.
+
+1. **Read the data when it matters.** Writes make old data more likely.
+   - [ ] Read a router's label and the topology again at the dry run and just before the
+         commit, and ask for the approval again when either changed the outcome. Today they
+         are up to `refresh_minutes` old.
+   - [ ] Limit what is read by site, tag or tenant, and make the limit of 20,000 objects of
+         a type a setting. The refresh is made during an agent's call, which waits for it.
+   - [ ] Check the status of a circuit behind a patch panel.
+2. **The rules for a write**, before the first one is built.
+   - [ ] Never the agent's: the `env:` tags, `mgmt_only`, a device's name, and Holddown's own
+         accounts and tokens.
+   - [ ] With approval: cables, circuits, addresses, prefixes, VLANs, VRFs and statuses.
+         Without it, if a policy says so: descriptions.
+   - [ ] The write is shown to the approver as old and new values, and signed. The object is
+         read again just before the write, which is refused if it changed since.
+   - [ ] A write account of its own for each tool, limited to the object types in use; the
+         inventory's stays read-only and the journal's add-only.
+   - [ ] Every write is in the audit log with the change it belongs to. One that fails is
+         told of, since the network and the record then differ.
+3. **A planned link goes live** (the first to build: one object, one field).
+   - [ ] A change names the cable or circuit it brings up. Holddown sets it from planned to
+         connected (a circuit to active) after the confirm, not at the commit.
+   - [ ] Rolled back or failed: it stays planned. Nothing is written.
+   - [ ] Try it on both tools: confirmed, rolled back, and the write refused after a confirm.
+4. **A new link or BGP peer.**
+   - [ ] Tools for the agent to look up free prefixes, addresses and VLAN IDs, through
+         Holddown and read-only.
+   - [ ] Reserve the prefix and addresses and add the cable as planned, before the dry run.
+         Two agents that ask at once must not get the same one: let the tool allocate it.
+   - [ ] Compare the addresses in the diff with those reserved, and say so when they differ.
+   - [ ] Confirmed: the reservation becomes active. Rolled back, denied or lapsed: it is
+         given back, also when the proxy is gone (`holddown sweep`).
+   - [ ] One approval for the whole: the reservation, the routers' changes and what is
+         written after the confirm.
+5. **A new VLAN or customer.**
+   - [ ] The same as 4 for a VLAN ID, a VRF and a customer's prefix, on a set of switches.
+6. **Taking something out of service.**
+   - [ ] The routers first, the record after the confirm: the status to decommissioning, the
+         addresses to deprecated.
+   - [ ] Deleting the cable or freeing the addresses is a second change with an approval of
+         its own, not before a time the policy sets.
+   - [ ] Refuse it while a router still uses the address or the link carries an adjacency.
+7. **The record is wrong.**
+   - [ ] A report of what differs between the routers (LLDP, IS-IS and OSPF neighbours,
+         addresses, descriptions) and the source of truth. It writes nothing.
+   - [ ] An IGP neighbour that is not the router the topology has at the other end of the
+         link is a finding of the impact analysis.
+   - [ ] The agent proposes a correction with the router's output as evidence, which
+         Holddown reads itself; a person approves it.
+
+To decide first:
+- Whether a link that is approved and planned may be counted as a path within the change set
+  that brings it up.
+- Whether these writes are tools of Holddown's own, or NetBox's MCP server behind Holddown
+  as one more upstream. The second gives Nautobot nothing.
 
 ## Project
 
