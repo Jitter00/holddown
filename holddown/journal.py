@@ -15,17 +15,12 @@ read-only. An entry that cannot be written changes nothing about the change: the
 says `journal-failed`, and it is not tried again.
 """
 import asyncio
-import json
 import re
-import ssl
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 
-from .inventory import NAMES, Inventory
+from .inventory import NAMES, rest
 
-TIMEOUT = 10        # seconds one request to the source gets
 # NetBox's kinds of entry, by how the change ended.
 GOOD, ROLLED_BACK, BAD = "success", "warning", "danger"
 # Both tools render an entry as Markdown, and the reason in it is an agent's: nothing of it
@@ -97,28 +92,7 @@ class Journal:
     settings: dict
 
     def _call(self, path, body=None):
-        """One request to the source's REST API. An entry has to be answered with 201: a
-        redirect turns a POST into a GET, which succeeds and writes nothing."""
-        env = Inventory(self.settings).environment()
-        name = self.source.upper()
-        url, token = env.get(f"{name}_URL"), env.get(f"{name}_TOKEN")
-        if not url or not token:
-            raise RuntimeError(f"{name}_URL and {name}_TOKEN are not set (see env_file)")
-        verify = str(env.get(f"{name}_VERIFY_SSL", "true")).lower() not in ("false", "0", "no")
-        scheme = "Bearer" if token.startswith("nbt_") else "Token"
-        request = urllib.request.Request(
-            url.rstrip("/") + path, json.dumps(body).encode() if body is not None else None,
-            {"Authorization": f"{scheme} {token}", "Accept": "application/json",
-             "Content-Type": "application/json"})
-        context = None if verify else ssl._create_unverified_context()
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT, context=context) as reply:
-                if body is not None and reply.status != 201:
-                    raise RuntimeError(f"{self.source} answered {reply.status} and wrote "
-                                       f"nothing")
-                return json.load(reply)
-        except urllib.error.HTTPError as error:
-            raise RuntimeError(f"{self.source} answered {error.code} {error.reason}") from error
+        return rest.call(self.source, self.settings, path, body)
 
     def _write(self, router, kind, text):
         found = self._call(f"/api/dcim/devices/?{urllib.parse.urlencode({'name': router})}")

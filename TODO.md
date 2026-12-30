@@ -345,22 +345,12 @@ the rest, in the order to do it. The rule for all of it: Holddown judges a chang
 data, so whatever it relies on is never the agent's to change by itself.
 
 1. **Read the data when it matters.** Done.
-2. **The rules for a write**, before the first one is built.
-   - [ ] Never the agent's: the `env:` tags, `mgmt_only`, a device's name, and Holddown's own
-         accounts and tokens.
-   - [ ] With approval: cables, circuits, addresses, prefixes, VLANs, VRFs and statuses.
-         Without it, if a policy says so: descriptions.
-   - [ ] The write is shown to the approver as old and new values, and signed. The object is
-         read again just before the write, which is refused if it changed since.
-   - [ ] A write account of its own for each tool, limited to the object types in use; the
-         inventory's stays read-only and the journal's add-only.
-   - [ ] Every write is in the audit log with the change it belongs to. One that fails is
-         told of, since the network and the record then differ.
-3. **A planned link goes live** (the first to build: one object, one field).
-   - [ ] A change names the cable or circuit it brings up. Holddown sets it from planned to
-         connected (a circuit to active) after the confirm, not at the commit.
-   - [ ] Rolled back or failed: it stays planned. Nothing is written.
-   - [ ] Try it on both tools: confirmed, rolled back, and the write refused after a confirm.
+2. **The rules for a write.** Done for cables and circuits (`holddown/writes.py`). Each new
+   kind of write adds to them:
+   - [ ] Addresses, prefixes, VLANs and VRFs, with approval. Descriptions without it, if a
+         policy says so.
+   - [ ] A write that was due when the proxy stopped is finished by `holddown sweep`.
+3. **A planned link goes live.** Done.
 4. **A new link or BGP peer.**
    - [ ] Tools for the agent to look up free prefixes, addresses and VLAN IDs, through
          Holddown and read-only.

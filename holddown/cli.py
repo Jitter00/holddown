@@ -113,6 +113,12 @@ topology:
 #   source: netbox                # or nautobot; default: the inventory's
 #   env_file: ~/.config/holddown/journal.env     # NETBOX_URL=... and NETBOX_TOKEN=...
 
+# A planned cable or circuit that a change set brings up, set live there once the set is
+# confirmed (docs/inventory.md). A third token, that may change cables and circuits.
+# writes:
+#   source: netbox                # or nautobot; default: the inventory's
+#   env_file: ~/.config/holddown/writes.env      # NETBOX_URL=... and NETBOX_TOKEN=...
+
 # Standing checks: BGP sessions that have to be Established before any change on a router
 # is confirmed (a change file can set one aside for its own change), and what Holddown
 # tries from the router itself: a ping, and a prefix in the routing table.

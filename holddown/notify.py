@@ -25,7 +25,8 @@ from dataclasses import dataclass
 # A change that was sent to a router and did not end confirmed. A person is always told of
 # these where there is a `notify` section, whatever its `events` lists.
 ALWAYS = ("change-failed", "router-unreachable", "commit-differs", "not-rolled-back",
-          "change-set-split", "change-set-stopped", "rolled-back-early")
+          "change-set-split", "change-set-stopped", "rolled-back-early",
+          "source-write-failed")
 EVENTS = ("break-glass", *ALWAYS, "approval-requested", "approval-given", "approval-denied")
 DEFAULT = ("break-glass", *ALWAYS)
 TIMEOUT = 10        # seconds a webhook or a command gets
@@ -149,6 +150,12 @@ def _notice(record):
             f"staying: {kept}. Not confirmed, and rolling back at their timers unless a "
             f"second try confirms them: {get('router')}. The routers do not hold one "
             f"consistent change.")
+    if event == "source-write-failed":
+        return "source-write-failed", (
+            f"Holddown: change set {get('change_set')}{whose} is confirmed on "
+            f"{get('router')}, and {get('source')} was not updated: {get('item')} "
+            f"({_plain(record.get('note', '?'), 400)}). The network and the record differ: "
+            f"look at it there and set it by hand.")
     if event == "change-set-stopped":
         done = ", ".join(_plain(router) for router in record.get("committed") or ()) or "none"
         return "change-set-stopped", (

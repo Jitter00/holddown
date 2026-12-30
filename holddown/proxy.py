@@ -25,6 +25,7 @@ from . import effects as fx
 from . import journal as jn
 from . import policy as pol
 from . import state as st
+from . import writes as wr
 
 WAIT_STEP = 1       # seconds between two looks at a request that is waited for
 
@@ -502,7 +503,8 @@ def build(upstream, policy, session, source=None):
     # What an agent may give the template tool besides the template: what the commit tool
     # takes with a dry run, and what a change set takes.
     WITH_TEMPLATE = (pol.REASON, pol.EVIDENCE, pol.SUMMARY, pol.AFFECTED, pol.EXPECTED)
-    WITH_SET = ("change", "established", "reachable", "prefixes")
+    WITH_SET = ("change", "established", "reachable", "prefixes",
+                *(("brings_up",) if policy.writes else ()))
 
     def template_tool(tool):
         """The upstream's template tool as it is through Holddown: it renders and
@@ -570,6 +572,18 @@ def build(upstream, policy, session, source=None):
                                        "IPv4 prefixes, or of {prefix, next_hop} where "
                                        "the next hop matters. Holddown reads the table "
                                        "itself, for that exact prefix."},
+                    **({"brings_up": {
+                        "type": "array", "maxItems": wr.MOST, "items": {"type": "string"},
+                        "description": f"Links that {policy.writes.source} has as planned "
+                                       f"and this set brings up, each by one end on a "
+                                       f"router of the set: router:interface, with the "
+                                       f"interface's name in {policy.writes.source}. "
+                                       f"Holddown finds the planned cables and circuits "
+                                       f"of the link and sets them live once the set is "
+                                       f"confirmed. A human always approves such a set. "
+                                       f"Hold it to a check that shows the link works "
+                                       f"(`established`, `reachable`)."}}
+                       if policy.writes else {}),
                     "change": {
                         "type": "string",
                         "description": "The change request this set is for, such as "
@@ -1196,10 +1210,11 @@ def build(upstream, policy, session, source=None):
             f"of another diff does not count, so nothing was committed. {again} to have "
             f"the change judged, and approved where it needs to be, as it stands now.")
 
-    def inventory_refusal(moved, again):
+    def inventory_refusal(moved, again, where=""):
+        where = where or policy.inventory.settings.get("source")
         return Refused(
             f"Holddown refused this call (inventory-changed). The source of truth "
-            f"({policy.inventory.settings.get('source')}) says something else than when "
+            f"({where}) says something else than when "
             f"this change was judged (and shown to the approver, where it needs one): "
             f"{'; '.join(moved)}. Nothing was committed. Tell the human what changed; "
             f"{again} to have it judged again.")
@@ -1961,6 +1976,83 @@ def build(upstream, policy, session, source=None):
                  dry_run=False, **({"change_set": change_set[:8]} if change_set else {}))
         raise Refused(f"Holddown refused this call ({rule}). {reason}")
 
+    async def planned_links(name, ends, routers):
+        """What the links an agent says its set brings up have as planned, for the write
+        after the confirm (holddown/writes.py)."""
+        if policy.writes is None:
+            refuse(name, "bad-argument",
+                   "This policy has no `writes` section, so Holddown sets nothing live in a "
+                   "source of truth. Make the set without `brings_up` and tell the human "
+                   "that the record is theirs to update.", routers)
+        pairs = [tuple(end.split(":", 1)) if isinstance(end, str) else ()
+                 for end in (ends if isinstance(ends, list) else [None])]
+        if not 0 < len(pairs) <= wr.MOST or not all(
+                len(pair) == 2 and pair[0] in routers and pair[1] for pair in pairs):
+            refuse(name, "bad-argument",
+                   f"`brings_up` is a list of 1 to {wr.MOST} link ends, each as "
+                   f"router:interface on a router of the set.", routers)
+        try:
+            return await asyncio.to_thread(policy.writes.planned, pairs)
+        except wr.NotPlanned as problem:
+            refuse(name, "not-planned",
+                   f"There is nothing to bring up: {problem}. Tell the human before you make "
+                   f"the set without `brings_up`.", routers)
+        except Exception as error:      # noqa: BLE001  it is down, or answers badly
+            refuse(name, "source-unavailable",
+                   f"Holddown could not read the link in {policy.writes.source} "
+                   f"({type(error).__name__}: {error}), so no set was made. Tell the human.",
+                   routers)
+
+    async def still_planned(name, change_set):
+        """Refuse the commit of a set when what it brings up is no longer as its approver
+        is shown it. Before the approval is used, and before anything is committed."""
+        if policy.writes is None:
+            refuse(name, "source-unavailable",
+                   "This set brings up a link, and the policy no longer has a `writes` "
+                   "section. Nothing was committed. Tell the human.", change_set.routers,
+                   change_set=change_set.hash)
+        try:
+            moved = await asyncio.to_thread(policy.writes.moved, change_set.brings_up)
+        except Exception as error:      # noqa: BLE001
+            refuse(name, "source-unavailable",
+                   f"Holddown could not read in {policy.writes.source} what this set brings "
+                   f"up ({type(error).__name__}: {error}), so nothing was committed. Try "
+                   f"again in a moment, or tell the human.", change_set.routers,
+                   change_set=change_set.hash)
+        if moved:
+            session.sets.pop(change_set.hash, None)
+            session.requests.pop(change_set.hash, None)
+            st.audit("decision", tool=name, routers=change_set.routers,
+                     label=pol.set_label(policy, change_set), verdict="deny",
+                     rule="inventory-changed", reason="; ".join(moved), hash="",
+                     findings=[], command=None, dry_run=False, change_set=change_set.id)
+            raise inventory_refusal(moved, f"make the set again with {pol.SET_TOOL}",
+                                    policy.writes.source)
+
+    async def set_live(change_set, **who):
+        """After the confirm: write what the set brought up to the source of truth. What
+        cannot be written is told, since the network and the record then differ; it
+        changes nothing about the change. Returns what the agent is told."""
+        said = []
+        where = policy.writes.source if policy.writes else "the source of truth"
+        for item in change_set.brings_up:
+            about = {"router": ", ".join(change_set.routers), "source": where,
+                     "change_set": change_set.id, "item": wr.text(item),
+                     "type": item["type"], "id": item["id"], **who}
+            try:
+                if policy.writes is None:
+                    raise RuntimeError("the policy has no `writes` section any more")
+                await asyncio.to_thread(policy.writes.write, item)
+            except Exception as error:      # noqa: BLE001
+                session.notices.append(st.audit(
+                    "source-write-failed", note=f"{type(error).__name__}: {error}", **about))
+                said.append(f"{where} was NOT updated ({wr.text(item)}): {error}. The "
+                            f"change stays confirmed. Tell the human to look at the record.")
+            else:
+                st.audit("source-written", **about)
+                said.append(f"{where} is updated: {wr.text(item)}.")
+        return said
+
     async def make_set(name, args):
         """Dry-run every member of a change set and put the set on record. Each dry run
         goes the way of any other: reserved, judged, forwarded, its plan recorded. One
@@ -1968,7 +2060,8 @@ def build(upstream, policy, session, source=None):
         changes, sessions = args.get("changes"), args.get("established") or []
         fields = {name for name in (s.router, s.config, s.format) if name}
         # A set of one router is for a change that has a change file to be held to.
-        fewest = 1 if args.get("change") else 2
+        # So can one that brings up a link whose other end is not Holddown's.
+        fewest = 1 if args.get("change") or args.get("brings_up") else 2
         why = args.get(pol.REASON)
         if why is not None:
             problem = pol.reason_problem(why)
@@ -1985,7 +2078,7 @@ def build(upstream, policy, session, source=None):
         brief, problem = brief_of(args, why)
         if problem:
             refuse(name, "bad-argument", problem)
-        expected = args.pop(pol.EXPECTED, None)
+        expected, ends = args.pop(pol.EXPECTED, None), args.pop("brings_up", None)
         if (not set(args) <= {"changes", "established", "change", pol.REASON, pol.EVIDENCE,
                               "reachable", "prefixes"}
                 or not isinstance(changes, list) or len(changes) < fewest
@@ -1998,7 +2091,7 @@ def build(upstream, policy, session, source=None):
                    f"{s.router} and {s.config}"
                    + (f", and {s.format} where it is not the default" if s.format else "")
                    + f", and nothing else; and optionally `established`, `reachable`, "
-                     f"`prefixes`, `change`, "
+                     f"`prefixes`, `change`, {'`brings_up`, ' if policy.writes else ''}"
                      f"`{pol.REASON}`, `{pol.EVIDENCE}`, `{pol.SUMMARY}`, `{pol.AFFECTED}` "
                      f"and `{pol.EXPECTED}`.")
         routers = [change[s.router] for change in changes]
@@ -2099,6 +2192,7 @@ def build(upstream, policy, session, source=None):
         for kind in pol.PROBES:
             for router, entries in (request[kind] if request else {}).items():
                 tried[kind][router] = pol.merged(tried[kind].get(router, ()), entries)
+        goes_live = await planned_links(name, ends, routers) if ends is not None else []
         proof = await read_evidence(name, claims, routers) if claims else []
         members, content, started = [], [], time.time()
         for change in changes:
@@ -2131,6 +2225,8 @@ def build(upstream, policy, session, source=None):
                   "timer": request["timer"], "check": request["check"]} if request else {})
         if expected:
             about["expected"] = expected
+        if goes_live:
+            about["brings_up"] = goes_live
         about.update({kind: listed for kind, listed in tried.items() if listed})
         about.update({kind: request[kind] for kind in pol.MEASURES
                       if request and request[kind]})
@@ -2226,7 +2322,7 @@ def build(upstream, policy, session, source=None):
             return [types.TextContent(type="text", text=shown + (
                 f"No router was named, so nothing was dry-run. Call {name} again with the "
                 f"routers, or dry-run this configuration with {policy.commit}."))]
-        as_set = len(routers) > 1 or "change" in extras
+        as_set = len(routers) > 1 or bool({"change", "brings_up"} & set(extras))
         if not as_set and set(extras) & set(WITH_SET):
             refuse(name, "bad-argument",
                    f"{', '.join(sorted(set(extras) & set(WITH_SET)))} are for a change set: "
@@ -2270,6 +2366,8 @@ def build(upstream, policy, session, source=None):
                            f"Another commit or dry run is being made on {router} right "
                            f"now. Nothing of the set was committed. Try again in a moment.",
                            routers, change_set=change_set.hash)
+            if change_set and change_set.brings_up and not change_set.committed:
+                await still_planned(name, change_set)
             if (policy.inventory and change_set and not change_set.committed
                     and pol.set_label(policy, change_set) == "production"):
                 moved = pol.inventory_moved(
@@ -2510,7 +2608,7 @@ def build(upstream, policy, session, source=None):
         st.audit("decision", tool=name, routers=routers, label=verdict.label, verdict="allow",
                  rule=verdict.rule, reason="", hash="", findings=list(verdict.findings),
                  command=None, dry_run=False, change_set=change_set.id)
-        failed, content = {}, []
+        failed, content, who = {}, [], {}
         for member in left:
             router = member["router"]
             a = policy.adapter_for(router)
@@ -2525,6 +2623,7 @@ def build(upstream, policy, session, source=None):
                 failed[router] = text
                 continue
             held = session.pending.pop(router, None)
+            who = origin(held) if held else who
             change_set.confirmed.append(member["hash"])
             session.sets[change_set.hash] = change_set
             st.audit("confirmed", router=router, hash=member["hash"][:8],
@@ -2535,6 +2634,13 @@ def build(upstream, policy, session, source=None):
             content.append(types.TextContent(
                 type="text", text=f"Holddown: change set {change_set.id} is confirmed on "
                                   f"every router: {', '.join(routers)}."))
+            if change_set.brings_up:
+                # A task of its own: an agent that goes away now does not stop it.
+                writing = asyncio.create_task(set_live(change_set, **who))
+                watchers.add(writing)
+                writing.add_done_callback(watchers.discard)
+                content += [types.TextContent(type="text", text=f"Holddown: {line}")
+                            for line in await asyncio.shield(writing)]
             return content
         kept = [m["router"] for m in change_set.members if m["hash"] in change_set.confirmed]
         back_to = {}
