@@ -315,8 +315,6 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       first; `holddown init` now writes a policy for multivendor-netconf-mcp.
 - [ ] An adapter for a third-party SR Linux or gNMI server (for example gnmi-mcp-server), so
       that Holddown is not only guarding this repository's own lab server there.
-- [ ] Approve a request end to end in the SR Linux lab; the approval code is shared with
-      Junos but was only exercised there.
 - [ ] Pin each upstream to a version, and refuse to start (or hide the changed tools) when its
       tool list or schemas differ from what the adapter was written against.
 - [ ] Read-only servers (inventory, monitoring) behind a plain tool allowlist.
