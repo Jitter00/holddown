@@ -372,7 +372,7 @@ The agent took the refusals as steps to follow, with no change to its skills.
 
 **Planned and not built.** The plan had a deeper integration: Holddown registered as an OpenClaw trusted tool policy, its audit log forwarded to GAIT, NetClaw's lab flags mapped to the policy, a note in the agent's instructions, and NetClaw's own gate modules replaced by calls to Holddown. None of that was built; `TODO.md` lists it under "From the first design, not built". The proxy needed none of it to hold the agent to the rules.
 
-**Not run:** NetClaw on the Hermes runtime, its multi-user mode, a Junos newer than 20.4, and an installer run that adds or removes the Junos component. On Junos 20.4 the server needs the patch in `patches/` until junos-mcp-server PR #40 is merged.
+**Not run:** NetClaw on the Hermes runtime, its multi-user mode, a Junos newer than 20.4, and an installer run that adds or removes the Junos component. On Junos 20.4 the server ran with a patch of Holddown's; junos-mcp-server has the fix since PR #40 (commit `4114ac3`).
 
 ## Deployment modes
 
@@ -525,7 +525,7 @@ These are the projects Holddown works with, as the repository's own pages record
 
 | Project | Relation to Holddown | As of |
 | --- | --- | --- |
-| [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) (Juniper) | Upstream of the `junos` adapter. It has the dry run, the confirm timer and the confirm tool; it has no rollback tool, and on Junos 20.4 it needs a patch that is proposed as PR #40 | commit `2fb721a`, 2026-12-14 |
+| [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) (Juniper) | Upstream of the `junos` adapter. It has the dry run, the confirm timer and the confirm tool; it has no rollback tool. It works on Junos 20.4 since PR #40 | commit `4114ac3`, 2026-12-30 |
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | Upstream of `junos_netconf`, `iosxe`, `iosxr` and `eos`: one server for four platforms, with a rollback tool since 0.5.0 | 0.5.1, 2026-12-14 |
 | [pyATS\_MCP](https://github.com/automateyournetwork/pyATS_MCP) | Read-only through Holddown: it has no dry run, no rollback the router holds and no confirm | revision `727ff7d`, 2026-12-14 |
 | [NetClaw](https://github.com/automateyournetwork/netclaw) on [OpenClaw](https://github.com/openclaw/openclaw) | An agent run behind Holddown | NetClaw 2.0.7, OpenClaw 2026.7.1-2, 2026-12-14 |

@@ -90,8 +90,8 @@ names, and exits with an error when a change was not rolled back, so that
 `systemctl --failed` shows it. Without systemd the installer says so: run
 `/usr/local/bin/holddown-sweep-all` from cron instead. Then:
 
-1. **Upstream server.** Install junos-mcp-server under the `holddown` user (apply
-   `patches/` if the routers run Junos 20.4), with its device list and a router login key
+1. **Upstream server.** Install junos-mcp-server under the `holddown` user (commit
+   `4114ac3` or later if the routers run Junos 20.4), with its device list and a router login key
    readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it and list
    the lab routers under `devices`.
 2. **Router login.** Give the routers a login for that key. Holddown denies `system login`

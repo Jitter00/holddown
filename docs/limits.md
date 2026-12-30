@@ -58,8 +58,9 @@ or Arista.
   approval requests are kept on disk per person: after a dropped connection the agent
   retries the commit with the dry run and the approval it had. Nothing is shared between
   two bastions.
-- **Junos 20.4 needs a patch.** junos-mcp-server cannot detect a pending commit confirmed
-  there, so `confirm_commit` fails without `patches/`.
+- **Junos 20.4 needs a recent junos-mcp-server.** Before commit `4114ac3` (2026-12-30, after
+  release v1.2.0) it cannot detect a pending commit confirmed there, so `confirm_commit`
+  fails and the change rolls back.
 
 What Holddown is meant to stop, what it relies on and where it falls short is set out in
 [THREAT_MODEL.md](../THREAT_MODEL.md). Reports of ways around the rules are welcome: see
