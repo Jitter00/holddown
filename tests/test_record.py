@@ -2,6 +2,7 @@
 have written to the source of truth, when, and what is given back."""
 import asyncio
 import json
+import re
 import time
 
 import pytest
@@ -460,7 +461,9 @@ def test_a_link_is_removed_with_an_approval_of_its_own(
     request = events("approval-requested")[0]["request"]
     assert {one["request"] for one in events("source-written")} == {request}
     shown = cli.described(st.read_approval(request))
-    assert "the record alone, no change on a router" in shown and "Source of truth" in shown
+    assert "the record alone, no change on a router" in shown
+    assert re.search(rf"^\s*System:?\s+{policy.writes.source}\b", shown, re.M)
+    assert "Router" not in shown
 
 
 @pytest.mark.parametrize("make, shows, says", [

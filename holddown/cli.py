@@ -298,7 +298,7 @@ def fields(record):
                for index, member in enumerate(members, 1)])
     else:
         alone = record["findings"] == ["record"]        # no router: holddown/record.py
-        field("Source of truth" if alone else "Router",
+        field("System" if alone else "Router",
               f"{record['router']}{_env(record['label'])}")
         field("Category", "the record alone, no change on a router" if alone else
               ", ".join(record["findings"]))
