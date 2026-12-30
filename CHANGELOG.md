@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.56.0](https://github.com/Jitter00/holddown/compare/v0.55.0...v0.56.0) (2026-12-30)
+
+
+### Features
+
+* a change is judged on what NetBox or Nautobot says at its commit ([#145](https://github.com/Jitter00/holddown/issues/145)) ([f174073](https://github.com/Jitter00/holddown/commit/f174073fe9410c76cf64e3b60b9033b753457155))
+
 ## [0.55.0](https://github.com/Jitter00/holddown/compare/v0.54.0...v0.55.0) (2026-12-30)
 
 
