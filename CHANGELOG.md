@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.54.0](https://github.com/Jitter00/holddown/compare/v0.53.1...v0.54.0) (2026-12-30)
+
+
+### Features
+
+* IOS XE rollbacks are the router's own, and need a recent release ([#140](https://github.com/Jitter00/holddown/issues/140)) ([6e97f7a](https://github.com/Jitter00/holddown/commit/6e97f7aa8e16b12e9a86933e00a174b139b2a79a))
+
 ## [0.53.1](https://github.com/Jitter00/holddown/compare/v0.53.0...v0.53.1) (2026-12-29)
 
 
