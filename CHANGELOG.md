@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.57.0](https://github.com/Jitter00/holddown/compare/v0.56.0...v0.57.0) (2026-12-30)
+
+
+### Features
+
+* a planned link is set live in NetBox or Nautobot after the confirm ([#147](https://github.com/Jitter00/holddown/issues/147)) ([0649a1e](https://github.com/Jitter00/holddown/commit/0649a1e2cdc87084f193cdc9fc2db01a0fda92ce))
+
 ## [0.56.0](https://github.com/Jitter00/holddown/compare/v0.55.0...v0.56.0) (2026-12-30)
 
 
