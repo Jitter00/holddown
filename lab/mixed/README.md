@@ -30,7 +30,7 @@ Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `known_hosts`. A Junos release that does not mark a pending confirmed commit (20.4 is one)
 needs `"legacy_pending": true`: see [docs/junos-netconf.md](../../docs/platforms/junos-netconf.md).
 
-    uvx --from "multivendor-netconf-mcp==0.5.2" \
+    uvx --from "multivendor-netconf-mcp==0.6.0" \
           multivendor-netconf-mcp -f lab/mixed/devices.json --models
     claude --mcp-config lab/mixed/mcp.json --strict-mcp-config
 

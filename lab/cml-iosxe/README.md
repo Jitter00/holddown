@@ -68,28 +68,15 @@ straight to the server (`mcp.direct.json`).
 
 `holddown log` shows the decision for every call.
 
-**Prompt 5 fails on this image for a BGP change.** An approved BGP change that is committed
-with a timer and left unconfirmed is still in the running configuration after the timer. A
-change under `router bgp` puts IOS XE's NETCONF service into "running configuration sync
-needed", and when the timer runs out the router synchronises its data store from the running
-configuration instead of restoring the old one. `cancel-commit` answers `ok` and leaves the
-change in place too. Changes that need no such sync, such as an interface description or a
-static route, are rolled back. Turning `netconf-yang feature side-effect-sync` off, or
-keeping the session open, changes nothing. Which other changes behave this way, and on
-which releases, is in [docs/iosxe.md](../../docs/platforms/iosxe.md#the-routers-timer-does-not-undo-every-change);
-`timer_test.py` in this folder repeats the test. `results-xe2.json` (17.13.1a) holds every run
-in order, those with earlier versions of the script among them: its first `logging-host` run
-says `NOT-UNDONE` because NETCONF's reading had lacked the BGP configuration, and the later
-runs show it undone. `results-cat8k.json` is one run on 17.12.2.
-
-**The lab server undoes such a change itself.** Before a timed commit on IOS XE it keeps
-the configuration it read, and starts a watchdog (the server's own file run with `--watch`)
-that outlives the server and the agent's connection. Fifteen seconds after the timer, if the
-change was not confirmed and is still there, the watchdog takes back what the change wrote,
-compares with the command line, and saves if nothing from before is missing. Versions up to
-0.5.1 [could delete working configuration](../../docs/platforms/iosxe.md#limits) here. A
-change the router has already undone and a confirmed change are left alone. `watchdog.log`, in `netconf-rollback` under the server's state folder, records each
-case.
+**Prompt 5 needs a recent IOS XE for a BGP change.** On releases up to 17.13.1a an approved
+BGP change that is committed with a timer and left unconfirmed is still in the running
+configuration after the timer, and Holddown alerts you to it. On 26.02.01 the router undoes
+it. [Which changes and releases](../../docs/platforms/iosxe.md#which-releases-undo-an-unconfirmed-change)
+has the results. `timer_test.py` in this folder checks a router of yours: `results-xe3.json`
+is the run on 26.02.01, `results-cat8k.json` one on 17.12.2, and `results-xe2.json` (17.13.1a)
+holds every run in order, those with earlier versions of the script among them. Its first
+`logging-host` run says `NOT-UNDONE` because NETCONF's reading had lacked the BGP
+configuration, and the later runs show it undone.
 
 ## The adapter and the platform
 

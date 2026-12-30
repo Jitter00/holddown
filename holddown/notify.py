@@ -129,7 +129,8 @@ def _notice(record):
         return "not-rolled-back", (
             f"Holddown: an unconfirmed change on {get('router')}{whose} outlived its timer "
             f"and was not rolled back (change {get('hash')}). Something else made it "
-            f"permanent, without the check and the confirm.")
+            f"permanent, or the router's software release does not undo such a change. It "
+            f"is there without the check and the confirm.")
     if (event == "timer-expired" and record.get("state") == "unclear"
             and record.get("failed") == "commit"):
         return "not-rolled-back", (
