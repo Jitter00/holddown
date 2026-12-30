@@ -357,6 +357,10 @@ data, so whatever it relies on is never the agent's to change by itself.
          lab's vSRX routers get no LLDP frame from each other, since the host's bridges drop
          them. Check it on routers that see one.
 
+Not run on real routers yet (the tests cover them, and the writes were run on both tools):
+- [ ] A change set with a reserved VLAN, and one with a customer's VRF and prefix.
+- [ ] An IGP neighbour that is not the router the topology has at the other end of the link.
+
 Decided on 2026-12-30:
 - The tools for these writes are Holddown's own, for NetBox and Nautobot alike, and not
   NetBox's MCP server behind Holddown.
