@@ -277,6 +277,7 @@ PLATFORM = dataclasses.replace(
     bgp_expect=bgp_expect,
     baseline=junos.BASELINE,
     igp=junos.IGP,
+    lldp=junos.PLATFORM.lldp,
     bgp_received=junos.BGP_RECEIVED,
     bgp_advertised=junos.BGP_ADVERTISED,
     bgp_sent=junos.BGP_SENT,

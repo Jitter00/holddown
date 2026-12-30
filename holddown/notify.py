@@ -26,7 +26,7 @@ from dataclasses import dataclass
 # these where there is a `notify` section, whatever its `events` lists.
 ALWAYS = ("change-failed", "router-unreachable", "commit-differs", "not-rolled-back",
           "change-set-split", "change-set-stopped", "rolled-back-early",
-          "source-write-failed")
+          "source-write-failed", "reservation-kept")
 EVENTS = ("break-glass", *ALWAYS, "approval-requested", "approval-given", "approval-denied")
 DEFAULT = ("break-glass", *ALWAYS)
 TIMEOUT = 10        # seconds a webhook or a command gets
@@ -151,11 +151,19 @@ def _notice(record):
             f"second try confirms them: {get('router')}. The routers do not hold one "
             f"consistent change.")
     if event == "source-write-failed":
+        what = (f"change set {get('change_set')}{whose} is confirmed on {get('router')}, and "
+                if record.get("change_set") else f"an approved change of the record{whose} "
+                                                 f"was not made: ")
         return "source-write-failed", (
-            f"Holddown: change set {get('change_set')}{whose} is confirmed on "
-            f"{get('router')}, and {get('source')} was not updated: {get('item')} "
+            f"Holddown: {what}{get('source')} was not updated: {get('item')} "
             f"({_plain(record.get('note', '?'), 400)}). The network and the record differ: "
             f"look at it there and set it by hand.")
+    if event == "reservation-kept":
+        items = "; ".join(_plain(item) for item in record.get("items") or ())
+        return "reservation-kept", (
+            f"Holddown: reservation {get('reservation')} in {get('source')} was neither made "
+            f"active nor given back in full ({_plain(record.get('note', '?'), 400)}): "
+            f"{items}. Look at it there and set it by hand.")
     if event == "change-set-stopped":
         done = ", ".join(_plain(router) for router in record.get("committed") or ()) or "none"
         return "change-set-stopped", (

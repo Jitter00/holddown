@@ -3,7 +3,7 @@ import json
 import re
 
 from .. import effects as fx
-from .. import policy_use
+from .. import facts, policy_use
 from . import Platform, Server, carries, expectations, igp_key, received_prefixes, vlan
 
 # First match wins. Matched against the path of one `diff flat` line, without its leading
@@ -490,6 +490,8 @@ PLATFORM = Platform(
                             "afi-safi * received-routes | as json", bgp_counts),
     baseline=BASELINE,
     igp=IGP,
+    lldp=("info from state / system lldp interface * neighbor * | as json",
+          facts.srlinux_lldp),
     bgp_received=BGP_RECEIVED,
     bgp_advertised=BGP_ADVERTISED,
     bgp_sent=BGP_SENT,

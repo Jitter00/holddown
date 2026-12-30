@@ -1702,7 +1702,7 @@ def set_impact_verdict(policy, change_set):
 def set_needs_approval(policy, change_set):
     # A set that says it takes something down is always for a person to approve, and so is
     # one after which Holddown writes to the source of truth, whatever its routers are.
-    if change_set.expected or change_set.brings_up:
+    if change_set.expected or change_set.after:
         return True
     return bool(set_impact_verdict(policy, change_set)[1]) or any(
         policy.label(member["router"]) == "production"
@@ -1803,8 +1803,9 @@ def set_forecast(policy, change_set):
             f"or none; a member that is not confirmed rolls back by itself when its timer "
             f"runs out.{soon}"
             + (f" After the confirm Holddown writes to the source of truth: "
-               f"{'; '.join(wr.text(item) for item in change_set.brings_up)}."
-               if change_set.brings_up else "")
+               f"{'; '.join(wr.text(item) for item in change_set.after)}."
+               if change_set.after else "")
+            + (f" Note: {'; '.join(change_set.notes)}." if change_set.notes else "")
             + (impact_forecast(policy, record, change_set.affected)
                if set_label(policy, change_set) == "production" else "")
             + analysis_text(record))
@@ -1892,9 +1893,9 @@ def _commit_set(policy, state, args):
            if escalated else "")
     if four:
         why += " It has to be approved by someone other than the person you work for."
-    if change_set.brings_up:
-        why += (" After the confirm Holddown sets what the set brings up live in the source "
-                "of truth, which always needs a human approval.")
+    if change_set.after:
+        why += (" After the confirm Holddown writes to the source of truth, which always "
+                "needs a human approval.")
     return Verdict("ask", "approval-required",
                    f"Change set {name} ({', '.join(change_set.routers)}) has {label} "
                    f"routers and changes ({', '.join(found)}) that need a human approval, "

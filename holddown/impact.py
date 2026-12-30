@@ -205,6 +205,27 @@ def igp_seen(topo, state):
     return tuple(found[key] for key in sorted(found, key=sorted))
 
 
+def strangers(topo, state):
+    """IGP neighbours that are not the router the topology has at the other end of the
+    link: [text]. Only where the far port has an address, so that it is a router's end of
+    the link: behind a switch the neighbour is another router, and rightly so. A neighbour
+    the topology does not know is not told apart from one shown by another name."""
+    found = []
+    for device in state or {}:
+        for interface, neighbour, up in igp_adjacencies(state, device) or ():
+            here = _device_of(topo, neighbour)
+            ends = [link.other(device) for link in topo.links_on(device, interface)
+                    if not link.seen]
+            routed = [end for end in ends if any(
+                _same_port(port, end.interface) and held
+                for port, held in (topo.addresses.get(end.device) or {}).items())]
+            if up and here and here != device and ends and routed == ends \
+                    and here not in {end.device for end in ends}:
+                found.append(f"{device}: the IGP neighbour on {interface} is {here}, and the "
+                             f"topology has {' and '.join(map(str, ends))} there")
+    return found
+
+
 def idle_links(topo, state, losing=()):
     """The links of the topology that carry nothing round anything else: on a router
     that runs an IGP neither end has an adjacency over it, and no Established BGP session
@@ -422,6 +443,14 @@ def analyse(topo, changes, state=None):
         an.lines += igp_lines(an, state)
         an.lines += state_lines(state, topo, _bearing(topo, sessions, started, removed,
                                                       disrupted))
+    wrong = strangers(topo, state) if topo and state else []
+    if wrong:
+        an.lines += [f"{line}." for line in wrong]
+        if an.verdict in (SHIFT, REDUNDANT):
+            # The other path was found in a topology that is wrong here.
+            an.verdict = UNKNOWN
+            an.lines.append("The topology is not what the routers show, so whether there is "
+                            "another path is not determined.")
     touches = an.touches + [()] * (len(an.lines) - len(an.touches))
     return Impact(an.verdict, tuple(an.lines), tuple(touches))
 

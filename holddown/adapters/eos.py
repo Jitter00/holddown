@@ -4,7 +4,7 @@ import dataclasses
 import re
 
 from .. import effects as fx
-from .. import policy_use
+from .. import facts, policy_use
 from . import (
     ADDRESS,
     carries,
@@ -359,6 +359,8 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show ip bgp summary vrf {vrf}",
     baseline=BASELINE,
     igp=IGP,
+    lldp=("show lldp neighbors",
+          facts.eos_lldp),
     bgp_received=BGP_RECEIVED,
     bgp_advertised=BGP_ADVERTISED,
     bgp_sent=BGP_SENT,

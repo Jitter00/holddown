@@ -2,7 +2,7 @@
 import re
 
 from .. import effects as fx
-from .. import policy_use
+from .. import facts, policy_use
 from . import (
     ADDRESS,
     Platform,
@@ -710,6 +710,8 @@ PLATFORM = Platform(
     bgp_expect=bgp_expect,
     baseline=BASELINE,
     igp=IGP,
+    lldp=("show lldp neighbors",
+          facts.junos_lldp),
     bgp_received=BGP_RECEIVED,
     bgp_advertised=BGP_ADVERTISED,
     bgp_sent=BGP_SENT,
