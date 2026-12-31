@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.64.1](https://github.com/Jitter00/holddown/compare/v0.64.0...v0.64.1) (2026-12-31)
+
+
+### Bug fixes
+
+* a network's servers start on a bastion ([#165](https://github.com/Jitter00/holddown/issues/165)) ([c602fe5](https://github.com/Jitter00/holddown/commit/c602fe5a4680471b82917a167b0e4f42d7b97431))
+
 ## [0.64.0](https://github.com/Jitter00/holddown/compare/v0.63.0...v0.64.0) (2026-12-31)
 
 
