@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.63.0](https://github.com/Jitter00/holddown/compare/v0.62.0...v0.63.0) (2026-12-31)
+
+
+### Features
+
+* init finds a network's routers and servers ([#161](https://github.com/Jitter00/holddown/issues/161)) ([23355b4](https://github.com/Jitter00/holddown/commit/23355b4fd1ad8dc969441fc407f1b0b648c95f99))
+
 ## [0.62.0](https://github.com/Jitter00/holddown/compare/v0.61.0...v0.62.0) (2026-12-31)
 
 
