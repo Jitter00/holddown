@@ -157,7 +157,7 @@ with the tag `holddown`:
 upstream:
   adapter: junos_netconf
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.8.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
 
 inventory:
   source: netbox
@@ -190,7 +190,7 @@ approvals:
 upstream:
   server: netconf_mcp
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.8.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
 
 devices:
   edge1: {platform: junos}

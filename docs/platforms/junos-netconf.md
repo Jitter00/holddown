@@ -54,9 +54,10 @@ Found on vSRX, Junos 20.4R1, while building this:
 - **Nothing in the commit history marks a pending confirmed commit** on this release.
   Newer ones have `<commit-confirmed>rollback pending</commit-confirmed>`. Here a pending
   one is told by its comment ("commit confirmed, rollback in ..."), which holds only
-  because confirming or rolling back adds a history entry. Set `"legacy_pending": true`
-  for such a router; without it the server finds nothing pending there and refuses to
-  confirm.
+  because confirming or rolling back adds a history entry. The server asks the router for
+  its release and reads the comment on 20.4 and older, so nothing has to be set. On a
+  newer release that also lacks the element, set `"legacy_pending": true` for the router;
+  without it the server finds nothing pending there and refuses to confirm.
 - **The hello message names no YANG modules.** The table of list keys is filed under the
   list of modules the router serves instead.
 - **`get-schema` answers in an element of Junos's own**, which ncclient does not read; the

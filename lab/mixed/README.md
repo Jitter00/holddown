@@ -27,10 +27,11 @@ the routers is not needed for that.
 
 Copy `devices.example.json` to `devices.json` and put in your routers. Without a
 `"password"` the login is by SSH key, and the server looks up the router's host key in
-`known_hosts`. A Junos release that does not mark a pending confirmed commit (20.4 is one)
-needs `"legacy_pending": true`: see [docs/junos-netconf.md](../../docs/platforms/junos-netconf.md).
+`known_hosts`. A Junos release that does not mark a pending confirmed commit (20.4 and
+older) needs no setting: the server knows it by the router's release. See
+[docs/junos-netconf.md](../../docs/platforms/junos-netconf.md).
 
-    uvx --from "multivendor-netconf-mcp==0.7.0" \
+    uvx --from "multivendor-netconf-mcp==0.8.0" \
           multivendor-netconf-mcp -f lab/mixed/devices.json --models
     claude --mcp-config lab/mixed/mcp.json --strict-mcp-config
 
