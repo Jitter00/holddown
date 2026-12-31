@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.62.0](https://github.com/Jitter00/holddown/compare/v0.61.0...v0.62.0) (2026-12-31)
+
+
+### Features
+
+* one proxy for every server of a network ([#159](https://github.com/Jitter00/holddown/issues/159)) ([47a43ce](https://github.com/Jitter00/holddown/commit/47a43ce485b45fd5cde1c1c890119a81fc6bea16))
+
 ## [0.61.0](https://github.com/Jitter00/holddown/compare/v0.60.0...v0.61.0) (2026-12-31)
 
 
