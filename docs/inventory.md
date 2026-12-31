@@ -5,7 +5,177 @@ is production, and which of its interfaces carry management access. By default t
 comes from the `devices` list of the policy file and the second is each adapter's assumption
 (`fxp0`, `mgmt0`, the lab's `Ethernet0/0` or `GigabitEthernet1`, any `MgmtEth` port).
 
-With an `inventory` section in the policy, Holddown reads both from a source of truth instead.
+With an `inventory` section in the policy, Holddown reads both from a source of truth instead:
+NetBox or Nautobot.
+
+## Start with NetBox
+
+For somebody who has NetBox and has just installed Holddown. NetBox does not tell Holddown
+how to reach a router, only how to judge a change on it, so there are two lists, and a
+router has to have **the same name in both**:
+
+| What | Where it comes from |
+|---|---|
+| a router's address and login | `devices.json`, which the MCP server behind Holddown reads; it is not made from NetBox |
+| whether it is production, and its management interfaces | NetBox |
+| sites, addresses and links, for the impact analysis | NetBox, or `topology.yaml` |
+| its platform | the policy: `adapter`, or `platform` for each router |
+
+The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/holddown/`
+([Reference deployment](deployment.md)).
+
+1. **In NetBox,** give each device the tag `env:production` or `env:lab` (the tag's name,
+   not its slug), and set `mgmt_only` on its management interfaces. The impact analysis also
+   needs sites, addresses on the interfaces, cables that are `connected` and circuits that
+   are `active`. Make a read-only token that can view
+   [these object types](impact-analysis.md#the-topology-from-netbox-or-nautobot).
+2. **Write the starter files.** `--lab` is not needed, since the labels come from NetBox:
+
+       holddown init --adapter <adapter>
+
+3. **List the routers in `devices.json`,** in the format your MCP server reads. For
+   multivendor-netconf-mcp, a device that NetBox calls `edge1`:
+
+       {"edge1": {"host": "192.0.2.11", "platform": "junos", "username": "holddown"}}
+
+   The other servers are on their [platform's page](platforms/README.md). `init` prints
+   where the file goes; for the `junos` adapter it is `~/devices.json`.
+4. **Put the token in `inventory.env`,** and run `chmod 600` on it:
+
+       NETBOX_URL=https://netbox.example.net
+       NETBOX_TOKEN=...
+
+5. **Edit `policy.yaml`.** Add the `inventory` section, and change the `topology` section
+   that is there:
+
+       inventory:
+         source: netbox
+         env_file: ~/.config/holddown/inventory.env
+
+       topology:
+         source: inventory
+         file: topology.yaml     # optional: what NetBox does not hold
+
+   The `devices` list is then not used for labels. Keep it where it gives each router its
+   `platform` ([more than one kind of router](platforms/README.md#routers-of-more-than-one-kind-behind-one-server));
+   an `env` in it is ignored.
+6. **Add an approver:**
+
+       ssh-keygen -t ed25519 -f ~/.ssh/holddown_approver -C "holddown approvals"
+       holddown allow-signer <name> ~/.ssh/holddown_approver.pub
+
+7. **Register the proxy and check what it read.** Run the first command, start an agent
+   session, then run the second:
+
+       claude mcp add <name> -- holddown proxy
+       holddown log
+
+   `inventory-loaded` says how many routers were read, and `topology-loaded` how many
+   routers and links. `inventory-unavailable` and `topology-unavailable` say why a read
+   failed.
+
+**To start with some of the devices,** give those a tag of their own in NetBox and name its
+slug in the `inventory` section:
+
+    only: {tag: holddown}
+
+`only` limits what is read from NetBox, and not which routers the agent can reach. A router
+that is in `devices.json` and left out here can still be changed, as a production router. To
+keep the agent away from a router, leave it out of `devices.json`. More is under
+[Reading a part of a large source](#reading-a-part-of-a-large-source).
+
+**What goes wrong most easily:**
+
+- **A name that differs** between the two lists. The router is production and its management
+  interfaces are the adapter's assumption; no message says that NetBox does not know it.
+- **A label that is neither production nor lab.** Only `env:production`, `env:prod` and no
+  tag at all (or two that differ) are production. Every other, such as `env:staging`, is
+  treated as lab: its changes need no dry run and no approval.
+- **NetBox cannot be read.** Every router is production until it can.
+
+The `writes` and `journal` sections further down are optional. They write to NetBox with
+tokens of their own, and can wait until this works.
+
+## Example policies
+
+Complete policies, without the optional sections that `holddown init` writes as comments.
+
+**NetBox, routers of one kind.** Junos through multivendor-netconf-mcp, and only the devices
+with the tag `holddown`:
+
+```yaml
+upstream:
+  adapter: junos_netconf
+  command: uvx
+  args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+
+inventory:
+  source: netbox
+  env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=... and NETBOX_TOKEN=...
+  only: {tag: holddown}                        # leave out to read every device
+
+topology:
+  source: inventory
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config, get_facts]
+  command: [execute_command, execute_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]        # never allowed
+  allow_findings: [description]   # allowed without approval
+
+approvals:
+  ttl_minutes: 15
+```
+
+**Nautobot, routers of more than one kind.** Each router has its platform in the policy, and
+its label comes from Nautobot:
+
+```yaml
+upstream:
+  server: netconf_mcp
+  command: uvx
+  args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+
+devices:                          # the platform only: an `env` here is ignored
+  edge1: {platform: junos}
+  edge2: {platform: iosxe}
+
+inventory:
+  source: nautobot
+  env_file: ~/.config/holddown/inventory.env   # NAUTOBOT_URL=... and NAUTOBOT_TOKEN=...
+  only: {site: [Amsterdam, London]}            # `site` is the location on Nautobot
+
+topology:
+  source: inventory
+
+tools:
+  hidden: []
+  read: [get_router_list, get_config, get_facts]
+  command: [execute_command, execute_command_batch]
+  commit: load_and_commit_config
+  confirm: confirm_commit
+
+commands:
+  allow_prefixes: [show]
+
+production:
+  deny_findings: [lockout]
+  allow_findings: [description]
+
+approvals:
+  ttl_minutes: 15
+```
+
+## The inventory section
+
 NetBox is read directly, through its REST API:
 
     inventory:
@@ -46,6 +216,8 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
   run. What moved in the source without touching the change makes no difference.
 - **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
   inventory does not know is production. So is one with no environment tag, or with two.
+- **Any label other than `production` or `prod` is treated as lab**, `env:staging` too: the
+  rules for production routers do not apply to it.
 - **If the inventory cannot be read, every router is production** until a later read
   succeeds. Old labels are not kept: a router moved to production while the source was down
   must not stay lab. The management interfaces last read are kept, because forgetting them
@@ -77,6 +249,8 @@ Holddown reads every device, interface, address and circuit, unless the policy s
 - **A device left out is not known**: it is production, its management interfaces are the
   adapter's assumption, and links to it are not in the topology. Name everything Holddown
   guards, and the neighbours whose links matter.
+- **It does not limit what the agent can reach.** That is the device list of the MCP server
+  behind Holddown.
 - **`max_objects`** is the most objects of one type that are read, 20000 by default. More is
   an error, as for a source that cannot be read, and never a part of the data.
 

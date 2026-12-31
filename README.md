@@ -86,6 +86,8 @@ host that is the agent's only route to the network, which is what makes the rule
 server, and which routers are `lab`. Every router not listed is treated as production. It
 also writes `topology.yaml` next to the policy, which every policy has to name: list your
 routers' sites, addresses and the links between them there (see [Impact analysis](docs/impact-analysis.md)).
+If you have NetBox, the labels and the topology can come from there:
+[Start with NetBox](docs/inventory.md#start-with-netbox) has the steps.
 
 The policy `init` writes starts the upstream server with the device list
 `~/.config/holddown/devices.json` (`~/devices.json` for `junos`): put your routers there, in
@@ -221,7 +223,7 @@ allow low-impact changes, then bigger ones under approval
 | [Slack quick start](docs/slack.md) | approvals in Slack from nothing, on the SR Linux lab |
 | [Notifications](docs/notifications.md) | telling people and programs what happened |
 | [Platforms](docs/platforms/README.md) | the adapters and upstream servers, one page per platform, routers of more than one kind |
-| [Inventory](docs/inventory.md) | device facts from NetBox or Nautobot |
+| [Inventory](docs/inventory.md) | a quick start with NetBox, and device facts from NetBox or Nautobot |
 | [Impact analysis](docs/impact-analysis.md) | what a change does to the network, the topology file, policy rules on the analysis |
 | [Reference deployment](docs/deployment.md) | the bastion install and the agent machine |
 | [NetClaw and OpenClaw](docs/netclaw.md) | Holddown behind an OpenClaw agent |
