@@ -182,7 +182,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
         st.write_approval(request.id, {
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
-            "label": verdict.label, "findings": list(verdict.findings),
+            "label": verdict.label, "findings": list(verdict.findings), **policy.origin,
             "requester": session.user, "four_eyes": policy.four_eyes or verdict.four_eyes,
             "timer_seconds": timer,
             # What an approver is shown and signs, and Slack with them: without the
@@ -2962,12 +2962,20 @@ def upstream_command(policy):
     return params, expand
 
 
+def in_context(policy):
+    """Have every audit line of this process say which policy it comes from."""
+    for key in ("network", "policy"):
+        st.context.pop(key, None)
+    st.context.update(policy.origin)
+
+
 async def sweep():
     """`holddown sweep`: look at the routers whose unconfirmed commits have outlived their
     timers, with no agent connected. Meant for cron or a systemd timer, once a minute, as
     the user the proxies run as. Returns (states, waiting): what was found per router, and
     how many unconfirmed commits still have time."""
     policy = pol.load()
+    in_context(policy)
     st.context["by"] = "sweep"
     st.scrubber = policy.redact
     session = st.Session(pending=st.DiskPending(policy.scope))
@@ -2990,6 +2998,7 @@ USER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 
 async def run(user=""):
     policy = pol.load()
+    in_context(policy)
     if user and not USER_NAME.fullmatch(user):
         raise SystemExit("holddown: --user takes a name of letters, digits and . _ @ -")
     if policy.four_eyes and not user:

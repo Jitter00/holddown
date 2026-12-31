@@ -39,7 +39,7 @@ The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/hol
        {"edge1": {"host": "192.0.2.11", "platform": "junos", "username": "holddown"}}
 
    The other servers are on their [platform's page](platforms/README.md). `init` prints
-   where the file goes; for the `junos` adapter it is `~/devices.json`.
+   where the file goes.
 4. **Put the token in `inventory.env`,** and run `chmod 600` on it:
 
        NETBOX_URL=https://netbox.example.net

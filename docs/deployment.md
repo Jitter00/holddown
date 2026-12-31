@@ -57,6 +57,42 @@ can start narrow and be widened as the audit log shows how the agent behaves:
 Each step is an edit of the policy file, which the agent cannot reach on a bastion; the
 proxy reads it when it starts.
 
+## More than one network
+
+Each network has a folder with a policy, a topology and a device list of its own. This is
+the same on a laptop, under `~/.config/holddown/`, and on a bastion, under `/etc/holddown/`:
+
+    policy.yaml, topology.yaml, devices.json      one network without a name
+    allowed_signers                               the approvers of every network
+    networks/ams/policy.yaml                      the network ams
+    networks/ams/topology.yaml, devices.json
+
+To make one and to connect an agent to it:
+
+    holddown init --network ams --adapter iosxe
+    claude mcp add ams -- holddown proxy --network ams
+
+- **A network's records are its own.** An unconfirmed change, a dry run or a reservation on
+  `edge1` of one network says nothing about `edge1` of another. All of them are in one state
+  folder, so `holddown pending`, `show`, `approve`, `deny` and `log` cover every network and
+  name it. A request is judged by the policy it came from.
+- **The folder decides the network,** so choosing the same file with `HOLDDOWN_POLICY` comes to
+  the same. A name has small letters, digits and `-`.
+- **Approvers are shared** unless a network has an `allowed_signers` in its own folder; then
+  only that file counts there.
+- **A network has one policy,** and a policy guards one MCP server. IOS XE, IOS XR, Junos and EOS
+  share a server ([Platforms](platforms/README.md#routers-of-more-than-one-kind-behind-one-server)).
+- **`holddown sweep --network ams`** looks after that network.
+- **Moving a policy you have** into `networks/`: first wait until `holddown pending` shows no
+  unconfirmed change and nothing to approve. Its records stay under the old name and are not
+  found from the new one.
+
+On a bastion, run `sudo holddown init --network ams`, edit the files, and run the installer
+again. It adds the command `holddown-ams` for agent keys, takes the network into the sweep, and makes `devices*.json` and `inventory.env` readable
+by the `holddown` user alone. It stops when two proxies would have the same command. The
+Slack service reads `/etc/holddown/policy.yaml`: its channel and approvers are for every
+network, and a network's policy needs the same `approvals: slack:` section to accept them.
+
 ## Bastion install
 
 On the bastion, from a checkout of this repository:
@@ -75,6 +111,8 @@ lays the files out as:
 | `/usr/local/bin/holddown` | wrapper that selects the shared policy and state | root |
 | `/etc/holddown/policy.yaml` | policy | root |
 | `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |
+| `/etc/holddown/networks/<name>/`, `/usr/local/bin/holddown-<name>` | the files and the command of a [further network](#more-than-one-network) | root |
+| `/etc/holddown/devices.json`, `inventory.env`, also in a network's folder | router logins, and the inventory's token (mode 600) | `holddown` |
 | `/etc/holddown/allowed_signers` | approvers' signing keys | root |
 | `/etc/holddown/slack_approver_key`, `slack_bot_token`, `slack_app_token` | the Slack service's signing key and tokens (mode 600) | `holddown-slack` |
 | `/var/lib/holddown` | approvals, audit log, upstream log, unconfirmed commits (`pending/`), the proxy's own record of dry runs and approval requests (`plans/`, `requests/`) | `holddown`, and approvers for approvals and the audit log |

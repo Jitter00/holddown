@@ -122,7 +122,7 @@ Seven records carry everything. The change hash ties a dry run, its approval and
 
 The change hash is SHA-256 over the router, the format and the configuration text, and nothing else. A change set's hash covers its members' hashes in order and everything the set is held to. An approval is a signature over the change hash, the request's nonce, the decision, the router, a hash of the diff, and what else the approver was shown: the agent's reason, the evidence, the summary, what may go down, and Holddown's impact analysis.
 
-The records are files in one state folder (`~/.local/state/holddown`, or `/var/lib/holddown` on a bastion). Unconfirmed commits are shared by every proxy on the machine, so a second engineer's agent cannot commit on a router that has one. Nothing is shared between two bastions.
+The records are files in one state folder (`~/.local/state/holddown`, or `/var/lib/holddown` on a bastion). Unconfirmed commits are shared by every proxy on the machine, so a second engineer's agent cannot commit on a router that has one. The records of a network with a folder of its own (`networks/<name>/`) carry its name, and no other network's proxy or sweep takes them for its own. Nothing is shared between two bastions.
 
 The plan's Verdict and Obligation records do not exist as such. A decision is an audit record, and what a commit still owes before its confirm is held in the unconfirmed-commit record.
 

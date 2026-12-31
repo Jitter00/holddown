@@ -14,7 +14,9 @@ enough to approve a change. Use a key that exists only for this. Once per approv
        holddown allow-signer <name> ~/.ssh/holddown_approver.pub
 
 Which `allowed_signers` file a policy uses: the one it names in `approvals.allowed_signers`,
-else one in the policy file's own folder, else the common `~/.config/holddown/allowed_signers`.
+else one in the policy file's own folder, else, for a
+[network](deployment.md#more-than-one-network), the one in the folder above `networks/`, else the
+common `~/.config/holddown/allowed_signers`.
 So one list of approvers serves every policy that does not bring its own, including the lab
 policies in this repository.
 

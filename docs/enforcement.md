@@ -494,7 +494,8 @@ can refuse a change, not allow one.
 
 Evidence, the validator's answer and the reason are all part of what the approver signs.
 
-Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`), with
+Files: policy in `~/.config/holddown/policy.yaml` (or `$HOLDDOWN_POLICY`, or
+[a folder per network](deployment.md#more-than-one-network)), with
 `allowed_signers` (see [Approval setup](approvals.md#approvals)); state in
 `~/.local/state/holddown/` (`audit.jsonl`, `approvals/`, `upstream.log`), or `$HOLDDOWN_STATE`.
 A bastion install uses `/etc/holddown` and `/var/lib/holddown` instead (see below).

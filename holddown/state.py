@@ -421,6 +421,12 @@ def _read_pending(path):
 
 def list_pending():
     """Every unconfirmed commit on record, whichever scope's, as (router, Pending)."""
+    return [(router, pending) for _, router, pending in pending_by_network()]
+
+
+def pending_by_network():
+    """Every unconfirmed commit on record as (network, router, Pending). A file is named
+    after its scope, which starts with the network's name and a dot where there is one."""
     found = []
     try:
         for path in sorted((state_dir() / "pending").glob("*.json")):
@@ -428,7 +434,8 @@ def list_pending():
                 router, pending = _read_pending(path)
             except KeyError:
                 continue
-            found.append((router or f"a router ({path.name})", pending))
+            network, dot, _ = path.stem.partition(".")
+            found.append((network if dot else "", router or f"a router ({path.name})", pending))
     except OSError:
         pass                            # no such directory, or not ours to read
     return found
