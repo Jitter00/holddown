@@ -1019,16 +1019,17 @@ def held_to(policy, routers, change_set=None):
             for router in dict.fromkeys([*up, *down]) if up.get(router) or down.get(router)}
 
 
-def load(path=None):
+def load(path=None, text=None):
+    """The policy in a file, or in `text` as if it were in that file."""
     path = Path(path).expanduser() if path else default_path()
     network = place(path)[0]
-    if not path.exists():
+    if text is None and not path.exists():
         option = f" --network {network}" if network else ""
         raise SystemExit(f"holddown: no policy at {path}. Run `holddown init{option}` to "
                          f"create one.")
     if network and path.stem != MAIN:
         raise SystemExit(f"holddown: {path}: a network has one policy, policy.yaml")
-    raw = yaml.safe_load(path.read_text())
+    raw = yaml.safe_load(path.read_text() if text is None else text)
     if "upstreams" in raw:
         servers, default, lab = _upstreams(raw), None, []
         server = adapters.together(servers)

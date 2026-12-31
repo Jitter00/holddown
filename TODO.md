@@ -312,8 +312,8 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       and a Catalyst 8000V (IOS XE 17.13) behind one multivendor-netconf-mcp, with an eBGP
       session between the two. Not run there: an approval, IOS XR and EOS in the same
       policy, and a BGP change that the far router's sessions are checked for.
-- [ ] Take a router's platform from the inventory, and check it against what the router
-      says it is (`get_facts`); today it is what the policy file says.
+- [ ] Check a router's platform against what the router says it is (`get_facts`); today it is
+      what the policy file says, which `holddown init --network` takes from the inventory.
 - [ ] One lab topology that mixes the platforms, in place of one folder per vendor under
       `lab/`. `lab/mixed/` has a policy for two routers of your own, and no emulator
       topology file.
@@ -340,9 +340,8 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 ## Inventory
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
-- [ ] Make `devices.json` (names, primary addresses, platform) from the inventory, for the
-      devices `only` names and in the format of every supported MCP server. Logins are given
-      separately and never read from the inventory.
+- [ ] `holddown init --network` with an inventory was tested on made-up replies only. Run it
+      against NetBox and Nautobot, and with the bastion installer.
 
 ### Writing to NetBox and Nautobot
 

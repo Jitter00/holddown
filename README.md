@@ -85,8 +85,15 @@ host that is the agent's only route to the network, which is what makes the rule
 [Platforms](docs/platforms/README.md) (`junos_netconf` when none is named). Edit it: the command that starts the upstream
 server, and which kinds of change need no approval. It also writes `topology.yaml` next to the policy, which every policy has to name: list your
 routers' sites, addresses and the links between them there (see [Impact analysis](docs/impact-analysis.md)).
-If you have NetBox, the management interfaces and the topology can come from there:
-[Start with NetBox](docs/inventory.md#start-with-netbox) has the steps.
+
+**For a network of several vendors,** `init` finds the routers and writes these files itself,
+from NetBox or Nautobot or from a list of your own, and one proxy guards them all:
+
+    holddown init --network ams --sot netbox
+    claude mcp add ams -- holddown proxy --network ams
+
+[Start with NetBox](docs/inventory.md#start-with-netbox) has the steps, and
+[Without a source of truth](docs/inventory.md#without-a-source-of-truth) those for a list.
 
 The policy `init` writes starts the upstream server with the device list
 `~/.config/holddown/devices.json`: put your routers there, in the format that server reads,

@@ -3,7 +3,7 @@
 What the upstream server does on each platform when Holddown dry-runs, commits and rolls
 back a change, and what can go wrong when somebody else configures the same router at the
 same time. Read from the code of each server (junos-mcp-server as checked out for the lab,
-multivendor-netconf-mcp 0.6.0 as pinned in `pyproject.toml`, and the two servers that come
+multivendor-netconf-mcp 0.7.0 as pinned in `pyproject.toml`, and the two servers that come
 with Holddown) on 2026-12-14. What was tried on a router says so; the rest is from the code
 and the vendors' documented behaviour, and is marked where it was not checked.
 

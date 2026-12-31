@@ -2,7 +2,8 @@
 
 Nautobot's own MCP server speaks HTTP only and is installed from a private package index, so
 this source asks Nautobot directly instead of through an MCP server: no `command` is needed
-in the policy's `inventory` section. NAUTOBOT_URL and NAUTOBOT_TOKEN come from `env_file`
+in the policy's `inventory` section. NAUTOBOT_URL and NAUTOBOT_TOKEN come from the
+environment or `env_file`
 (or `env`); NAUTOBOT_VERIFY_SSL=false accepts a self-signed certificate.
 
 What is read: a device's management interfaces, those with `mgmt_only` set. A device that
@@ -45,7 +46,7 @@ async def _all(settings, environment, query):
     """Every row of a query's one list, a page at a time."""
     url, token = environment.get("NAUTOBOT_URL"), environment.get("NAUTOBOT_TOKEN")
     if not url or not token:
-        raise RuntimeError("NAUTOBOT_URL and NAUTOBOT_TOKEN are not set (see env_file)")
+        raise RuntimeError("NAUTOBOT_URL and NAUTOBOT_TOKEN are not set in the environment")
     verify = str(environment.get("NAUTOBOT_VERIFY_SSL", "true")).lower() not in ("false", "0", "no")
     rows, limit = [], most(settings)
     for offset in range(0, limit, PAGE):
@@ -77,6 +78,29 @@ async def fetch(client, settings, environment):
                       if port.get("mgmt_only") and port.get("name"))
         facts[name] = Facts(tuple(mgmt))
     return facts
+
+
+DEVICES_QUERY = (
+    "query ($limit: Int, $offset: Int) { devices(limit: $limit, offset: $offset) { name "
+    "status { name } platform { name network_driver } "
+    "device_type { manufacturer { name } } "
+    "primary_ip4 { address } primary_ip6 { address } } }")
+
+
+async def devices(client, settings, environment):
+    """Every device with its status, platform, vendor and primary address, for `holddown
+    init` (holddown.discover.Device)."""
+    from ..discover import Device
+    found = []
+    for row in await _all(settings, environment, _scoped(DEVICES_QUERY, settings)):
+        platform = row.get("platform") or {}
+        address = row.get("primary_ip4") or row.get("primary_ip6") or {}
+        found.append(Device(
+            row.get("name") or "", str((row.get("status") or {}).get("name") or "").lower(),
+            tuple(one for one in (platform.get("network_driver"), platform.get("name")) if one),
+            ((row.get("device_type") or {}).get("manufacturer") or {}).get("name") or "",
+            address.get("address") or ""))
+    return found
 
 
 TOPOLOGY_QUERY = (

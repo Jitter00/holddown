@@ -10,6 +10,9 @@ list of CLI lines, each starting with `set / ` or `delete / `. A dry run returns
 own `diff flat`; a commit with `confirm_timeout_secs` is a `commit confirmed`, which the router
 undoes by itself unless `confirm_commit` is called.
 
+Its entry in `devices.json` needs both `username` and `password_env`, since JSON-RPC has no
+login by SSH key ([Logins](README.md#logins)).
+
 It was written because no published SR Linux MCP server offered a dry run with the
 device's diff and a confirmed commit. It applies no rules: connected directly, it commits what
 it is given. It sends the login over plain HTTP, which is how containerlab sets the routers up;

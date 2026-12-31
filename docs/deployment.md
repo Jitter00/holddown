@@ -67,9 +67,11 @@ the same on a laptop, under `~/.config/holddown/`, and on a bastion, under `/etc
     networks/ams/policy.yaml                      the network ams
     networks/ams/topology.yaml, devices.json
 
-To make one and to connect an agent to it:
+To make one and to connect an agent to it (`init` finds the MCP servers itself, from
+[NetBox or Nautobot](inventory.md#start-with-netbox) or from
+[the network's `devices.json`](inventory.md#without-a-source-of-truth)):
 
-    holddown init --network ams --adapter iosxe
+    holddown init --network ams
     claude mcp add ams -- holddown proxy --network ams
 
 - **A network's records are its own.** An unconfirmed change, a dry run or a reservation on
@@ -80,14 +82,15 @@ To make one and to connect an agent to it:
   the same. A name has small letters, digits and `-`.
 - **Approvers are shared** unless a network has an `allowed_signers` in its own folder; then
   only that file counts there.
-- **A network has one policy,** and a policy guards one MCP server. IOS XE, IOS XR, Junos and EOS
-  share a server ([Platforms](platforms/README.md#routers-of-more-than-one-kind-behind-one-server)).
+- **A network has one policy and one proxy,** whatever its vendors
+  ([Routers behind more than one server](platforms/README.md#routers-behind-more-than-one-server)).
 - **`holddown sweep --network ams`** looks after that network.
 - **Moving a policy you have** into `networks/`: first wait until `holddown pending` shows no
   unconfirmed change and nothing to approve. Its records stay under the old name and are not
   found from the new one.
 
-On a bastion, run `sudo holddown init --network ams`, edit the files, and run the installer
+On a bastion, run `sudo holddown init --network ams` (with `--sot netbox`, also
+`sudo --preserve-env=NETBOX_URL,NETBOX_TOKEN`), edit the files, and run the installer
 again. It adds the command `holddown-ams` for agent keys, takes the network into the sweep, and makes `devices*.json` and `inventory.env` readable
 by the `holddown` user alone. It stops when two proxies would have the same command. The
 Slack service reads `/etc/holddown/policy.yaml`: its channel and approvers are for every
