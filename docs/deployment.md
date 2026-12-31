@@ -113,7 +113,7 @@ lays the files out as:
 
 | Path | What | Who can change it |
 |---|---|---|
-| `/opt/holddown/venv` | the program | root |
+| `/opt/holddown/venv` | the program, with the MCP servers a network's policy starts: Holddown's own and multivendor-netconf-mcp. The commands below look there first | root |
 | `/usr/local/bin/holddown` | wrapper that selects the shared policy and state | root |
 | `/etc/holddown/policy.yaml` | policy | root |
 | `/etc/holddown/<name>.yaml`, `/usr/local/bin/holddown-<name>` | policy and command for a further server | root |

@@ -39,14 +39,21 @@ usermod -aG holddown-approvers holddown
 # Program
 install -d -m 755 /opt/holddown
 [ -x /opt/holddown/venv/bin/python ] || python3 -m venv /opt/holddown/venv
-# With the Slack extra: holddown-slack.service needs it, and it is small.
-/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO[slack]"
+# With the Slack extra: holddown-slack.service needs it, and it is small. With the servers
+# a network's policy starts: Holddown's own for IOS and NX-OS need their extras, and the
+# NETCONF server is installed here in the version Holddown names, since a bastion has no
+# `uvx` to fetch it with. The proxy commands below find them in this folder.
+/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO[slack,ios,nxos]"
+/opt/holddown/venv/bin/pip install --quiet --upgrade "$(/opt/holddown/venv/bin/python -c \
+    'from holddown.adapters import iosxe; print(iosxe.NETCONF_MCP)')"
 chown -R root:root /opt/holddown
 
 cat > /usr/local/bin/holddown <<'EOF'
 #!/bin/sh
 # Holddown on the bastion: one policy and one state directory for the proxy and for approvers.
 export HOLDDOWN_POLICY=/etc/holddown/policy.yaml HOLDDOWN_STATE=/var/lib/holddown
+PATH=/opt/holddown/venv/bin:$PATH
+export PATH
 umask 007
 exec /opt/holddown/venv/bin/holddown "$@"
 EOF
@@ -124,6 +131,8 @@ while read -r name extra; do
 #!/bin/sh
 # Holddown on the bastion, for the upstream server in $extra.
 export HOLDDOWN_POLICY=$extra HOLDDOWN_STATE=/var/lib/holddown
+PATH=/opt/holddown/venv/bin:\$PATH
+export PATH
 umask 007
 exec /opt/holddown/venv/bin/holddown "\$@"
 EOF
@@ -163,6 +172,8 @@ chmod +t /var/lib/holddown
 cat > /usr/local/bin/holddown-sweep-all <<'EOF'
 #!/bin/sh
 # Run by holddown-sweep.timer as the holddown user: one sweep per policy.
+PATH=/opt/holddown/venv/bin:$PATH
+export PATH
 umask 007
 status=0
 for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do

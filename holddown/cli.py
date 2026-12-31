@@ -487,8 +487,13 @@ def _arg(word):
 
 
 def _command(server, path):
-    """The words that start a server, with the device list `path` for its own."""
-    return [_home(path) if word.endswith("devices.json") else word for word in server.upstream]
+    """The words that start a server, with the device list `path` for its own. On a bastion
+    a server that `uvx` would fetch is started by its own name: there is no `uvx` there,
+    and deploy/install-bastion.sh installs the server next to Holddown."""
+    words = list(server.upstream)
+    if pol.on_bastion() and words[:2] == ["uvx", "--from"]:
+        words = words[3:]
+    return [_home(path) if word.endswith("devices.json") else word for word in words]
 
 
 def policy_text(adapter, own, upstream=None):

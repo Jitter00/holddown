@@ -2957,11 +2957,21 @@ def expand(value):
     return str(Path(value).expanduser()) if value.startswith("~") else value
 
 
+def upstream_folder(up):
+    """The folder an upstream server is started in: the policy's `cwd`, else the proxy's
+    own. Where the proxy's user cannot read that one (a proxy started with sudo -u from
+    somebody's home), its home: a server that looks for a settings file where it starts
+    stops on a folder it may not look into."""
+    if up.get("cwd"):
+        return expand(up["cwd"])
+    return None if os.access(".", os.R_OK | os.X_OK) else str(Path.home())
+
+
 def upstream_command(up):
     """How to start an upstream server, with ~ in its paths expanded."""
     return StdioServerParameters(
         command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
-        cwd=expand(up["cwd"]) if up.get("cwd") else None,
+        cwd=upstream_folder(up),
         env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
 
 
