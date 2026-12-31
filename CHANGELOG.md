@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.64.0](https://github.com/Jitter00/holddown/compare/v0.63.0...v0.64.0) (2026-12-31)
+
+
+### Features
+
+* refuse a change where the source of truth names another platform ([#163](https://github.com/Jitter00/holddown/issues/163)) ([e1805df](https://github.com/Jitter00/holddown/commit/e1805df0fd2add96740a78ffe7ecffcadcdbf900))
+
+
+### Bug fixes
+
+* init on a bastion names the installer and setup-agent.sh ([e1805df](https://github.com/Jitter00/holddown/commit/e1805df0fd2add96740a78ffe7ecffcadcdbf900))
+
 ## [0.63.0](https://github.com/Jitter00/holddown/compare/v0.62.0...v0.63.0) (2026-12-31)
 
 
