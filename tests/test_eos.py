@@ -160,7 +160,7 @@ def test_a_description_cannot_pass_for_a_session():
     ("execute_command", {"router_name": "eos1", "command": "show clock >> flash:x.txt"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "eos1", "command": "show clock\rshow version"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "eos1", "command": "show tech-support"}, Session(), "deny", "command-not-allowed"),
-    (TOOL, commit("eos2", BGP), Session(), "allow", "lab"),
+    (TOOL, commit("eos2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("eos1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("eos1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("eos1", BGP, confirm_timeout_secs=120), planned("eos1", BGP, BGP_DIFF), "ask", "approval-required"),

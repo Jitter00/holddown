@@ -130,9 +130,7 @@ def test_a_change_line_is_read_as_steps(line, expected):
     ("execute_command", {"router_name": "xe1", "command": 'show logging process ios to-file bootflash:x'}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "xe1", "command": 'show tech'}, Session(), "deny", "command-not-allowed"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
-    # lab
-    (TOOL, commit("xe2", BGP), Session(), "allow", "lab"),
-    # production
+    (TOOL, commit("xe2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("xe1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("xe1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("xe1", BGP, confirm_timeout_secs=120), planned("xe1", BGP, BGP_DIFF), "ask", "approval-required"),

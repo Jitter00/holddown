@@ -282,7 +282,7 @@ fi
 
 echo "Holddown $(/opt/holddown/venv/bin/pip show holddown | sed -n 's/^Version: //p') installed."
 if [ "${NEW_POLICY:-0}" = 1 ]; then
-    echo "Wrote a starter /etc/holddown/policy.yaml and topology.yaml: set the upstream command, the lab routers, and the routers and links in the topology."
+    echo "Wrote a starter /etc/holddown/policy.yaml and topology.yaml: set the upstream command, and the routers and links in the topology."
 fi
 echo "Proxy commands for agent keys:$EXTRA"
 if [ -n "$REMOVED" ]; then

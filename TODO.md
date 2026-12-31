@@ -77,7 +77,7 @@ already listed further down, this names its section and the item stays there.
 - [ ] `rollback_commit` of multivendor-netconf-mcp was run on EOS, Junos, IOS XE and IOS XR
       and is not released: raise the version `holddown init` pins (`NETCONF_MCP` in
       `adapters/iosxe.py`) when it is, and run the early rollback through Holddown there.
-- [ ] The reason for a change (`reason`, `production: reason: required`), its `evidence`
+- [ ] The reason for a change (`reason`, `commits: reason: required`), its `evidence`
       and the `reason_validator` program were run against a stand-in server only: run
       them on the lab routers, with a validator that looks something up. Evidence from
       the policy's `events` sources was run against a Prometheus and a Loki in
@@ -113,11 +113,13 @@ already listed further down, this names its section and the item stays there.
       stand-in server only. Then: `changes: required` for a commit of one change too;
       the change request's name in the commit comment; change requests read from
       ServiceNow or Jira in place of a file.
+- [ ] Permissions per router: every router has the same rules. Some could be given more, such
+      as an `allow_findings` of their own, without a label that turns the checks off.
 - [ ] A notification that cannot be sent is logged and the change goes on. Decide whether
       break-glass should be refused when nobody can be told.
 - [ ] Send a break-glass notification from a real `holddown approve --alone`, and one to a
       real chat service; so far the receiver was a local listener.
-- [ ] Notify when a production commit is refused as a lockout.
+- [ ] Notify when a commit is refused as a lockout.
 - [ ] Of the notices of a failed change, the one of a change that was not confirmed and
       rolled back was run on vSRX 20.4 (2026-12-29), with an approval in Slack and
       without. The others were run against a stand-in only. Then on a router: cut the path during a commit and during a

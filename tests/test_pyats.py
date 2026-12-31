@@ -109,7 +109,7 @@ def test_init_writes_a_policy_that_loads_without_a_commit_tool(tmp_path):
     assert "read-only through Holddown" in path.read_text()
     policy = pol.load(path)
     assert policy.commit == "" and policy.confirm == ""
-    assert policy.server.read_only and policy.label("iol2") == "lab"
+    assert policy.server.read_only
     assert policy.command == set(pyats.SERVER.tools["command"])
 
 

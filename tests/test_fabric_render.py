@@ -17,8 +17,8 @@ def render():
     return module
 
 
-def device(role, asn, number, interfaces, site="dc1", env="production", **bgp):
-    return {"role": role, "site": site, "env": env, "asn": asn,
+def device(role, asn, number, interfaces, site="dc1", **bgp):
+    return {"role": role, "site": site, "asn": asn,
             "mgmt": f"172.31.97.{10 + number}/24", "loopback": f"10.0.0.{number}/32",
             "bgp": bgp, "interfaces": {f"ethernet-1/{port}": {"address": address,
                                                               "description": f"to {far}"}
@@ -38,9 +38,9 @@ DESIGN = {
                         originate=["203.0.113.0/24"],
                         local_preference={"TRANSIT": 100, "PEER": 200}),
         "transit1": device("transit", 64496, 7, {1: ("192.0.2.1/31", "edge1 (TRANSIT-01)")},
-                           site="transit-a", env="lab", originate=["0.0.0.0/0"]),
+                           site="transit-a", originate=["0.0.0.0/0"]),
         "peer1": device("peer", 64497, 8, {1: ("192.0.2.5/31", "edge1 (PNI-01)")},
-                        site="peer-b", env="lab", originate=["198.18.0.0/24"]),
+                        site="peer-b", originate=["198.18.0.0/24"]),
     },
     "links": [
         {"a": ["edge1", "ethernet-1/1"], "b": ["spine1", "ethernet-1/3"], "circuit": ""},
@@ -117,9 +117,6 @@ def test_containerlab_and_device_list(render):
         "kind": "nokia_srlinux", "mgmt-ipv4": "172.31.97.15", "startup-config": "edge1.cli"}
     assert {"endpoints": ["edge1:e1-3", "transit1:e1-1"]} in lab["topology"]["links"]
     assert render.device_list(DESIGN)["leaf1"]["host"] == "172.31.97.11"
-    assert render.environments(DESIGN) == {
-        "leaf1": "production", "spine1": "production", "edge1": "production",
-        "transit1": "lab", "peer1": "lab"}
 
 
 def test_topology_is_one_holddown_reads(render):

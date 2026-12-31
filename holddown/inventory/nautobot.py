@@ -5,13 +5,8 @@ this source asks Nautobot directly instead of through an MCP server: no `command
 in the policy's `inventory` section. NAUTOBOT_URL and NAUTOBOT_TOKEN come from `env_file`
 (or `env`); NAUTOBOT_VERIFY_SSL=false accepts a self-signed certificate.
 
-What is read, as for NetBox:
-- a device's environment from a tag, `env:production` or `env:lab` by default
-  (`environment_tag_prefix` changes the prefix);
-- its management interfaces: those with `mgmt_only` set.
-
-A device with no such tag, or with two that disagree, is production. So is one that the
-policy's `only` leaves out: it is not read.
+What is read: a device's management interfaces, those with `mgmt_only` set. A device that
+the policy's `only` leaves out is not read.
 """
 import asyncio
 import json
@@ -19,14 +14,14 @@ import ssl
 import urllib.error
 import urllib.request
 
-from . import Facts, most, production, scope
+from . import Facts, most, scope
 
 DIRECT = True                 # no MCP server to start
 PAGE = 200
 # What `only` names, as an argument of the devices query.
 ARGUMENTS = {"site": "location", "tag": "tags", "tenant": "tenant"}
 QUERY = ("query ($limit: Int, $offset: Int) { devices(limit: $limit, offset: $offset) "
-         "{ name tags { name } interfaces { name mgmt_only } } }")
+         "{ name interfaces { name mgmt_only } } }")
 
 
 def _post(url, token, verify, body):
@@ -72,19 +67,15 @@ def _scoped(query, settings):
 
 
 async def fetch(client, settings, environment):
-    prefix = settings.get("environment_tag_prefix", "env:")
     devices = await _all(settings, environment, _scoped(QUERY, settings))
     facts = {}
     for device in devices:
         name = device.get("name")
         if not name:
             continue
-        said = {tag.get("name", "")[len(prefix):] for tag in device.get("tags") or ()
-                if tag.get("name", "").startswith(prefix)}
-        label = production(said.pop()) if len(said) == 1 else "production"
         mgmt = sorted(port["name"] for port in device.get("interfaces") or ()
                       if port.get("mgmt_only") and port.get("name"))
-        facts[name] = Facts(label, tuple(mgmt))
+        facts[name] = Facts(tuple(mgmt))
     return facts
 
 

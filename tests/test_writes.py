@@ -22,7 +22,6 @@ from test_change_set import (  # noqa: F401  (policy, state and signed are fixtu
 )
 
 from holddown import notify
-from holddown import policy as pol
 from holddown import writes as wr
 from holddown.inventory import rest
 from holddown.state import Session, read_approval, set_hash
@@ -134,10 +133,9 @@ def test_a_planned_link_goes_live_after_the_confirm(source, signed, monkeypatch,
     assert all(item in diff for item in ITEMS)
 
 
-def test_lab_routers_need_the_approval_too(source, signed, monkeypatch):  # noqa: F811
-    """The record counts for every router's changes, whatever the ones of the set are."""
+def test_what_is_allowed_on_a_router_is_not_in_the_record(source, signed):  # noqa: F811
+    """A set whose findings are all allowed needs an approval for what it writes."""
     policy, _ = signed  # noqa: F811
-    monkeypatch.setattr(pol.Policy, "label", lambda self, router: "lab")
 
     async def script(call):
         made = await call(MAKE, BOTH)

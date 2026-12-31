@@ -131,7 +131,7 @@ def test_the_approver_signs_the_analysis_and_sees_it():
     other = {**analysis, "verdict": im.REDUNDANT}
     assert signing.message(*base, impact=analysis) != signing.message(*base, impact=other)
     record = {"id": "r1", "hash": "h" * 64, "status": "pending", "router": "ams1",
-              "label": "production", "findings": ["bgp"], "impact": analysis,
+              "findings": ["bgp"], "impact": analysis,
               "diff": "[edit protocols bgp group EBGP neighbor 10.0.1.2]\n"
                       "+      authentication-key \"REDACTED\";"}
     labels = {label: (value, more) for label, value, more in cli.fields(record)[0]}
@@ -269,7 +269,7 @@ def test_the_state_at_the_dry_run_is_shown_apart_from_what_the_change_does():
     from holddown import cli
 
     record = {"id": "r1", "hash": "h" * 64, "status": "pending", "router": "leaf1",
-              "label": "production", "findings": ["igp"], "diff": "+ x",
+              "findings": ["igp"], "diff": "+ x",
               "impact": {"verdict": im.REDUNDANT, "touches": [], "lines": [
                   "leaf1 and spine1: IGP metric changes.",
                   "Now on spine1: IGP up: ethernet-1/2.0 10.0.0.2.",

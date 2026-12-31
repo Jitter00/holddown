@@ -39,7 +39,7 @@ def write(base, network, adapter="srlinux", **more):
                         "args": [str(base / "fake.py"), str(folder / "diff")]},
            "tools": {"read": [], "command": ["execute_command"],
                      "commit": "load_and_commit_config", "confirm": "confirm_commit"},
-           "production": {"deny_findings": ["lockout"], "allow_findings": ["description"]},
+           "commits": {"deny_findings": ["lockout"], "allow_findings": ["description"]},
            "topology": {"file": "topology.yaml"}, **more}
     (folder / "policy.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
     return folder / "policy.yaml"
@@ -64,7 +64,7 @@ def unconfirmed(network, ago):
 
 def request(**more):
     record = {"id": "ab12cd34", "hash": "ef" * 32, "nonce": "n", "status": "pending",
-              "router": "edge1", "label": "production", "findings": ["bgp"], "diff": "+ x",
+              "router": "edge1", "findings": ["bgp"], "diff": "+ x",
               "requested_at": time.time(), **more}
     st.write_approval(record["id"], record)
     return record
@@ -208,11 +208,11 @@ def test_the_log_and_a_message_name_the_network(base, capsys):
 @pytest.mark.parametrize("adapter", [name for name in pol.adapters.NAMES])
 def test_init_makes_a_network_that_loads(base, adapter, capsys, monkeypatch):
     made = argparse.Namespace(network="new", adapter=adapter, upstream=None,
-                              lab=["r2"], force=False)
+                              force=False)
     cli.cmd_init(made)
     folder = base / "networks" / "new"
     one = policy("new")
-    assert one.network == "new" and one.topology.sites == {"r2": ""}
+    assert one.network == "new" and one.topology.sites == {}
     lists = [arg for arg in one.upstream["args"] if str(arg).endswith("devices.json")]
     assert lists == [str(folder / "devices.json")] or adapter == "pyats"
     assert "claude mcp add new -- holddown proxy --network new\n" in capsys.readouterr().out

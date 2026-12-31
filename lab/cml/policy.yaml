@@ -1,16 +1,11 @@
 # Holddown policy for the Cisco lab. Paths are relative to the repository root, so start
 # the proxy there:  HOLDDOWN_POLICY=lab/cml/policy.yaml holddown proxy
-# (or run `holddown init --adapter ios --lab ios2` for a policy in ~/.config/holddown).
+# (or run `holddown init --adapter ios` for a policy in ~/.config/holddown).
 
 upstream:
   adapter: ios
   command: holddown-ios-mcp
   args: [-f, lab/cml/devices.json]
-
-# Environment label per router. A router not listed here is production.
-devices:
-  ios1: production
-  ios2: lab
 
 tools:
   hidden: []
@@ -23,7 +18,7 @@ tools:
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`

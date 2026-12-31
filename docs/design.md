@@ -2,7 +2,7 @@
 
 Cristian Bandea. First written on 2026-11-25 as a plan, before the code; revised on 2026-12-15 to describe the project as built at version 0.45.3. Where the plan was not followed, the section says what was built instead.
 
-Holddown is a change firewall between AI agents and network devices. It is an MCP proxy that sits between an agent and the MCP server for its routers and applies fixed rules, written in code, to every call. On a production router a change is dry-run, approved by a person unless its kind is allowlisted, committed under a rollback timer, checked by Holddown itself and only then confirmed. Version 0.45.3 is a proof of concept that has been run in labs, with Claude Code and with NetClaw as the agent.
+Holddown is a change firewall between AI agents and network devices. It is an MCP proxy that sits between an agent and the MCP server for its routers and applies fixed rules, written in code, to every call. A change is dry-run, approved by a person unless its kind is allowlisted, committed under a rollback timer, checked by Holddown itself and only then confirmed. Version 0.45.3 is a proof of concept that has been run in labs, with Claude Code and with NetClaw as the agent.
 
 ## Goals and non-goals
 
@@ -35,12 +35,12 @@ Twelve of the plan's fourteen principles hold in the code, some only on a bastio
 1. **The agent never holds the capability.** On a bastion, device credentials live with the `holddown` user, which runs the proxy and the upstream server. The agent holds an SSH key that starts the proxy and nothing else. On one machine this does not hold, and Holddown is advisory.
 2. **Enforce outside anything the agent can modify.** On a bastion only root changes the program, the policy and `allowed_signers`. The requester's name comes from the forced command of the agent's key, not from the agent.
 3. **One enforcement point.** The plan had harness hooks that warn and a proxy that enforces. Only the proxy was built: it is the boundary, and its refusals carry the next step.
-4. **Deny by default.** Only tools the policy names are listed or forwarded. A call with an argument the upstream does not declare is refused. A router the policy does not list is production.
-5. **Fail closed.** An inventory that cannot be read makes every router production. A baseline that cannot be read stops the commit. A check that cannot be run counts as failed. Two things do not stop a change: a notification that cannot be sent, and a model summary that does not arrive.
+4. **Deny by default.** Only tools the policy names are listed or forwarded. A call with an argument the upstream does not declare is refused. Every router has the same rules; no label turns them off.
+5. **Fail closed.** An inventory that cannot be read leaves the management interfaces last read in use. A baseline that cannot be read stops the commit. A check that cannot be run counts as failed. Two things do not stop a change: a notification that cannot be sent, and a model summary that does not arrive.
 6. **Separate checks stay separate.** A change request and a human approval are different things; neither stands in for the other. Every refusal names the rule that fired.
 7. **Approvals are bound and expire.** A signature covers the change's hash, the diff of its dry run, the request's nonce, and the reason, evidence and impact analysis the approver was shown. It is used once and lapses after 15 minutes by default. The rollback timer is shown and not yet signed.
 8. **The proposer is never the approver.** The agent cannot sign. With `four_eyes`, the person whose agent asked cannot approve either, unless the policy has `break_glass` and they give a reason.
-9. **Rollback is decided before the change.** A production commit must carry a rollback timer that the router holds, at most 15 minutes unless the policy says otherwise.
+9. **Rollback is decided before the change.** A commit must carry a rollback timer that the router holds, at most 15 minutes unless the policy says otherwise.
 10. **Small, deterministic core.** The package depends on `mcp` and `pyyaml`. Vendor knowledge lives in `holddown/adapters/`, one module per platform, each with its own tests.
 11. **Logs never leak.** Every audit record, diff and reply passes through redaction before it leaves the proxy. Redaction is a list of patterns, not a guarantee.
 12. **What is not understood goes to a human.** A diff line no rule knows is the finding `other`, which needs an approval. A change the impact analysis cannot place reads "impact not determined", never "no impact".
@@ -73,7 +73,7 @@ Holddown is one Python package, `holddown`. The proxy is its only long-lived par
 | Adapters | What Holddown knows of an upstream server (argument names, how replies read) and of a platform (diff classifier, refused commands, how state reads). Eight adapters, six platforms | `adapters/` |
 | Checks | The proxy's own reads of a router before a commit and before a confirm: BGP sessions, the baseline, standing checks, a change file's checks; the check window and the early rollback | `proxy.py`, `policy.py` |
 | Impact analysis | Reads the diff for its effects, places them on a topology, and gives a verdict that is shown to the approver and signed | `effects.py`, `topology.py`, `impact.py`, `policy_use.py` |
-| Inventory | Reads the production or lab label, the management interfaces and optionally the topology from NetBox or Nautobot | `inventory/` |
+| Inventory | Reads the management interfaces and optionally the topology from NetBox or Nautobot | `inventory/` |
 | Approvals | Signing and verifying with SSH keys; `holddown pending`, `show`, `approve`, `deny` | `signing.py`, `cli.py` |
 | Slack service | Shows each request in a channel with two buttons and signs the answer in the approver's name | `slack.py`, `holddown slack` |
 | Witness | A second, read-only login to the router that reads its own diff of a commit. Junos only | `witness.py` |
@@ -103,7 +103,7 @@ Red arrows are refusals with the next step, or a rollback; amber is the approval
 
 - **Change request or reason.** The first refusal happens only where the policy asks for one (`changes: required` or `reason: required`). A change a person asked for names its change request, whose file a person wrote; a change the agent decided on gives a reason in its own words. Without that policy line a change may have neither, and the approver is shown that none was given.
 - **Request id.** This is not the change request. It names one approval request, which Holddown makes when a commit needs a human answer, and the approver answers it in Slack or with a signed `holddown approve`.
-- **Approval.** It is asked for a change on a production router whose findings are not on the policy's allowlist. A description change, or any change on a lab router, goes from the dry run straight to the commit.
+- **Approval.** It is asked for a change whose findings are not on the policy's allowlist. A description change goes from the dry run straight to the commit.
 - **Checks.** Before the confirm Holddown reads the routers itself: the BGP sessions, the baseline (interfaces, OSPF neighbours, routing tables), and what the policy and the change file add: pings, prefixes, OSPF neighbours that are Full, new interface errors and traffic levels.
 
 ## Data model
@@ -112,7 +112,7 @@ Seven records carry everything. The change hash ties a dry run, its approval and
 
 | Record | Key fields | Lifetime |
 | --- | --- | --- |
-| Plan (a dry run) | router, the router's diff, findings, the configuration text, the agent's reason, evidence, summary and list of what is affected, what the change is meant to take down, the impact analysis, the state read at the dry run | 60 minutes by default (`production.plan_ttl_minutes`); kept per person |
+| Plan (a dry run) | router, the router's diff, findings, the configuration text, the agent's reason, evidence, summary and list of what is affected, what the change is meant to take down, the impact analysis, the state read at the dry run | 60 minutes by default (`commits.plan_ttl_minutes`); kept per person |
 | Approval request | nonce (its first eight characters are the request id), time of the request, the rollback timer the approver was shown | Until answered, or 15 minutes (`approvals.ttl_minutes`) |
 | Approval | request id, change hash, nonce, status, router, findings, requester, the redacted diff, the signature and the signer's name | Used once |
 | Unconfirmed commit | change hash, deadline of the rollback timer, the BGP sessions and baseline read before the commit, what the change means for each neighbour, what may go down, the end of the check window, whose agent made it, its change set | Until confirmed, rolled back, or looked at after its timer |
@@ -136,10 +136,6 @@ upstream:
   command: junos-mcp-server/.venv/bin/python
   args: [-u, junos-mcp-server/jmcp.py, -f, devices.json, -t, stdio]
 
-devices:                          # a router not listed is production
-  vsrx1: production
-  vsrx2: lab
-
 tools:                            # anything not named is not listed or forwarded
   hidden: [execute_junos_pfe_command]
   read: [get_router_list, get_junos_config, junos_config_diff, gather_device_facts]
@@ -150,7 +146,7 @@ tools:                            # anything not named is not listed or forwarde
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs a human approval
@@ -176,16 +172,16 @@ changes:                          # optional
 | Section | What it sets |
 | --- | --- |
 | `upstream` | The command that starts the upstream server, and its adapter; or a `server` with a platform per router under `devices` |
-| `devices` | The production or lab label of each router. An `inventory` section replaces it |
+| `devices` | The platform of each router, where one server has routers of several kinds |
 | `tools`, `commands` | Which upstream tools are read, command, commit, confirm and rollback tools, which are hidden, and which command prefixes may run |
-| `production` | Findings that are refused and findings that need no approval; the longest timer; whether a reason, a summary or evidence is required; a reason validator; actions on the impact analysis |
+| `commits` | Findings that are refused and findings that need no approval; the longest timer; whether a reason, a summary or evidence is required; a reason validator; actions on the impact analysis |
 | `approvals` | The signers file, how long a request lives, `four_eyes`, `break_glass`, and the Slack channel and approvers |
 | `checks` | Standing checks, the baseline kinds and the check window |
 | `changes` | The folder of change files, whether one is required, and whether a set commits in order or together |
-| `topology`, `inventory` | The topology file or source, and the source of truth for labels and management interfaces |
+| `topology`, `inventory` | The topology file or source, and the source of truth for management interfaces |
 | `witness`, `redact`, `notify`, `events`, `impact_summary` | The second login, extra secret patterns, where notices go, the monitoring systems evidence may cite, and the optional model summary |
 
-Findings have the same names on every platform, so the `production` section reads the same for any vendor. A finding is a family or a kind of one: `lockout` (`mgmt`, `aaa`, `access`, `filter`, `automation`), `description`, `interface`, `bgp`, `routing`, `system` and `other`. A name Holddown does not know is refused when the policy is loaded.
+Findings have the same names on every platform, so the `commits` section reads the same for any vendor. A finding is a family or a kind of one: `lockout` (`mgmt`, `aaa`, `access`, `filter`, `automation`), `description`, `interface`, `bgp`, `routing`, `system` and `other`. A name Holddown does not know is refused when the policy is loaded.
 
 A rule language for site-specific conditions, in the policy file or through OPA, was considered on 2026-12-06 and not pursued: it looked like more work than it was worth, and judgement of that kind stays with the human approver.
 
@@ -218,7 +214,7 @@ The reply to the agent says what a commit will meet: it can go ahead, it needs a
 | Nokia SR Linux | `srlinux`, `holddown-srlinux-mcp` | `commit validate` and the router's diff in a private candidate, then discard | `commit confirmed`, in seconds |
 | Cisco, through pyATS | `pyats`, pyATS\_MCP | None: the server has no dry run, so Holddown only reads through it | None |
 
-**What a production commit is held to**
+**What a commit is held to**
 
 | Rule | The commit or confirm is refused when |
 | --- | --- |
@@ -311,11 +307,10 @@ There is no commit across routers. The confirms go out one at a time, so a route
 
 ## Inventory, topology and change requests
 
-Holddown needs three kinds of fact that are not in a change itself: whether the router is production, which of its interfaces carry management access, and how the routers are connected. Each comes from a file by default, and from NetBox or Nautobot where the policy has an `inventory` section.
+Holddown needs two kinds of fact that are not in a change itself: which interfaces of a router carry management access, and how the routers are connected. Each comes from a file by default, and from NetBox or Nautobot where the policy has an `inventory` section.
 
 | Fact | From files | From NetBox or Nautobot | Used for |
 | --- | --- | --- | --- |
-| Production or lab | The `devices` list of the policy; a router not listed is production | A tag on the device, `env:production` or `env:lab`; no tag, or two, is production | Which rules apply |
 | Management interfaces | Each adapter's assumption (`fxp0`, `mgmt0`, and so on) | Interfaces with `mgmt_only` set | The `lockout.mgmt` finding |
 | Topology: sites, links, addresses, VRFs | `topology.yaml`, which every policy has to name | Device sites, cables in service followed through active circuits, interface addresses from IPAM, each interface's VRF | The impact analysis |
 | Platform of each router | The policy file | The policy file: it is not read from the inventory yet | Which classifier reads the diff |
@@ -324,18 +319,18 @@ NetBox is read through its REST API, or through NetBox Labs' MCP server; Nautobo
 
 **Incomplete or unreachable data** fails towards more caution:
 
-- The inventory replaces the policy's `devices` list; the two are not merged. A router the inventory does not know is production.
-- If the inventory cannot be read, every router is production until a later read succeeds. The management interfaces last read are kept, because forgetting them would lift a protection.
+- A router the inventory does not know has its adapter's assumed management interface.
+- If the inventory cannot be read, the management interfaces last read are kept, because forgetting them would lift a protection.
 - A topology read that fails keeps the topology last read. A router or link missing from it makes the analysis "impact not determined", never "no impact".
 - The agent cannot reach the inventory's server: the proxy lists and forwards the upstream's tools only.
-- Whoever can write to the source of truth decides what Holddown treats as production, so the proxy's token is read-only and the agent must not have write access there.
+- Whoever can write to the source of truth decides which interfaces Holddown protects, so the proxy's token is read-only and the agent must not have write access there.
 
 The plan's wider adapter set was not built: ServiceNow CMDB, generic HTTP, a command adapter, Infrahub, precedence between sources, and the `holddown facts check` coverage report.
 
 **Change requests in place of ITSM adapters.** The plan had adapters that asked a ticket system whether a ticket exists, is approved and is inside its window. None was built, and Holddown does not look a change request up anywhere. What exists instead:
 
 - A **change file** per change request, written by a person in the `changes` folder next to the policy. It names the only routers the change may touch, its timers, and the checks the change is held to. The agent gives its name with the change set, and what the file says is shown to the approver and signed. `changes: required` refuses a change set that names no change file.
-- A **reason** for a change the agent decided on itself, with optional evidence that Holddown reads itself: show commands, or queries on Prometheus or Loki. `reason: required` makes a change request or a reason a rule on production routers.
+- A **reason** for a change the agent decided on itself, with optional evidence that Holddown reads itself: show commands, or queries on Prometheus or Loki. `reason: required` makes a change request or a reason a rule.
 - A **reason validator**: a program of the site's own that gets the diff, the findings, the reason and the evidence, and can refuse the change. It is the place for a check against a monitoring system or a maintenance window. It can refuse a change, not allow one.
 
 Reading change requests from ServiceNow or Jira in place of a file is on the roadmap.
@@ -354,7 +349,7 @@ Holddown was run behind NetClaw on 2026-12-14. One entry of OpenClaw's configura
 | junos-mcp-server | commit `2fb721a`, NetClaw's own copy |
 | Routers | two vSRX on Junos 20.4R3.8, one production and one lab |
 
-**What the agent met on the production router**
+**What the agent met on the router then labelled production**
 
 | Asked for | What happened |
 | --- | --- |
@@ -403,7 +398,7 @@ A failure either stops a change before it reaches the router or leaves it to rol
 
 | Failure | What happens | Where it shows |
 | --- | --- | --- |
-| The inventory cannot be read | Every router is production until a later read succeeds | `inventory-unavailable` in the audit log |
+| The inventory cannot be read | The management interfaces last read stay in use until a later read succeeds | `inventory-unavailable` in the audit log |
 | A diff line no rule knows | The finding `other`, which needs an approval | The approval request |
 | A router with no platform in a policy for several kinds | Commands, commits and confirms are refused; reads are forwarded | `unknown-platform` |
 | Evidence cannot be read, or the reason validator fails | The dry run is refused and nothing is put on record | `evidence-not-read`, `validator-failed` |
@@ -413,7 +408,7 @@ A failure either stops a change before it reaches the router or leaves it to rol
 | A member of a change set fails at its commit | The rest are not committed; nothing is confirmed; what was committed rolls back | `change-set-stopped`, notified |
 | The commit is not what the dry run showed | The confirm is refused; the router rolls back at its timer | `commit-differs`, notified |
 | A check cannot be run, or a router cannot be reached, when the check window ends | It counts as failed: Holddown rolls back the routers it can reach; the others have their timer | `checks-failed` |
-| The witness cannot read a production router | The commit is not confirmed, unless the policy says `required: false` | `witness-read` |
+| The witness cannot read a router | The commit is not confirmed, unless the policy says `required: false` | `witness-read` |
 | A change is not confirmed before its timer | The router rolls it back; Holddown looks afterwards | `change-failed`, notified |
 | A router cannot be reached at the confirm | The confirm is refused; the router has its timer | `router-unreachable`, notified at once |
 | A commit ends in an error | If the reply says nothing was changed, that is the end; else the router is held and looked at after the timer | `change-failed` or `not-rolled-back`, notified |
@@ -478,7 +473,7 @@ Holddown protects against an agent that is wrong, over-eager or prompt-injected,
 
 The attacker is the agent, in two strengths. In A it can only send MCP calls to the proxy, which is the case on a bastion. In B it also runs commands as the engineer on the engineer's machine. The rules are aimed at A; B is held back only by how the deployment is built.
 
-**What stops attacker A on a production router**
+**What stops attacker A**
 
 | The agent tries to | What stops it |
 | --- | --- |
@@ -491,7 +486,7 @@ The attacker is the agent, in two strengths. In A it can only send MCP calls to 
 | Change something after the approval | The approval is signed over the change's hash, the recorded diff and a nonce |
 | Approve its own request, or reuse an approval | It cannot sign; an approval is used once, lapses, and is tied to one request |
 | Cut management access | A change with a `lockout` finding is refused, with or without approval |
-| Leave a production change in place unattended | The commit must carry a rollback timer, and the confirm needs the checks to pass |
+| Leave a change in place unattended | The commit must carry a rollback timer, and the confirm needs the checks to pass |
 | Read a secret out of the configuration, or guess one through a filter | Replies are redacted where they leave the proxy, and filters run on the redacted text |
 | Claim to work for someone else | The requester's name comes from the forced command on the bastion |
 
@@ -509,8 +504,7 @@ The attacker is the agent, in two strengths. In A it can only send MCP calls to 
 | Case | Why |
 | --- | --- |
 | Attacker B on a badly separated setup | An agent that can use the engineer's bastion login, the device credentials or an approval key needs no way round the rules |
-| Lab routers | A router labelled lab is unrestricted apart from the command filter; a wrong label lets an unrestricted change through |
-| Whoever decides the labels | Anyone who can write to the source of truth can make a router lab |
+| Whoever writes the source of truth | They can unmark a management interface; a change to it then needs an approval and is not refused |
 | People | An approver, or two acting together, can approve anything; `four_eyes` compares names as text |
 | The upstream server and its supply chain | It runs as the user that holds the device credentials, and is not pinned to a version yet |
 | The `holddown` user or root on the bastion | Full access to the routers |

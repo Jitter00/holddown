@@ -166,7 +166,7 @@ def test_the_proxy_describes_the_request_as_holddown_show_does(tmp_path, monkeyp
     monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
     st.write_approval("ab12cd34" * 4, {
         "id": "ab12cd34" * 4, "hash": "86acd10a" * 8, "status": "pending", "router": "vsrx1",
-        "label": "production", "findings": ["routing"], "timer_seconds": 300,
+        "findings": ["routing"], "timer_seconds": 300,
         "diff": "[edit routing-options static]\n+    route 203.0.113.0/24 discard;"})
     record = {**ASKED, "request": "ab12cd34" * 4}
     wanted = SimpleNamespace(notify=notify.Notifier(command=("true",), detail=True))

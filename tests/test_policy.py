@@ -90,9 +90,7 @@ def test_findings(diff, expected):
     ("execute_junos_command_batch", {"router_names": ["vsrx1", "vsrx2"], "command": "request system reboot"}, Session(), "deny", "command-not-allowed"),
     ("execute_junos_pfe_command", {"router_name": "vsrx1", "command": "show jnh 0 pool"}, Session(), "deny", "hidden-tool"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
-    # lab
-    ("load_and_commit_config", commit("vsrx2", BGP), Session(), "allow", "lab"),
-    # production
+    ("load_and_commit_config", commit("vsrx2", BGP), Session(), "deny", "plan-first"),
     ("load_and_commit_config", commit("vsrx1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     ("load_and_commit_config", commit("vsrx1", BGP), Session(), "deny", "plan-first"),
     ("load_and_commit_config", commit("unknown-router", DESC), Session(), "deny", "plan-first"),
@@ -127,11 +125,11 @@ def test_timer_expiry_clears_pending_and_blocks_a_late_confirm():
     assert (late.decision, late.rule) == ("deny", "timer-ran-out")
     assert list(session.expire()) == ["vsrx1"] and not session.pending
     assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx1"}).rule == "nothing-to-confirm"
-    assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx2"}).decision == "allow"
+    assert pol.decide(POLICY, session, "confirm_commit", {"router_name": "vsrx2"}).rule == "nothing-to-confirm"
 
 
 @pytest.mark.parametrize("router,findings,expected", [
-    ("vsrx2", ("bgp",), "vsrx2 is lab, so this change can be committed as it is."),
+    ("vsrx2", ("bgp",), "will need a human approval"),
     ("vsrx1", ("description",), "can be committed on vsrx1 without an approval"),
     ("vsrx1", (), "can be committed on vsrx1 without an approval"),
     ("vsrx1", ("bgp",), "will need a human approval"),
@@ -275,7 +273,7 @@ def test_a_policy_names_a_family_or_one_kind_of_it():
 
 def test_an_unknown_finding_in_a_policy_is_refused(tmp_path):
     raw = yaml.safe_load(Path(__file__).with_name("policy.yaml").read_text())
-    raw["production"]["allow_findings"] = ["description", "system.tme"]
+    raw["commits"]["allow_findings"] = ["description", "system.tme"]
     path = tmp_path / "policy.yaml"
     path.write_text(yaml.safe_dump(raw))
     with pytest.raises(SystemExit, match="unknown finding"):
@@ -296,9 +294,9 @@ def test_init_writes_a_policy_and_a_topology_that_load(tmp_path, monkeypatch):
     from holddown import cli
     monkeypatch.setenv("HOLDDOWN_POLICY", str(tmp_path / "holddown" / "policy.yaml"))
     for adapter in ("junos", "iosxe"):
-        cli.cmd_init(Namespace(adapter=adapter, upstream=None, lab=["r2"], force=True))
+        cli.cmd_init(Namespace(adapter=adapter, upstream=None, force=True))
         policy = pol.load(tmp_path / "holddown" / "policy.yaml")
-        assert policy.topology.sites == {"r2": ""}
+        assert policy.topology.sites == {}
 
 
 def test_a_policy_without_a_topology_does_not_load(tmp_path):

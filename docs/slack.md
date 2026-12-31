@@ -133,7 +133,7 @@ and ask it:
 
 > Disable the BGP neighbour on srl1.
 
-srl1 is production and a BGP change needs approval, so the agent's commit is refused and
+A BGP change needs approval, so the agent's commit is refused and
 a request appears in the channel within a few seconds: the agent's reason, what the change
 could affect, Holddown's impact analysis and the diff, with **Approve** and **Deny**.
 Approve it. The agent commits under a rollback timer, checks, and confirms; the message

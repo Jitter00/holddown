@@ -1,18 +1,13 @@
 # Holddown policy for Junos through the lab's NETCONF server. Paths are relative to the
 # repository root, so start the proxy there:
 #   HOLDDOWN_POLICY=lab/junos-netconf/policy.yaml holddown proxy
-# (or run `holddown init --adapter junos_netconf --lab vsrx2` for a policy in
+# (or run `holddown init --adapter junos_netconf` for a policy in
 # ~/.config/holddown).
 
 upstream:
   adapter: junos_netconf
   command: uvx
   args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, lab/junos-netconf/devices.json]
-
-# Environment label per router. A router not listed here is production.
-devices:
-  vsrx1: production
-  vsrx2: lab
 
 tools:
   hidden: []
@@ -25,7 +20,7 @@ tools:
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`

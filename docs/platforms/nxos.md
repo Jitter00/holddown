@@ -77,7 +77,7 @@ lines indented under their parent:
 
 ## What was run
 
-Through `holddown proxy` with the lab's policy, on `nx1` (production) and `nx2` (lab):
+Through `holddown proxy` with the lab's policy, on `nx1` and `nx2`:
 
 | Call | Result |
 |---|---|
@@ -91,7 +91,6 @@ Through `holddown proxy` with the lab's policy, on `nx1` (production) and `nx2` 
 | shutting a BGP neighbour | `approval-required` (the approval itself was not given in this run) |
 | `no feature ssh` | dry run warns, commit `deny-finding` |
 | a change with a `reload` line | `bad-argument` |
-| a commit on `nx2` without dry run or timer | allowed (`lab`) |
 
 Against the server directly: a commit while one is pending is refused; `rollback_commit`
 restored a description and removed a BGP neighbour; a line the switch does not know is

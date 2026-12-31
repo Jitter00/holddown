@@ -118,9 +118,7 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "ios1", "command": 'show ip route 10.0.1.0 255.255.255.0 longer-prefixes'}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "ios1", "command": 'show interfaces Ethernet0/1'}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
-    # lab
-    (TOOL, commit("ios2", BGP), Session(), "allow", "lab"),
-    # production
+    (TOOL, commit("ios2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("ios1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("ios1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("ios1", BGP, confirm_timeout_mins=2), planned("ios1", BGP, BGP_DIFF), "ask", "approval-required"),

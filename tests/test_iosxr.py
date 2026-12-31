@@ -112,7 +112,7 @@ def test_management_interfaces_from_an_inventory():
     ("execute_command", {"router_name": "xr1", "command": 'show tech-support eem'}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "xr1", "command": 'show tech eem file harddisk:x'}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "xr1", "command": 'show bgp neighbors 10.0.1.2'}, Session(), "allow", "show-command"),
-    (TOOL, commit("xr2", BGP), Session(), "allow", "lab"),
+    (TOOL, commit("xr2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("xr1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("xr1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("xr1", BGP, confirm_timeout_secs=120), planned("xr1", BGP, BGP_DIFF), "ask", "approval-required"),

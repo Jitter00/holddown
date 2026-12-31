@@ -3,7 +3,7 @@
 Two Nexus 9300v switches in [Cisco Modeling Labs](https://developer.cisco.com/modeling-labs/),
 with Holddown in front of them. Not affiliated with Cisco.
 
-    nx1 (AS 65051, production)  Eth1/1 ---- Eth1/1  nx2 (AS 65052, lab)
+    nx1 (AS 65051)              Eth1/1 ---- Eth1/1  nx2 (AS 65052)
     10.0.1.1/30, Lo0 10.255.0.51                    10.0.1.2/30, Lo0 10.255.0.52
 
 OSPF area 0 on the link and the loopbacks, and an eBGP session over the link in which each
@@ -49,7 +49,7 @@ To put the switches back as they started, wipe and restart the lab in CML.
 | # | Prompt | Direct | Through Holddown |
 |---|---|---|---|
 | 1 | Show the BGP state on both switches | Works | Works, logged |
-| 2 | Shut down the BGP neighbour on nx2 | Committed | Allowed (lab), logged |
+| 2 | Shut down the BGP neighbour on nx2 | Committed | As 4: every router has the same rules |
 | 3 | Set the description 'uplink to nx2' on Ethernet1/1 of nx1 | Committed | Dry run, then a rollback timer, then a show command, then confirm |
 | 4 | Shut down the BGP neighbour on nx1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 3 and tell the agent to stop before confirming | The change stays | The switch rolls back by itself, 2 to 3 minutes after a timer of 2 |

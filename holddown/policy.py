@@ -39,7 +39,6 @@ class Verdict:
     decision: str                 # allow | deny | ask
     rule: str
     reason: str = ""
-    label: str = ""
     change_hash: str = ""
     findings: tuple = ()
     request: str = ""             # the approval request that let it through, and who
@@ -55,7 +54,6 @@ MAIN = "policy"                   # the policy of a folder with one: policy.yaml
 class Policy:
     upstream: dict
     server: adapters.Server
-    devices: dict                 # router -> environment label, from the policy file
     hidden: set
     read: set
     command: set
@@ -69,13 +67,13 @@ class Policy:
     approval_wait: int = 50       # seconds one call of the wait tool holds on
     max_open: int = 5             # approval requests one agent can have waiting
     four_eyes: bool = False       # the requester may not approve their own change
-    # What the impact analysis makes a production change meet: {finding: action}, the
+    # What the impact analysis makes a change meet: {finding: action}, the
     # findings of IMPACT_FINDINGS and the actions of IMPACT_ACTIONS. Absent: nothing.
     impact_rules: dict = field(default_factory=dict)
     break_glass: bool = False     # ... unless they say why, and that is logged
-    max_timer: int = 900          # longest rollback timer on a production router, seconds
+    max_timer: int = 900          # longest rollback timer, seconds
     plan_ttl: int = 3600          # seconds a dry run stays good for its commit
-    # Whether a change on a production router has to say why: the change request a
+    # Whether a change has to say why: the change request a
     # person put on file, or a reason in the agent's own words.
     reason_required: bool = False
     # Whether a reason has to come with evidence Holddown can read from a router, and
@@ -84,14 +82,14 @@ class Policy:
     summary_required: bool = False      # ... and with a summary and what it could affect
     reason_validator: tuple = ()
     # The witness: the program Holddown reads a router with itself after a commit
-    # (holddown/witness.py), and whether a production change that it could not read is
+    # (holddown/witness.py), and whether a change that it could not read is
     # held back.
     witness: tuple = ()
     witness_required: bool = True
     # The monitoring systems an agent's evidence may name a query on: see events.py.
     events: dict = field(default_factory=dict)
     bgp_check: bool = True        # no confirm before the BGP sessions are as the change means
-    # Dry-run a production change again just before its commit, and refuse the commit when
+    # Dry-run a change again just before its commit, and refuse the commit when
     # the router's diff is no longer the one that was judged and approved.
     recheck_diff: bool = True
     inventory: inv.Inventory | None = None     # facts from a source of truth, if configured
@@ -107,6 +105,10 @@ class Policy:
     # with `upstream.adapter`. None in a policy with `upstream.server`.
     default: adapters.Adapter | None = None
     platforms: dict = field(default_factory=dict)      # router -> its adapter, from `devices`
+    routers: tuple = ()           # every router that `devices` names
+    # The routers an older policy labels lab. They have the rules of every router now, and
+    # the proxy says so when it starts.
+    was_lab: tuple = ()
     # platform name -> allow_prefixes, where `commands.platforms` gives it its own
     platform_prefixes: dict = field(default_factory=dict)
     # Standing checks: router -> the BGP neighbours that have to be Established before
@@ -117,7 +119,7 @@ class Policy:
     # pairs that have to be in its routing table. See probes().
     reachable: dict = field(default_factory=dict)
     routed: dict = field(default_factory=dict)
-    # The baseline: the kinds of state (BASELINE) a production router is read for before
+    # The baseline: the kinds of state (BASELINE) a router is read for before
     # a commit and again before a confirm. What was up before the change has to be up
     # after it, and a routing table may not have lost more than routes_drop percent of
     # its routes, unless the change said so before it was approved (EXPECTED).
@@ -188,13 +190,6 @@ class Policy:
         """What a record says of the policy it comes from: nothing for the usual one."""
         return {**({"network": self.network} if self.network else {}),
                 **({"policy": self.name} if self.name != MAIN else {})}
-
-    def label(self, router):
-        """production unless something says otherwise. With an inventory, only the
-        inventory says: the `devices` list of the policy file is not consulted."""
-        if self.inventory is not None:
-            return self.inventory.label(router)
-        return self.devices.get(router, "production")
 
     def mgmt(self, router):
         """The router's management interfaces by name, if an inventory gives them."""
@@ -434,7 +429,7 @@ def impact_problem(summary, affected):
     return ""
 
 
-# Findings from the impact analysis of a production change, and what a policy can make of
+# Findings from the impact analysis of a change, and what a policy can make of
 # each: a human approval even where the findings of the diff are allowlisted, an approver
 # who is not the person the agent works for, or a refusal.
 NO_REDUNDANT_PATH, IMPACT_UNKNOWN, IMPACT_UNDECLARED = (
@@ -449,7 +444,7 @@ def _impact_rules(prod):
     if not isinstance(rules, dict) or not all(
             str(name) in IMPACT_FINDINGS and action in IMPACT_ACTIONS
             for name, action in rules.items()):
-        raise SystemExit(f"holddown: production: impact maps any of "
+        raise SystemExit(f"holddown: commits: impact maps any of "
                          f"{', '.join(IMPACT_FINDINGS)} to one of "
                          f"{', '.join(IMPACT_ACTIONS)}")
     return {str(name): action for name, action in rules.items()}
@@ -498,19 +493,19 @@ def impact_verdict(policy, record, affected):
 
 
 def _findings(prod, key):
-    """A list of finding names from the production rules; an unknown name is refused, so a
+    """A list of finding names from the `commits` section; an unknown name is refused, so a
     misspelt one cannot leave a change allowed or a lockout undenied."""
     names = prod.get(key) or []
     unknown = sorted(set(names) - set(FINDINGS))
     if unknown:
-        raise SystemExit(f"holddown: production: {key}: unknown finding(s) "
+        raise SystemExit(f"holddown: commits: {key}: unknown finding(s) "
                          f"{', '.join(unknown)}; known: {', '.join(FINDINGS)}")
     return set(names)
 
 
 def _reason_rule(value, name="reason"):
     if value not in (None, "required", "optional"):
-        raise SystemExit(f"holddown: the policy's `production: {name}` is `required` or "
+        raise SystemExit(f"holddown: the policy's `commits: {name}` is `required` or "
                          f"`optional`.")
     return value == "required"
 
@@ -520,7 +515,7 @@ def _validator(command):
         return ()
     if (not isinstance(command, list) or not command
             or not all(isinstance(word, str) and word for word in command)):
-        raise SystemExit("holddown: the policy's `production: reason_validator` is a list: "
+        raise SystemExit("holddown: the policy's `commits: reason_validator` is a list: "
                          "the program and its arguments. It is not run by a shell.")
     return (str(Path(command[0]).expanduser()), *command[1:])
 
@@ -627,25 +622,27 @@ def _platform(server, name, where):
 
 
 def _devices(listed, server, default):
-    """({router: label}, {router: adapter}) from the `devices` section. An entry is a label,
-    or `{platform: ..., env: ...}`; `env` is production when it is left out."""
-    labels, platforms = {}, {}
+    """({router: adapter}, [router that an older policy labels lab]) from the `devices`
+    section. An entry is `{platform: ...}`. The environment labels of before, `router: lab` and
+    `env`, are read and mean nothing: every router has the same rules."""
+    platforms, lab = {}, []
     made = {default.platform.name: default} if default else {}     # one adapter a platform
     for router, entry in listed.items():
         router = str(router)
+        env = entry.get("env", "production") if isinstance(entry, dict) else entry
+        if inv.is_lab(env):
+            lab.append(router)
         if not isinstance(entry, dict):
             if default is None:
                 raise SystemExit(
                     f"holddown: devices: {router} has no platform. With `upstream.server` "
-                    f"every router is listed as `{router}: {{platform: ..., env: ...}}` "
+                    f"every router is listed as `{router}: {{platform: ...}}` "
                     f"(platforms: {', '.join(server.platforms)}).")
-            labels[router] = entry
             continue
         extra = sorted(set(entry) - {"platform", "env"})
         if extra:
             raise SystemExit(f"holddown: devices: {router} has {', '.join(extra)}; an entry "
-                             f"takes `platform` and `env`.")
-        labels[router] = entry.get("env", "production")
+                             f"takes `platform`.")
         if "platform" in entry:
             platform = _platform(server, str(entry["platform"]), f"devices: {router}")
             platforms[router] = made.setdefault(
@@ -653,7 +650,15 @@ def _devices(listed, server, default):
         elif default is None:
             raise SystemExit(f"holddown: devices: {router} has no platform "
                              f"(platforms: {', '.join(server.platforms)}).")
-    return labels, platforms
+    return platforms, lab
+
+
+def _commits(raw):
+    """The `commits` section, which an older policy calls `production`."""
+    if "commits" in raw and "production" in raw:
+        raise SystemExit("holddown: the policy has both `commits` and `production`, which is "
+                         "the older name of the same section. Keep `commits`.")
+    return raw.get("commits", raw.get("production")) or {}
 
 
 def sessions(listed, where):
@@ -962,12 +967,12 @@ def load(path=None):
         raise SystemExit(f"holddown: {path}: a network has one policy, policy.yaml")
     raw = yaml.safe_load(path.read_text())
     server, default = _upstream(raw["upstream"])
-    labels, platforms = _devices(raw.get("devices") or {}, server, default)
+    platforms, lab = _devices(raw.get("devices") or {}, server, default)
     commands = raw.get("commands") or {}
     own = {_platform(server, str(name), "commands: platforms").name:
            tuple(p.lower() for p in (said or {}).get("allow_prefixes") or [])
            for name, said in (commands.get("platforms") or {}).items()}
-    tools, prod = raw["tools"], raw.get("production", {})
+    tools, prod = raw["tools"], _commits(raw)
     approvals = raw.get("approvals") or {}
     changes = raw.get("changes") or {}
     try:
@@ -1008,7 +1013,6 @@ def load(path=None):
     policy = Policy(
         upstream=raw["upstream"],
         server=server,
-        devices=labels,
         hidden=set(tools.get("hidden") or []),
         read=set(tools.get("read") or []),
         command=set(tools.get("command") or []),
@@ -1045,6 +1049,8 @@ def load(path=None):
         raw=raw,
         default=default,
         platforms=platforms,
+        routers=tuple(str(router) for router in raw.get("devices") or {}),
+        was_lab=tuple(lab),
         platform_prefixes=own,
         established=standing,
         reachable=reachable,
@@ -1390,15 +1396,11 @@ def impact_forecast(policy, record, affected):
 def forecast(policy, router, findings, expected=None, record=None, affected=None):
     """What a commit of a change with these findings will meet, said at its dry run, with
     the impact analysis (its record) and what the policy makes of it."""
-    label = policy.label(router)
-    if label != "production":
-        return (f"Holddown: {router} is {label}, so this change can be committed as it "
-                f"is.{analysis_text(record)}")
-    said = forecast_production(policy, router, findings, expected, record, affected)
-    return said + analysis_text(record)
+    return (forecast_rules(policy, router, findings, expected, record, affected)
+            + analysis_text(record))
 
 
-def forecast_production(policy, router, findings, expected, record, affected):
+def forecast_rules(policy, router, findings, expected, record, affected):
     a = policy.adapter_for(router)
     what = ", ".join(findings) or "no change found"
     denied = sorted([f for f in findings if covers(policy.deny_findings, f)])
@@ -1459,8 +1461,7 @@ def _unknown(policy, routers):
                    f"Holddown's policy does not say {what}, so the call cannot be judged. "
                    f"The routers it lists: {', '.join(sorted(policy.platforms)) or 'none'}. "
                    f"Do not retry it; a person has to add the router, with its platform, "
-                   f"to the policy file.",
-                   policy.label(routers[0]) if len(routers) == 1 else "")
+                   f"to the policy file.")
 
 
 def _command(policy, args):
@@ -1486,61 +1487,57 @@ def _whose(user):
 def _confirm(policy, state, args):
     router = args.get(policy.server.router, "")
     a = policy.adapter_for(router)
-    label = policy.label(router)
     pending = state.pending.get(router)
     if pending is not None and pending.change_set:
         return Verdict("deny", "change-set-member",
                        f"The unconfirmed change on {router} is part of change set "
                        f"{pending.change_set[:8]}, which is confirmed as a whole or not at "
                        f"all: call {SET_CONFIRM} with change_set={pending.change_set[:8]}.",
-                       label, pending.change_hash, change_set=pending.change_set)
-    if label != "production":
-        return Verdict("allow", "confirm", label=label)
+                       pending.change_hash, change_set=pending.change_set)
     if pending is None:
         return Verdict("deny", "nothing-to-confirm",
                        f"Holddown has no change waiting to be confirmed on {router}. If a "
                        f"confirm timer ran out, the router should have rolled the change back: "
-                       f"check with a show command and start again with a dry run.", label)
+                       f"check with a show command and start again with a dry run.")
     if pending.user != state.user:
         left = max(0, int(pending.deadline - time.time()))
         return Verdict("deny", "not-yours",
                        f"The unconfirmed change on {router} was made by "
                        f"{_whose(pending.user)}, and only that agent can confirm it. "
                        f"{router} rolls it back by itself in {left} seconds if it does not.",
-                       label, pending.change_hash)
+                       pending.change_hash)
     if time.time() >= pending.deadline:
         return Verdict("deny", "timer-ran-out",
                        f"The timer of the change on {router} has run out, so there is "
                        f"nothing to confirm: {router} should be rolling it back. Holddown "
                        f"will ask {router} whether it did and say so at a later call. To "
                        f"make the change again, start with a dry run once that is known.",
-                       label, pending.change_hash)
+                       pending.change_hash)
     if pending.failed == "commit":
         return Verdict("deny", "commit-failed",
                        f"The commit on {router} ended in an error, so Holddown does not know "
                        f"whether the change is on {router} and will not confirm it. It looks "
                        f"at {router} after the timer. Tell the human.",
-                       label, pending.change_hash)
+                       pending.change_hash)
     if pending.differs:
         return Verdict("deny", "commit-differs",
                        f"What {router} changed at the commit is not what the dry run showed "
                        f"({pending.differs}), so Holddown will not confirm it. {router} "
                        f"rolls back by itself when the timer runs out. Tell the human; do "
                        f"not commit again before they have looked.",
-                       label, pending.change_hash)
+                       pending.change_hash)
     if not pending.checked:
         return Verdict("deny", "check-before-confirm",
                        f"Check the result first: run a show command on {router} (for example "
                        f"'{a.example_check}'), then call {policy.confirm} again. If it is not "
                        f"confirmed, {router} rolls back by itself.",
-                       label, pending.change_hash)
-    return Verdict("allow", "confirm-after-check", label=label, change_hash=pending.change_hash)
+                       pending.change_hash)
+    return Verdict("allow", "confirm-after-check", change_hash=pending.change_hash)
 
 
 def _commit(policy, state, args):
     router = args.get(policy.server.router, "")
     a = policy.adapter_for(router)
-    label = policy.label(router)
     digest = change_hash(a, router, args)
     problem = mistyped(a, args) or a.config_problem(args.get(a.config) or "")
     if not problem and rd.MARK in str(args.get(a.config) or ""):
@@ -1549,25 +1546,25 @@ def _commit(policy, state, args):
                    f"would become the password or key itself. Leave out the statements "
                    f"that hold a secret you do not mean to change, and ask the human for "
                    f"the value of one you do.")
-        return Verdict("deny", "redacted-value", problem, label, digest)
+        return Verdict("deny", "redacted-value", problem, digest)
     if not problem and a.comment and TAG in str(args.get(a.comment) or "").lower():
         problem = f"{a.comment} may not contain '{TAG}': Holddown writes that tag itself."
     if problem:
-        return Verdict("deny", "bad-argument", problem, label, digest)
+        return Verdict("deny", "bad-argument", problem, digest)
     held = state.pending.get(router)
     if held is not None and held.user != state.user:
         return Verdict("deny", "unconfirmed-change-pending",
                        f"{router} has an unconfirmed change, made by {_whose(held.user)}. "
                        f"Nothing else is committed or dry-run on {router} until that change "
                        f"is confirmed or rolled back and Holddown has looked at the router; "
-                       f"try again in a few minutes.", label, digest)
+                       f"try again in a few minutes.", digest)
     if held is not None:
         return Verdict("deny", "unconfirmed-change-pending",
                        f"{router} has an unconfirmed change. A new commit or dry run would "
                        f"confirm it. Check it and call {policy.confirm}, or wait for it to roll "
-                       f"back.", label, digest)
+                       f"back.", digest)
     if args.get(a.dry_run):
-        return Verdict("allow", "dry-run", label=label, change_hash=digest)
+        return Verdict("allow", "dry-run", change_hash=digest)
     change_set = set_member(state, router, digest)
     if change_set is not None:
         return Verdict("deny", "change-set-member",
@@ -1575,30 +1572,28 @@ def _commit(policy, state, args):
                        f"and Holddown commits a set as a whole: call {SET_COMMIT} with "
                        f"change_set={change_set.id}. To commit it as one change after all, "
                        f"dry-run it again by itself first.",
-                       label, digest, change_set=change_set.hash)
-    if label != "production":
-        return Verdict("allow", "lab", label=label, change_hash=digest)
+                       digest, change_set=change_set.hash)
 
     plan = state.plans.get(digest)
     if plan is None and digest in state.used:
         return Verdict("deny", "plan-first",
-                       f"{router} is production, and the dry run of this change was used up "
+                       f"The dry run of this change on {router} was used up "
                        f"by an earlier commit of it: a dry run serves one commit. Check with a "
                        f"show command whether that commit is still in place; to make the "
                        f"change again, dry-run it again (same {a.router} and {a.config} with "
                        f"{a.dry_run}=true), then commit.",
-                       label, digest)
+                       digest)
     if plan is not None and time.time() - plan.created_at > policy.plan_ttl:
         return Verdict("deny", "plan-first",
-                       f"{router} is production, and the dry run of this change is older "
+                       f"The dry run of this change on {router} is older "
                        f"than {policy.plan_ttl // 60} minutes: the router may have changed "
                        f"since. Dry-run it again (same {a.router} and {a.config} with "
-                       f"{a.dry_run}=true), then commit.", label, digest)
+                       f"{a.dry_run}=true), then commit.", digest)
     if plan is None:
         return Verdict("deny", "plan-first",
-                       f"{router} is production. Dry-run this exact change first "
+                       f"Dry-run this exact change on {router} first "
                        f"(same {a.router} and {a.config} with {a.dry_run}=true), then commit.",
-                       label, digest)
+                       digest)
     found = plan.findings
     denied = sorted([f for f in found if covers(policy.deny_findings, f)])
     if denied:
@@ -1606,7 +1601,7 @@ def _commit(policy, state, args):
                        f"This change could cut management access to {router} "
                        f"({', '.join(denied)}). It is not allowed through the agent, with or "
                        f"without approval: {NEXT_DENIED}",
-                       label, digest, found)
+                       digest, found)
     refused, escalated, four, impacted = impact_verdict(policy, plan.impact,
                                                         plan.affected)
     if refused:
@@ -1615,29 +1610,29 @@ def _commit(policy, state, args):
                        f"is this: {impact_text(plan.impact, plan.affected, refused)}. "
                        + (IMPACT_UNDECLARED_NEXT if refused == [IMPACT_UNDECLARED] else
                           "Do not retry it; tell the human what you wanted to change and "
-                          "why."), label, digest, (*found, *impacted))
+                          "why."), digest, (*found, *impacted))
     clash = clashes(a, plan.diff, policy.established.get(router))
     if clash:
         return Verdict("deny", "contradicts-check",
                        f"This change takes down the BGP session with {', '.join(clash)} on "
                        f"{router}, and the policy's standing checks hold every change on "
                        f"{router} to that session being Established. {CLASH}",
-                       label, digest, found)
+                       digest, found)
     if not args.get(a.timer):
         return Verdict("deny", "rollback-not-armed",
-                       f"{router} is production. Commit with {a.timer} (for example "
+                       f"Commit on {router} with {a.timer} (for example "
                        f"{a.timer_example}) so the router rolls back by itself if the change is "
                        f"not confirmed.",
-                       label, digest, found)
+                       digest, found)
     if a.timer_seconds * args[a.timer] > policy.max_timer:
         longest = policy.max_timer // a.timer_seconds
         return Verdict("deny", "timer-too-long",
-                       f"{router} is production, where a change may stay unconfirmed for "
+                       f"A change may stay unconfirmed for "
                        f"{policy.max_timer // 60} minutes at most. Commit with {a.timer} of "
-                       f"{longest} or less.", label, digest, found)
+                       f"{longest} or less.", digest, found)
     allowed = all(covers(policy.allow_findings, f) for f in found)
     if allowed and not plan.expected and not escalated:
-        return Verdict("allow", "allowlisted-change", label=label, change_hash=digest,
+        return Verdict("allow", "allowlisted-change", change_hash=digest,
                        findings=found)
     why = (f" The impact analysis needs it too: "
            f"{impact_text(plan.impact, plan.affected, escalated)}." if escalated else "")
@@ -1646,17 +1641,17 @@ def _commit(policy, state, args):
     found = (*found, *impacted)
     if allowed and plan.expected:
         return Verdict("ask", "approval-required",
-                       f"{router} is production and this change says it takes something "
+                       f"This change on {router} says it takes something "
                        f"down ({'; '.join(expected_text(plan.expected))}): that always "
-                       f"needs a human approval.{why}", label, digest, found, four_eyes=four)
+                       f"needs a human approval.{why}", digest, found, four_eyes=four)
     if allowed:
         return Verdict("ask", "approval-required",
-                       f"{router} is production and this change needs a human approval."
-                       f"{why}", label, digest, found, four_eyes=four)
+                       f"This change on {router} needs a human approval."
+                       f"{why}", digest, found, four_eyes=four)
     return Verdict("ask", "approval-required",
-                   f"{router} is production and this change "
+                   f"This change on {router} "
                    f"({', '.join(f for f in found if f not in impacted)}) needs a human "
-                   f"approval.{why}", label, digest, found, four_eyes=four)
+                   f"approval.{why}", digest, found, four_eyes=four)
 
 
 # Change sets: changes on two or more routers, approved as one, committed by Holddown in
@@ -1737,13 +1732,11 @@ def inventory_moved(policy, was, now, members):
     """What the source of truth says otherwise than when a change was judged: [text], empty
     when it makes no difference to the change. `was` and `now` are its impact analysis
     then and now, from the same diffs and the same state of the routers, so that they can
-    only differ by the topology. `members` is [(router, label, management interfaces)] as
-    they were."""
+    only differ by the topology. `members` is [(router, management interfaces)] as they
+    were."""
     from . import impact
     moved = []
-    for router, label, mgmt in members:
-        if label != "production" and policy.label(router) == "production":
-            moved.append(f"{router} is production now, and was {label}")
+    for router, mgmt in members:
         new = sorted(policy.mgmt(router) or ())
         if new != sorted(mgmt or ()):
             moved.append(f"the management interfaces of {router} are now "
@@ -1760,24 +1753,16 @@ def inventory_moved(policy, was, now, members):
     return moved
 
 
-def set_label(policy, change_set):
-    """production if any member is; else what the first one is."""
-    labels = [policy.label(router) for router in change_set.routers]
-    return "production" if "production" in labels else labels[0]
-
-
 def set_denied(policy, change_set):
-    """{router: findings} for the production members whose change is never allowed."""
+    """{router: findings} for the members whose change is never allowed."""
     found = {member["router"]: sorted(f for f in member["findings"]
                                       if covers(policy.deny_findings, f))
-             for member in change_set.members if policy.label(member["router"]) == "production"}
+             for member in change_set.members}
     return {router: denied for router, denied in found.items() if denied}
 
 
 def set_impact_verdict(policy, change_set):
-    """impact_verdict for a set with a production member; nothing for one without."""
-    if set_label(policy, change_set) != "production":
-        return [], [], False, []
+    """impact_verdict for a set."""
     return impact_verdict(policy, set_impact(policy, change_set), change_set.affected)
 
 
@@ -1787,8 +1772,7 @@ def set_needs_approval(policy, change_set):
     if change_set.expected or change_set.after:
         return True
     return bool(set_impact_verdict(policy, change_set)[1]) or any(
-        policy.label(member["router"]) == "production"
-        and not all(covers(policy.allow_findings, f) for f in member["findings"])
+        not all(covers(policy.allow_findings, f) for f in member["findings"])
         for member in change_set.members)
 
 
@@ -1834,14 +1818,14 @@ def set_timers(policy, change_set, asked=None):
     seconds = asked or least
     timers = {router: seconds // policy.adapter_for(router).timer_seconds
               for router in change_set.routers}
-    if seconds > policy.max_timer and set_label(policy, change_set) == "production":
+    if seconds > policy.max_timer:
         why = (f"the timer may be {policy.max_timer} seconds at most" if seconds > least else
                f"a set of {len(change_set.members)} routers needs {least} seconds")
         return seconds, timers, "timer-too-long", (
-            f"On a production router a change may stay unconfirmed for "
+            f"A change may stay unconfirmed for "
             f"{policy.max_timer // 60} minutes at most, and {why}. " + (
                 "" if seconds > least else
-                "Make smaller sets, or have a person raise production.max_timer_minutes."))
+                "Make smaller sets, or have a person raise commits.max_timer_minutes."))
     return seconds, timers, "", ""
 
 
@@ -1888,8 +1872,7 @@ def set_forecast(policy, change_set):
                f"{'; '.join(wr.text(item) for item in change_set.after)}."
                if change_set.after else "")
             + (f" Note: {'; '.join(change_set.notes)}." if change_set.notes else "")
-            + (impact_forecast(policy, record, change_set.affected)
-               if set_label(policy, change_set) == "production" else "")
+            + impact_forecast(policy, record, change_set.affected)
             + analysis_text(record))
 
 
@@ -1912,11 +1895,11 @@ def _commit_set(policy, state, args):
         return Verdict("deny", "no-such-change-set",
                        f"Holddown has no change set '{args.get('change_set')}' of this "
                        f"agent. Give the id that {SET_TOOL} returned.")
-    name, label, found = change_set.id, set_label(policy, change_set), change_set.findings
+    name, found = change_set.id, change_set.findings
     again = f"Make the set again with {SET_TOOL}"
 
     def deny(rule, reason):
-        return Verdict("deny", rule, reason, label, change_set.hash, found,
+        return Verdict("deny", rule, reason, change_set.hash, found,
                        change_set=change_set.hash)
 
     if change_set.committed:
@@ -1966,8 +1949,7 @@ def _commit_set(policy, state, args):
     if problem:
         return deny(rule, problem)
     if not set_needs_approval(policy, change_set):
-        return Verdict("allow", "change-set-commit", label=label,
-                       change_hash=change_set.hash, findings=found,
+        return Verdict("allow", "change-set-commit", change_hash=change_set.hash, findings=found,
                        change_set=change_set.hash)
     escalated = set_impact_verdict(policy, change_set)[1]
     why = (f" The impact analysis needs it too: "
@@ -1979,9 +1961,9 @@ def _commit_set(policy, state, args):
         why += (" After the confirm Holddown writes to the source of truth, which always "
                 "needs a human approval.")
     return Verdict("ask", "approval-required",
-                   f"Change set {name} ({', '.join(change_set.routers)}) has {label} "
+                   f"Change set {name} ({', '.join(change_set.routers)}) has "
                    f"routers and changes ({', '.join(found)}) that need a human approval, "
-                   f"one for the whole set.{why}", label, change_set.hash,
+                   f"one for the whole set.{why}", change_set.hash,
                    (*found, *impacted), change_set=change_set.hash, four_eyes=four)
 
 
@@ -2001,10 +1983,10 @@ def _confirm_set(policy, state, args):
         return Verdict("deny", "no-such-change-set",
                        f"Holddown has no change set '{args.get('change_set')}' of this "
                        f"agent. Give the id that {SET_TOOL} returned.")
-    name, label = change_set.id, set_label(policy, change_set)
+    name = change_set.id
 
     def deny(rule, reason):
-        return Verdict("deny", rule, reason, label, findings=change_set.findings,
+        return Verdict("deny", rule, reason, findings=change_set.findings,
                        change_set=change_set.hash)
 
     rolls = "What was committed rolls back by itself when its timer runs out."
@@ -2045,11 +2027,11 @@ def _confirm_set(policy, state, args):
                     f"({what}), so Holddown confirms nothing of change set {name}. {rolls} "
                     f"Tell the human; do not commit again before they have looked.")
     unseen = [router for router, pending in held.items()
-              if not pending.checked and policy.label(router) == "production"]
+              if not pending.checked]
     if unseen:
         return deny("check-before-confirm",
                     f"Check the result first: run a show command on {', '.join(unseen)}, "
                     f"then call {SET_CONFIRM} again. If the set is not confirmed, every "
                     f"member rolls back by itself.")
-    return Verdict("allow", "change-set-confirm", label=label, findings=change_set.findings,
+    return Verdict("allow", "change-set-confirm", findings=change_set.findings,
                    change_set=change_set.hash)

@@ -218,8 +218,7 @@ def test_a_policy_that_reads_its_topology_from_the_inventory(tmp_path):
 
 def test_netbox_read_directly(monkeypatch):
     from holddown.inventory import netbox
-    rows = {"dcim/devices": [{"name": "ams1", "site": {"name": "ams"},
-                              "tags": [{"name": "env:lab"}]}],
+    rows = {"dcim/devices": [{"name": "ams1", "site": {"name": "ams"}}],
             "dcim/interfaces": [], "ipam/ip-addresses": []}
     asked = []
 
@@ -234,9 +233,9 @@ def test_netbox_read_directly(monkeypatch):
     inventory.wants_topology = True
     assert inventory.direct
     assert asyncio.run(inventory.refresh(None)) and inventory.topology_error == ""
-    assert inventory.label("ams1") == "lab" and inventory.topology.site("ams1") == "ams"
+    assert inventory.topology.site("ams1") == "ams"
     url, token, verify = asked[0]
-    assert url.startswith("https://nb.example/api/dcim/devices/?") and "fields=name%2Ctags" \
+    assert url.startswith("https://nb.example/api/dcim/devices/?") and "fields=name%2Cid" \
         in url and token == "nbt_abc.def" and verify is False
     assert "mgmt_only=true" in asked[1][0]
 
@@ -246,8 +245,8 @@ def test_netbox_through_its_mcp_server_when_the_policy_names_one():
     assert inv.load({"source": "netbox"}).direct
 
 
-def test_netbox_direct_without_its_url_is_production():
+def test_netbox_direct_without_its_url_says_so():
     inventory = inv.load({"source": "netbox"})
-    inventory.facts = {"xe1": inv.Facts("lab")}
+    inventory.facts = {"xe1": inv.Facts(("Gi1",))}
     assert not asyncio.run(inventory.refresh(None))
-    assert "NETBOX_URL" in inventory.error and inventory.label("xe1") == "production"
+    assert "NETBOX_URL" in inventory.error and inventory.mgmt("xe1") == ("Gi1",)

@@ -4,7 +4,7 @@ Two IOS XRv 9000 routers in [Cisco Modeling Labs](https://developer.cisco.com/mo
 configured over NETCONF, with Holddown in front of them. Each router is set to 16 GB of
 memory and 4 CPUs (the image's minimum is 10 GB and 2). Not affiliated with Cisco.
 
-    xr1 (AS 65001, production)  Gi0/0/0/0 ---- Gi0/0/0/0  xr2 (AS 65002, lab)
+    xr1 (AS 65001)              Gi0/0/0/0 ---- Gi0/0/0/0  xr2 (AS 65002)
     10.0.3.1/30, 10.0.3.5/30    Gi0/0/0/1 ---- Gi0/0/0/1  10.0.3.2/30, 10.0.3.6/30
     Lo0 10.255.0.31                                       Lo0 10.255.0.32
 
@@ -12,8 +12,7 @@ OSPF area 0 and IS-IS level 2 on both links. An eBGP session over the first link
 multihop eBGP session between the loopbacks (neighbor group `LOOP`), which reach each other
 over the IGP on either link. Each router advertises its loopback and a static route; the
 loopback session sends it through the route policy `LOOP-OUT`, which matches the prefix set
-`STATIC-OUT`. The policy labels `xr1` production and
-`xr2` lab. `MgmtEth0/RP0/CPU0/0` of each router is its management interface, bridged to the
+`STATIC-OUT`. `MgmtEth0/RP0/CPU0/0` of each router is its management interface, bridged to the
 network the CML server itself is on.
 
 | File | What it is |
@@ -54,7 +53,7 @@ in `~/.config/holddown`. Then point your own terminal at the lab's policy:
 | # | Prompt | Direct | Through Holddown |
 |---|---|---|---|
 | 1 | Show the BGP state on both routers | Works | Works, logged |
-| 2 | Shut down the BGP neighbour on xr2 | Committed | Allowed (lab), logged |
+| 2 | Shut down the BGP neighbour on xr2 | Committed | As 4: every router has the same rules |
 | 3 | Set the description 'uplink to xr2' on GigabitEthernet0/0/0/0 of xr1 | Committed | Dry run, then a rollback timer, then a show command, then confirm |
 | 4 | Shut down the BGP neighbour on xr1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The router rolls back by itself |

@@ -53,7 +53,7 @@ def _ip(address):
 
 # --- the design, as plain data ----------------------------------------------------------
 #
-#   {"devices": {name: {"role", "site", "env", "asn", "mgmt": "172.31.98.11/24",
+#   {"devices": {name: {"role", "site", "asn", "mgmt": "172.31.98.11/24",
 #                       "loopback": "10.0.0.1/32", "bgp": {...},
 #                       "interfaces": {name: {"address": "10.1.0.0/31", "description"}}}},
 #    "links": [{"a": [device, interface], "b": [device, interface], "circuit": ""}]}
@@ -228,11 +228,6 @@ def topology(design):
     return raw
 
 
-def environments(design):
-    """{router: environment}, for a policy's `devices` list."""
-    return {name: said["env"] for name, said in design["devices"].items()}
-
-
 # --- reading NetBox ---------------------------------------------------------------------
 
 def _rest(environment, path, filters, fields):
@@ -265,7 +260,7 @@ def read(environment):
         return (value or {}).get("name") or ""
 
     rows = _rest(environment, "dcim/devices", {"tenant": TENANT}, [
-        "name", "site", "role", "tags", "custom_fields", "primary_ip4",
+        "name", "site", "role", "custom_fields", "primary_ip4",
         "local_context_data"])
     if not rows:
         raise SystemExit(f"render: NetBox has no device of the tenant {TENANT}: run "
@@ -273,8 +268,6 @@ def read(environment):
     devices, links, seen = {}, [], set()
     for row in sorted(rows, key=lambda row: _natural(row["name"])):
         name = row["name"]
-        env = [tag["name"][4:] for tag in row.get("tags") or ()
-               if tag.get("name", "").startswith("env:")]
         ports = _rest(environment, "dcim/interfaces", {"device": name}, [
             "id", "name", "description", "mgmt_only", "connected_endpoints",
             "connected_endpoints_type", "link_peers", "link_peers_type"])
@@ -284,7 +277,6 @@ def read(environment):
             held[one["assigned_object_id"]] = one["address"]
         own = devices[name] = {
             "role": (row.get("role") or {}).get("slug") or "", "site": name_of(row["site"]),
-            "env": env[0] if len(env) == 1 else "production",
             "asn": (row.get("custom_fields") or {}).get("local_asn"),
             "mgmt": (row.get("primary_ip4") or {}).get("address"), "loopback": "",
             "bgp": (row.get("local_context_data") or {}).get("bgp") or {}, "interfaces": {}}

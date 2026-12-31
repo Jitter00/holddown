@@ -7,8 +7,8 @@ is written for. Not affiliated with Juniper.
 
 Holddown's adapter for it is `junos_netconf`. Connected to an agent directly, the server
 applies no rules and commits what it is given. There is no emulator topology here: it was tried on
-two vSRX routers with one eBGP session between them, `vsrx1` labelled production and
-`vsrx2` lab in `policy.yaml`.
+two vSRX routers with one eBGP session between them,
+`vsrx1` and `vsrx2`.
 
 | File | What it is |
 |---|---|

@@ -130,10 +130,9 @@ names, and exits with an error when a change was not rolled back, so that
 
 1. **Upstream server.** Install junos-mcp-server under the `holddown` user (commit
    `4114ac3` or later if the routers run Junos 20.4), with its device list and a router login key
-   readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it and list
-   the lab routers under `devices`.
+   readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it.
 2. **Router login.** Give the routers a login for that key. Holddown denies `system login`
-   changes on production routers, so this is done by hand.
+   changes, so this is done by hand.
 3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
    proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
 

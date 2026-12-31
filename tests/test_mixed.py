@@ -17,9 +17,9 @@ upstream:
   command: uvx
   args: [multivendor-netconf-mcp, -f, devices.json]
 devices:
-  xe1: {platform: iosxe, env: production}
+  xe1: {platform: iosxe}
   vsrx1: {platform: junos}
-  eos9: {platform: eos, env: lab}
+  eos9: {platform: eos}
 tools:
   hidden: []
   read: [get_router_list, get_config]
@@ -32,7 +32,7 @@ commands:
     junos: {allow_prefixes: [show, ping]}
 topology:
   file: topology.yaml
-production:
+commits:
   deny_findings: [lockout]
   allow_findings: [description]
 """
@@ -63,8 +63,6 @@ def test_each_router_has_the_adapter_of_its_platform(tmp_path):
     # The same text is a different change on each: every classifier reads its own paths.
     assert xe.findings(JUNOS_DIFF) == ("other",)
     assert junos.findings(JUNOS_DIFF) == ("lockout.access",)
-    assert policy.label("xe1") == policy.label("vsrx1") == "production"
-    assert policy.label("eos9") == "lab"
     assert policy.scope == "netconf_mcp"
     with pytest.raises(AttributeError):
         policy.adapter      # noqa: B018  there is no one adapter to ask for
@@ -85,10 +83,10 @@ def test_a_policy_with_an_adapter_reads_as_before():
 
 
 @pytest.mark.parametrize("old,new,said", [
-    ("xe1: {platform: iosxe, env: production}", "xe1: {platform: ios}", "no platform 'ios'"),
-    ("xe1: {platform: iosxe, env: production}", "xe1: production", "xe1 has no platform"),
-    ("xe1: {platform: iosxe, env: production}", "xe1: {env: lab}", "xe1 has no platform"),
-    ("xe1: {platform: iosxe, env: production}", "xe1: {platform: iosxe, lab: true}",
+    ("xe1: {platform: iosxe}", "xe1: {platform: ios}", "no platform 'ios'"),
+    ("xe1: {platform: iosxe}", "xe1: production", "xe1 has no platform"),
+    ("xe1: {platform: iosxe}", "xe1: {env: lab}", "xe1 has no platform"),
+    ("xe1: {platform: iosxe}", "xe1: {platform: iosxe, lab: true}",
      "xe1 has lab"),
     ("server: netconf_mcp", "server: netconf_mcp\n  adapter: eos", "both `server` and"),
     ("server: netconf_mcp", "server: netconf", "unknown server 'netconf'"),
@@ -102,7 +100,7 @@ def test_a_policy_that_does_not_say_what_a_router_is_does_not_load(tmp_path, old
 
 def test_an_adapter_policy_can_give_one_router_another_platform(tmp_path):
     policy = load(tmp_path, POLICY.replace("server: netconf_mcp", "adapter: iosxe").replace(
-        "xe1: {platform: iosxe, env: production}", "xe1: production\n  xe2: lab"))
+        "xe1: {platform: iosxe}", "xe1: production\n  xe2: lab"))
     assert policy.adapter_for("xe1") is policy.adapter_for("xe2") is policy.adapter
     assert policy.adapter_for("anything").platform.name == "iosxe"
     assert policy.adapter_for("vsrx1").platform.name == "junos"

@@ -62,14 +62,14 @@ How it is worked out:
    change set is compared for every member before its first commit, since a member's
    commit may take down what the next one sees. The audit log keeps `state-read` and
    `state-compared`.
-6. **So is the diff.** Just before the commit Holddown also dry-runs the change again, on a
-   production router. When the router's diff is no longer the one that was judged (another
+6. **So is the diff.** Just before the commit Holddown also dry-runs the change again.
+   When the router's diff is no longer the one that was judged (another
    change was committed since, perhaps one approved a minute earlier from the same Slack
    channel, or somebody configured the router), the approval was for another change: the
    commit is refused (`config-changed`), nothing is sent, and the change has to be dry-run
    again, which asks the approver again. A change the router already holds is refused the
    same way. A change set is dry-run again for every member before its first commit. It
-   costs one more dry run per commit; `production: recheck_diff: false` turns it off. The
+   costs one more dry run per commit; `commits: recheck_diff: false` turns it off. The
    audit log keeps `diff-rechecked`.
 
 The analysis is computed once, in the proxy, from the diff before secrets are taken out,
@@ -79,7 +79,7 @@ configuration, never values.
 
 The topology is a file the policy has to name (a relative path is read next to the policy);
 a policy without one does not load, because without it a change to a session or a link
-could not be judged. `holddown init` writes one with your lab routers and no links:
+could not be judged. `holddown init` writes one with no routers and no links yet:
 
     topology:
       file: topology.yaml
@@ -246,7 +246,7 @@ many routers and links each read found.
 
 ## Policy rules on the analysis
 
-The analysis can decide what a production change meets, as findings of its own:
+The analysis can decide what a change meets, as findings of its own:
 
 - **`no_redundant_path`**: the verdict is "Service impacting: no redundant path".
 - **`impact_unknown`**: the verdict is "Impact not determined".
@@ -254,9 +254,9 @@ The analysis can decide what a production change meets, as findings of its own:
   be told, names routers, circuits or addresses of which the agent's `affected` mentions
   none. An agent is shown the analysis in the answer to its dry run, so it can name them.
 
-Each can be given one action under `production`:
+Each can be given one action under `commits`:
 
-    production:
+    commits:
       impact:
         no_redundant_path: four_eyes
         impact_unknown: approve
