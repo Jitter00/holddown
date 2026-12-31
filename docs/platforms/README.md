@@ -131,7 +131,7 @@ each router its platform:
     upstream:
       server: netconf_mcp
       command: uvx
-      args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, devices.json]
+      args: [--from, "multivendor-netconf-mcp==0.8.0", multivendor-netconf-mcp, -f, devices.json]
     devices:
       edge1: {platform: iosxe}
       edge2: {platform: junos}
@@ -173,7 +173,7 @@ router its platform. One proxy then guards the network, and the agent has one se
     upstreams:
       netconf_mcp:
         command: uvx
-        args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/networks/lab/devices.json]
+        args: [--from, "multivendor-netconf-mcp==0.8.0", multivendor-netconf-mcp, -f, ~/.config/holddown/networks/lab/devices.json]
       holddown_ios_mcp:
         command: holddown-ios-mcp
         args: [-f, ~/.config/holddown/networks/lab/devices.json]

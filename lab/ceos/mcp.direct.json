@@ -2,7 +2,7 @@
   "mcpServers": {
     "eos": {
       "command": "uvx",
-      "args": ["--from", "multivendor-netconf-mcp==0.7.0",
+      "args": ["--from", "multivendor-netconf-mcp==0.8.0",
                "multivendor-netconf-mcp", "-f", "lab/ceos/devices.json"]
     }
   }

@@ -41,11 +41,11 @@ You need Docker, containerlab, [uv](https://docs.astral.sh/uv/) and Holddown its
 3. Let the server read each switch's YANG modules once, for the list keys in its change
    lists:
 
-       uvx --from "multivendor-netconf-mcp==0.7.0" \
+       uvx --from "multivendor-netconf-mcp==0.8.0" \
            multivendor-netconf-mcp -f lab/ceos/devices.json --models eos1
-       uvx --from "multivendor-netconf-mcp==0.7.0" \
+       uvx --from "multivendor-netconf-mcp==0.8.0" \
            multivendor-netconf-mcp -f lab/ceos/devices.json --models eos2
-       uvx --from "multivendor-netconf-mcp==0.7.0" \
+       uvx --from "multivendor-netconf-mcp==0.8.0" \
            multivendor-netconf-mcp -f lab/ceos/devices.json --models eos3
 
 4. Start your agent with the lab's MCP configuration:
