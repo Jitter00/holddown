@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.60.0](https://github.com/Jitter00/holddown/compare/v0.59.0...v0.60.0) (2026-12-31)
+
+
+### Features
+
+* a folder per network, with records of its own ([#155](https://github.com/Jitter00/holddown/issues/155)) ([4b60326](https://github.com/Jitter00/holddown/commit/4b603264fbf67e34b19538d6f2fb209722e240a8))
+
 ## [0.59.0](https://github.com/Jitter00/holddown/compare/v0.58.0...v0.59.0) (2026-12-30)
 
 
