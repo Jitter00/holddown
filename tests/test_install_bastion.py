@@ -12,6 +12,21 @@ def test_init_knows_a_bastion_by_the_folder_this_writes_policies_to():
     assert f"export HOLDDOWN_POLICY={pol.BASTION}/policy.yaml " in SCRIPT
 
 
+def test_a_proxy_finds_the_servers_this_installs():
+    """`holddown init` names a network's servers without a folder. The installer puts them
+    in the program's own, with the NETCONF server in the version Holddown names, and every
+    command it writes looks there first."""
+    from holddown.adapters import iosxe
+    assert '"$REPO[slack,ios,nxos]"' in SCRIPT
+    assert "print(iosxe.NETCONF_MCP)" in SCRIPT and iosxe.NETCONF_MCP.count("==") == 1
+    programs = re.findall(r"cat > \S+ <<'?EOF'?\n#!/bin/sh\n(.*?)^EOF$", SCRIPT, re.S | re.M)
+    assert len(programs) == 3
+    for text in programs:
+        before, _, _ = text.partition("/opt/holddown/venv/bin/holddown ")
+        path = r"^PATH=/opt/holddown/venv/bin:\\?\$PATH\nexport PATH$"
+        assert re.search(path, before, re.M), text
+
+
 def test_the_sweep_it_writes_takes_every_policy_and_nothing_else(tmp_path):
     """It is a program of its own: nothing of the installer's is defined there."""
     sweep = re.search(r"cat > /usr/local/bin/holddown-sweep-all <<'EOF'\n(.*?)^EOF$", SCRIPT,

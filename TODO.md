@@ -262,6 +262,36 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] Finish the direct (no Holddown) comparison: prompt 5 and `clear bgp` were never run
       direct.
 
+A first network on a bastion, with an agent on another machine, was set up by hand on
+2026-12-31. It took about fifteen steps, and each of these stopped it once:
+
+- [ ] `holddown check --network NAME`: is this network ready? As the proxy's user it starts
+      the servers, reads the inventory and tries each router, and prints one line per
+      problem with the command that fixes it (a server that does not start, a token that
+      is not there, an address nothing answers at, a host key that is not known, a router
+      with no login, no agent key). Also for a network on one's own machine. Open: whether
+      it logs in to every router by default, which is slow on a large network.
+- [ ] `init` on a bastion writes the inventory's address and token, which it was just
+      given, into the network's `inventory.env` and names it as `env_file`. Today that is
+      two steps by hand, and until then the proxy reads nothing from the source.
+- [ ] `init` on a bastion makes the network's proxy command, `holddown-NAME`, itself. Today
+      the installer has to be run again for it.
+- [ ] Logins for every router of a network in one go: `init --username NAME --key-file
+      PATH`. `key_file` is in multivendor-netconf-mcp's README only, and a key that is not
+      in the usual place is not offered.
+- [ ] A command that reads each router's host key, shows the fingerprints and records them
+      for the proxy's user after a `yes`. Today each is added by hand with `ssh-keyscan`.
+- [ ] `deploy/setup-agent.sh` tries the connection and says when the key has not been
+      added on the bastion yet: the MCP client shows only "Connection closed". It prints
+      the `add-agent.sh` line last and by itself, and keeps it in a file.
+- [ ] The installer says "Slack: not started" as a failure on every run where the token
+      files are empty and nobody asked for Slack. Say it once, as a note.
+- [ ] One page that walks through a first network on a bastion in order, from `init` to an
+      agent's first read.
+- [ ] Not run on a bastion: `init` there naming the NETCONF server without `uvx`. The
+      installer with the servers it installs and the search path of its commands was run
+      on one on 2026-12-31, with a policy that names the three servers without a folder.
+
 ## Approvals
 
 - [ ] Test signing through a forwarded ssh-agent; only key files have been used.
@@ -298,9 +328,6 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       next to the server's comparison.
 - [ ] After a timer on IOS XE, have Holddown compare the running configuration with the one
       before the change and say so when they differ.
-- [ ] Upgrade the bastion's multivendor-netconf-mcp to the pinned version: up to 0.5.1 it
-      can delete working BGP configuration when it takes a change back on IOS XE (`docs/platforms/iosxe.md`,
-      Limits).
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
 - [ ] Several upstreams behind one proxy (`upstreams`): on 2026-12-31 change sets over a
       Catalyst 8000V (NETCONF) and an IOL router (command line) were confirmed, and one was

@@ -150,6 +150,10 @@ def test_on_a_bastion_it_names_the_installer_and_the_agents_machine(source, caps
         assert part in shown, part
     # Nothing in it is for an MCP client on this machine.
     assert "claude mcp add" not in shown and "start your MCP client" not in shown
+    # A bastion has no `uvx`: the NETCONF server is the one the installer put there.
+    written = (source.folder / "policy.yaml").read_text()
+    assert "uvx" not in written
+    assert "    command: multivendor-netconf-mcp\n    args: [-f, " in written
     assert "t0k3n" not in shown
     # A second run that changes nothing ends as it does anywhere else.
     init()

@@ -250,3 +250,16 @@ def test_init_under_the_home_folder_names_it_with_a_tilde(base, monkeypatch):
     assert pol.load().upstream["args"][-1] == "~/devices.json"
     # The proxy of the policy starts and says which it is.
     assert asyncio.run(proxy.sweep()) == ({}, 0)
+
+
+def test_a_server_is_not_started_in_a_folder_the_proxy_cannot_read(tmp_path, monkeypatch):
+    """A proxy started with `sudo -u holddown` from somebody's home is in a folder its user
+    may not look into, and a server that looks for a settings file there stops."""
+    up = {"command": "~/bin/server", "args": ["-f", "~/devices.json"]}
+    monkeypatch.chdir(tmp_path)
+    assert proxy.upstream_command(up).cwd is None
+    monkeypatch.setattr(proxy.os, "access", lambda path, mode: False)
+    monkeypatch.setattr(proxy.Path, "home", lambda: tmp_path / "home")
+    assert proxy.upstream_command(up).cwd == str(tmp_path / "home")
+    # The policy's own folder for a server is used as it is.
+    assert proxy.upstream_command({**up, "cwd": "/srv/server"}).cwd == "/srv/server"
