@@ -151,11 +151,12 @@ names, and exits with an error when a change was not rolled back, so that
 
    `add-agent.sh -l` lists the keys and what each may start; `-r LABEL` removes one.
 
-   A proxy guards one server. For a second one (another vendor), write its policy as
-   `/etc/holddown/<name>.yaml` and run the installer again: it adds the command
-   `holddown-<name>`. Tie a second agent key to `holddown-<name> proxy` and give the MCP
+   Routers of another vendor go in the same policy, also where they need a second MCP server
+   ([Routers behind more than one server](platforms/README.md#routers-behind-more-than-one-server)).
+   For a separate policy, write it as `/etc/holddown/<name>.yaml` and run the installer again:
+   it adds the command `holddown-<name>`. Tie a second agent key to `holddown-<name> proxy` and give the MCP
    client a second entry that uses that key. Signers and state are shared, so approvers use
-   plain `holddown pending` and `holddown approve` for every server.
+   plain `holddown pending` and `holddown approve` for every policy.
 4. **Approvers.** Add each approver's own bastion account to `holddown-approvers`
    (`usermod -aG holddown-approvers alice`) and register their signing key
    (`sudo holddown allow-signer alice /path/to/holddown_approver.pub`). They then run

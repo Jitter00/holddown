@@ -61,11 +61,11 @@ if [ ! -e /etc/holddown/policy.yaml ]; then
 fi
 [ -e /etc/holddown/allowed_signers ] || install -m 644 /dev/null /etc/holddown/allowed_signers
 
-# A proxy guards one upstream server. Each further policy, /etc/holddown/NAME.yaml, gets its
+# A proxy guards the servers of one policy. Each further policy, /etc/holddown/NAME.yaml, gets its
 # own command, holddown-NAME, for an agent key to be tied to. Signers and state are shared, so
 # approvers see every request with plain `holddown pending`.
-# A policy is a file with an `upstream:` section; topology.yaml and the like are not.
-is_policy() { grep -qs '^upstream:' "$1"; }
+# A policy is a file with an `upstream:` or `upstreams:` section; topology.yaml and the like are not.
+is_policy() { grep -qs '^upstreams\{0,1\}:' "$1"; }
 # The proxies besides the first policy's, one a line: the NAME of its command, and its policy.
 proxies() {
     for file in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
@@ -166,7 +166,7 @@ cat > /usr/local/bin/holddown-sweep-all <<'EOF'
 umask 007
 status=0
 for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
-    grep -qs '^upstream:' "$policy" || continue     # topology.yaml and the like
+    grep -qs '^upstreams\{0,1\}:' "$policy" || continue     # topology.yaml and the like
     HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
         /opt/holddown/venv/bin/holddown sweep || status=1
 done

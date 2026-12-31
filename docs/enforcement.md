@@ -202,8 +202,8 @@ its own to the upstream's:
    `confirm_commit` for one member alone is refused.
 
 A set that is not confirmed is taken back by the routers themselves, each when its own
-timer runs out. The routers of a set can be of different kinds, where one server has them
-(see below): each member is read as its own platform reads a diff. Hide any of the three tools by
+timer runs out. The routers of a set can be of different kinds, and behind
+different servers of one policy: each member is read as its own platform reads a diff. Hide any of the three tools by
 listing it under `tools: hidden`.
 
 ## What a change is held to: standing checks and change files

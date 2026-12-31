@@ -302,9 +302,12 @@ What a router did is still mostly what the upstream MCP server says it did. The 
       can delete working BGP configuration when it takes a change back on IOS XE (`docs/platforms/iosxe.md`,
       Limits).
 - [ ] On IOS XE, see what a command-line change made during a confirmed commit's timer does.
-- [ ] Several upstreams behind one proxy; today a proxy guards one server. Routers of
-      several platforms behind one server share a proxy (`upstream.server`); two servers
-      still means two proxies.
+- [ ] Several upstreams behind one proxy (`upstreams`): on 2026-12-31 change sets over a
+      Catalyst 8000V (NETCONF) and an IOL router (command line) were confirmed, and one was
+      left and rolled back on both. Not run there: an approval, and a set over more than
+      two servers.
+- [ ] Start a server that stopped again during a session; its routers are out until the
+      agent's session is started again.
 - [ ] A policy with a platform per router was run on 2026-12-06 against a vSRX (Junos 20.4)
       and a Catalyst 8000V (IOS XE 17.13) behind one multivendor-netconf-mcp, with an eBGP
       session between the two. Not run there: an approval, IOS XR and EOS in the same

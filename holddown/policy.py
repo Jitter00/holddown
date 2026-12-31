@@ -52,7 +52,7 @@ MAIN = "policy"                   # the policy of a folder with one: policy.yaml
 
 @dataclass
 class Policy:
-    upstream: dict
+    upstream: dict                # how to start the one server; empty with `upstreams`
     server: adapters.Server
     hidden: set
     read: set
@@ -105,6 +105,7 @@ class Policy:
     # with `upstream.adapter`. None in a policy with `upstream.server`.
     default: adapters.Adapter | None = None
     platforms: dict = field(default_factory=dict)      # router -> its adapter, from `devices`
+    upstreams: dict = field(default_factory=dict)      # server -> how to start it
     routers: tuple = ()           # every router that `devices` names
     # The routers an older policy labels lab. They have the rules of every router now, and
     # the proxy says so when it starts.
@@ -163,7 +164,13 @@ class Policy:
 
     def adapters(self):
         """Every adapter this policy can give a router, by platform name."""
-        found = {a.platform.name: a for a in self.platforms.values()}
+        found = {}
+        for a in self.platforms.values():
+            # Two servers can each have a platform of one name, with other rules.
+            name = a.platform.name
+            if name in found and found[name] is not a:
+                name = f"{name}, {a.server.name}"
+            found[name] = a
         if self.default is not None:
             found.setdefault(self.default.platform.name, self.default)
         return found
@@ -182,6 +189,8 @@ class Policy:
         """What keeps this policy's records on disk apart from another's. Policies for one
         server with a platform per router share theirs. Those of another network never do:
         its `edge1` is another router."""
+        # With `upstreams` it is the network's, whatever its servers: two of them can never
+        # hold a change on one router without knowing of each other.
         kind = self.default.name if self.default else self.server.name
         return f"{self.network}.{kind}" if self.network else kind
 
@@ -653,6 +662,60 @@ def _devices(listed, server, default):
     return platforms, lab
 
 
+def _upstreams(raw):
+    """The servers of a policy's `upstreams` section."""
+    said = raw["upstreams"]
+    if "upstream" in raw:
+        raise SystemExit("holddown: the policy has both `upstream` and `upstreams`. Keep "
+                         "`upstreams`, with an entry for each server.")
+    if not isinstance(said, dict) or not said or not all(
+            isinstance(one, dict) and one.get("command") for one in said.values()):
+        raise SystemExit("holddown: upstreams: an entry for each server, by its name, with "
+                         "its `command` and `args`")
+    servers = [adapters.server(str(name)) for name in said]
+    reads = [server.name for server in servers if server.read_only]
+    if reads:
+        raise SystemExit(f"holddown: upstreams: {reads[0]} is read-only through Holddown and "
+                         f"cannot be combined with other servers. Give it a policy of its "
+                         f"own, with `upstream`.")
+    tools = raw.get("tools") or {}
+    if set(tools) - {"hidden"}:
+        raise SystemExit(f"holddown: tools: with `upstreams` the tools are Holddown's own, and "
+                         f"only `hidden` can be given, not "
+                         f"{', '.join(sorted(set(tools) - {'hidden'}))}.")
+    return servers
+
+
+def _platforms(listed, servers):
+    """{router: adapter} from the `devices` section of a policy with `upstreams`. An entry is
+    the router's platform, which decides its server; `{platform: ..., server: ...}` where two
+    of the servers have that platform."""
+    made, found = adapters.behind(servers), {}
+    every = sorted({name for server in servers for name in server.platforms})
+    for router, entry in listed.items():
+        where = f"holddown: devices: {router}"
+        said = entry if isinstance(entry, dict) else {"platform": entry}
+        extra = sorted(set(said) - {"platform", "server", "env"})
+        if extra:
+            raise SystemExit(f"{where} has {', '.join(extra)}; an entry takes `platform` and "
+                             f"`server`.")
+        platform, named = str(said.get("platform") or ""), said.get("server")
+        if named is not None and named not in made:
+            raise SystemExit(f"{where}: `upstreams` has no server '{named}' (it has: "
+                             f"{', '.join(made)}).")
+        having = [name for name in made if platform in made[name]
+                  and named in (None, name)]
+        if not having:
+            raise SystemExit(f"{where}: no server of this policy has a platform "
+                             f"'{platform}' (platforms: {', '.join(every)}).")
+        if len(having) > 1:
+            raise SystemExit(f"{where}: {' and '.join(having)} both have the platform "
+                             f"'{platform}'. Say which one the router is behind: "
+                             f"`{router}: {{platform: {platform}, server: {having[0]}}}`.")
+        found[str(router)] = made[having[0]][platform]
+    return found
+
+
 def _commits(raw):
     """The `commits` section, which an older policy calls `production`."""
     if "commits" in raw and "production" in raw:
@@ -966,8 +1029,15 @@ def load(path=None):
     if network and path.stem != MAIN:
         raise SystemExit(f"holddown: {path}: a network has one policy, policy.yaml")
     raw = yaml.safe_load(path.read_text())
-    server, default = _upstream(raw["upstream"])
-    platforms, lab = _devices(raw.get("devices") or {}, server, default)
+    if "upstreams" in raw:
+        servers, default, lab = _upstreams(raw), None, []
+        server = adapters.together(servers)
+        platforms = _platforms(raw.get("devices") or {}, servers)
+        hidden = (raw.get("tools") or {}).get("hidden") or []
+        raw["tools"] = {**server.tools, "hidden": [*server.tools["hidden"], *hidden]}
+    else:
+        server, default = _upstream(raw["upstream"])
+        platforms, lab = _devices(raw.get("devices") or {}, server, default)
     commands = raw.get("commands") or {}
     own = {_platform(server, str(name), "commands: platforms").name:
            tuple(p.lower() for p in (said or {}).get("allow_prefixes") or [])
@@ -1011,7 +1081,8 @@ def load(path=None):
         raise SystemExit("holddown: checks: seconds is a whole number of seconds")
     listed = _tools(tools, server)
     policy = Policy(
-        upstream=raw["upstream"],
+        upstream=raw.get("upstream") or {},
+        upstreams=raw.get("upstreams") or {},
         server=server,
         hidden=set(tools.get("hidden") or []),
         read=set(tools.get("read") or []),

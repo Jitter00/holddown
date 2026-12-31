@@ -1,4 +1,5 @@
-"""Holddown MCP proxy: sits between an agent and one upstream MCP server.
+"""Holddown MCP proxy: sits between an agent and an upstream MCP server, or several
+(holddown/upstreams.py).
 
     agent --stdio--> holddown.proxy --stdio--> upstream (for example junos-mcp-server)
 
@@ -38,6 +39,7 @@ from . import journal as jn
 from . import policy as pol
 from . import record as rec
 from . import state as st
+from . import upstreams as ups
 from . import writes as wr
 
 WAIT_STEP = 1       # seconds between two looks at a request that is waited for
@@ -1549,6 +1551,10 @@ def build(upstream, policy, session, source=None):
                 f"{name} does not declare the argument(s) {', '.join(extra)}, so Holddown "
                 f"will not forward them. Declared arguments: {declared}.",
                 verdict.change_hash)
+        if verdict.decision != "deny" and policy.upstreams:
+            problem = upstream.problem(name, args)
+            if problem:
+                verdict = pol.Verdict("deny", *problem, verdict.change_hash)
         if verdict.decision == "ask":
             verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
                                      policy, s.timer_seconds * int(args.get(s.timer) or 0))
@@ -1561,7 +1567,9 @@ def build(upstream, policy, session, source=None):
         if verdict.decision != "allow":
             raise Refused(f"Holddown refused this call ({verdict.rule}). {verdict.reason}")
         if name not in (policy.commit, policy.confirm):
-            return await sent(name, args, verdict, s)
+            # A reply of one router is read as its own server writes it.
+            one = policy.adapter_for(args.get(s.router)) if policy.upstreams else None
+            return await sent(name, args, verdict, one or s)
         # A commit or a confirm that was allowed is for a router whose platform is known.
         a = policy.adapter_for(args.get(s.router, ""))
         if name == policy.confirm:
@@ -1747,7 +1755,9 @@ def build(upstream, policy, session, source=None):
         try:
             if not schemas:
                 await upstream_tools()
-            tool = policy.rollback if a.rollback_ok and policy.rollback in schemas else ""
+            has = policy.rollback in schemas and (
+                not policy.upstreams or upstream.offered(policy.rollback, router))
+            tool = policy.rollback if a.rollback_ok and has else ""
             if not tool:
                 note = "its server has no tool that rolls a change back before its timer"
             else:
@@ -2940,16 +2950,30 @@ def build(upstream, policy, session, source=None):
     return server
 
 
-def upstream_command(policy):
-    """How to start the policy's upstream server, and the function that expands ~ in its
-    paths."""
-    up = policy.upstream
-    expand = lambda value: str(Path(value).expanduser()) if value.startswith("~") else value  # noqa: E731
-    params = StdioServerParameters(
+def expand(value):
+    return str(Path(value).expanduser()) if value.startswith("~") else value
+
+
+def upstream_command(up):
+    """How to start an upstream server, with ~ in its paths expanded."""
+    return StdioServerParameters(
         command=expand(up["command"]), args=[expand(a) for a in up.get("args", [])],
         cwd=expand(up["cwd"]) if up.get("cwd") else None,
         env={**os.environ, **{k: str(v) for k, v in (up.get("env") or {}).items()}})
-    return params, expand
+
+
+async def start_upstream(policy, stack, errlog, routers=None):
+    """Start what the policy names behind the proxy: its one server, or its several as one
+    (holddown/upstreams.py). With `routers`, only the servers of those."""
+    if policy.upstreams:
+        only = None if routers is None else {
+            policy.adapter_for(router).server.name for router in routers}
+        return await ups.start(policy, stack, errlog, upstream_command, only)
+    streams = await stack.enter_async_context(
+        stdio_client(upstream_command(policy.upstream), errlog=errlog))
+    upstream = await stack.enter_async_context(ClientSession(*streams))
+    await upstream.initialize()
+    return upstream
 
 
 def in_context(policy):
@@ -2970,15 +2994,13 @@ async def sweep():
     st.scrubber = policy.redact
     session = st.Session(pending=st.DiskPending(policy.scope))
     keep_journal(policy, session)
-    if not session.due(policy.grace):
+    due = session.due(policy.grace)
+    if not due:
         await tell_people(policy, session)  # and what is due in the source of truth
         return {}, len(session.pending)     # the usual case: the upstream is not started
-    params, _ = upstream_command(policy)
     async with contextlib.AsyncExitStack() as stack:
         errlog = stack.enter_context(open(st.state_dir() / "upstream.log", "a"))
-        read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
-        upstream = await stack.enter_async_context(ClientSession(read, write))
-        await upstream.initialize()
+        upstream = await start_upstream(policy, stack, errlog, due)
         states = await look_after_timers(upstream, policy, session)
     return states, len(session.pending)
 
@@ -3000,12 +3022,9 @@ async def run(user=""):
                          "--user NAME")
     if user:
         st.context["user"] = user
-    params, expand = upstream_command(policy)
     async with contextlib.AsyncExitStack() as stack:
         errlog = stack.enter_context(open(st.state_dir() / "upstream.log", "a"))
-        read, write = await stack.enter_async_context(stdio_client(params, errlog=errlog))
-        upstream = await stack.enter_async_context(ClientSession(read, write))
-        await upstream.initialize()
+        upstream = await start_upstream(policy, stack, errlog)
         source = None
         if policy.inventory is not None and policy.inventory.direct:
             await refresh_inventory(policy, None)
@@ -3038,7 +3057,11 @@ async def run(user=""):
             requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl),
             sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
-        st.audit("proxy-started", upstream=params.command)
+        st.audit("proxy-started", upstream=", ".join(policy.upstreams)
+                 or expand(policy.upstream["command"]))
+        for name, why in (upstream.down if policy.upstreams else {}).items():
+            print(f"holddown: {name} is not running, so its routers are out: {why}",
+                  file=sys.stderr)
         if policy.was_lab:
             note = ("the policy labels these routers other than production, which means nothing "
                     "any more: every router has the same rules")

@@ -636,6 +636,8 @@ SERVER = Server(
     diff_of=diff_of,
     committed_diff=committed_diff,
     no_change=("No configuration changes detected",),
+    common={"get_config": "get_junos_config", "execute_command": "execute_junos_command",
+            "execute_command_batch": "execute_junos_command_batch"},
     # junos-mcp-server runs a command through PyEZ's cli(), a NETCONF call. The router
     # honours `display` and `compare` there and drops every other pipe stage, with what
     # follows it, without a word: `show bgp summary | match Establ` returned all of it on
