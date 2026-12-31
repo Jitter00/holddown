@@ -4,7 +4,9 @@ each router, and the policy and device list that follow from them.
 It does not guess. The platform decides which classifier reads a router's diff, so a device
 whose platform is not known for certain is left out, with the reason, and a person says what
 it is (`--platform`). The platforms found are written into the policy, where a person can
-read them; the proxy does not take them from the inventory by itself.
+read them; the proxy does not take them from the inventory by itself. It reads them there
+again with platform_of(), and changes no router whose platform there is another by then
+(policy.platform_mismatch).
 
 Nothing here writes a file or talks to a router: see cli.cmd_init.
 """

@@ -156,7 +156,9 @@ each router its platform:
   is refused (`unknown-platform`). Holddown does not guess: the wrong platform would read a
   diff with the wrong classifier. Reads are still forwarded.
 - **The platform comes from the policy file**, also where an inventory gives the
-  management interfaces.
+  management interfaces. Where the inventory names another platform for a router, its
+  changes are refused until the two agree (`platform-mismatch`,
+  [When the source names another platform](../inventory.md#when-the-source-names-another-platform)).
 - **Policies of this kind for one server share their records** of unconfirmed commits, dry
   runs and approval requests. A policy with `upstream.adapter` keeps its own, as before.
 - A policy with `upstream.adapter` can also give single routers another of the server's

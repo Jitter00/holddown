@@ -342,6 +342,16 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
 - [ ] `holddown init --network` with an inventory was tested on made-up replies only. Run it
       against NetBox and Nautobot, and with the bastion installer.
+- [ ] `platform-mismatch` (a router that the source gives another platform than the policy
+      is not changed) was written on 2026-12-31. The platforms were read from NetBox that
+      day, for the 18 routers of a network, and all agreed with the policy. Not run: a
+      refusal through the proxy with a record that differs, Nautobot, and a token that may
+      not view platforms.
+- [ ] Ask the router what it is, and hold its platform to that. `platform-mismatch` compares
+      the source with the policy, and a record that was wrong when `init` read it is in
+      both (IOS XE recorded as `cisco_ios`). It needs every MCP server to say what the router
+      reports: its NETCONF capabilities, or `show version`. With it, decide whether `devices`
+      in the policy still has to hold the platform, or only which routers an agent reaches.
 
 ### Writing to NetBox and Nautobot
 
@@ -368,6 +378,24 @@ Decided on 2026-12-30:
 
 - [ ] The six demo prompts scripted, so the lab can show the difference without an agent.
 - [ ] Setup notes for agents and harnesses other than Claude Code.
+- [ ] `holddown init --network NAME --register CLIENT`: register the proxy with the agent's
+      MCP client, in place of the line `init` prints for a person to run. Only where the
+      agent is on the same machine as Holddown: on a bastion the agent's machine registers
+      the proxy (`deploy/setup-agent.sh`), and `init` runs there as root.
+  - `--register claude`: `claude mcp add --scope user NAME -- holddown proxy --network
+    NAME`. Written on 2026-12-31 and taken out again, tested with a stand-in for `claude`
+    only. It stopped before anything was written when run as root or with no `claude`
+    command, registered only once no router was waiting for a login, left a server of that
+    name alone, and did not pass the inventory's token to the client.
+  - `--register netclaw`: an entry under `mcp` → `servers` in `~/.openclaw/openclaw.json`
+    with the full path of `holddown`, the inventory's address and token where the gateway
+    reads them, and a gateway restart. NetClaw's own entries that reach the routers
+    (`junos-mcp`, pyATS, `multivendor-cli`, gNMI) have to go or be replaced, and its Junos
+    skill names junos-mcp-server's tools, which a network uses only with `--adapter junos`.
+    NetClaw's `scripts/holddown-enable.sh` does this for one server: a `--network` option
+    there may be the better place.
+  - Other clients: one writer for each, since each keeps its MCP servers in a file of its
+    own.
 - [ ] A recorded demo of remediation: packet loss on a link fires an alert, an agent
       proposes taking the link out of service, Holddown checks the evidence and asks for
       approval in Slack, and traffic moves to the other path (`lab/srlinux-remediation/`).

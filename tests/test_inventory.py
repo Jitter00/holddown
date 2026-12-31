@@ -67,6 +67,32 @@ def test_netbox_facts():
     assert inventory.mgmt("xe3") is None and inventory.mgmt("unknown") is None
 
 
+def test_netbox_says_what_platform_a_device_is():
+    def of(name, slug=None, vendor=None):
+        return {"name": name, "platform": slug and {"slug": slug, "name": f"x {slug}"},
+                "device_type": vendor and {"manufacturer": {"name": vendor}}}
+    devices = [of("xe1", "cisco_xe"), of("vsrx1", vendor="Juniper"), of("cat1", "cat9k"),
+               of("old1", vendor="Cisco"), device("bare"),
+               # Devices of one name say something only when they say the same.
+               of("twin", "ios"), of("twin", "nxos"), of("pair", "eos"), of("pair", "arista_eos")]
+    _, inventory = fetch(netbox(devices, PORTS))
+    assert inventory.facts["xe1"] == inv.Facts(("GigabitEthernet3",), "iosxe",
+                                               "platform cisco_xe")
+    assert inventory.platform("vsrx1") == ("junos", "vendor Juniper")
+    assert inventory.platform("pair") == ("eos", "platform eos")
+    for name in ("cat1", "old1", "bare", "twin", "not there"):
+        assert inventory.platform(name) is None, name
+    # With the policy's own words for a platform, as `holddown init --platform` leaves them.
+    _, inventory = fetch(netbox(devices, PORTS), {"platforms": {"cat9k": "iosxe"}})
+    assert inventory.platform("cat1") == ("iosxe", "platform cat9k, as given")
+
+
+@pytest.mark.parametrize("words", [["cat9k=iosxe"], {"cat9k": "catos"}, "iosxe"])
+def test_platforms_that_cannot_be_read_stop_the_policy_from_loading(words):
+    with pytest.raises(SystemExit, match="platform"):
+        inv.load({"source": "netbox", "platforms": words})
+
+
 def test_netbox_pages_are_followed():
     calls = []
     many = [device(f"r{n}") for n in range(250)]
@@ -204,10 +230,11 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
 def nautobot_reply(body):
     """What Nautobot's GraphQL API returns for the device query, a page at a time."""
     rows = [
-        {"name": "xr1",
+        {"name": "xr1", "platform": {"name": "IOS XR", "network_driver": "cisco_xr"},
          "interfaces": [{"name": "MgmtEth0/RP0/CPU0/0", "mgmt_only": True},
                         {"name": "GigabitEthernet0/0/0/0", "mgmt_only": False}]},
-        {"name": "xr2", "interfaces": []},
+        {"name": "xr2", "interfaces": [], "platform": None,
+         "device_type": {"manufacturer": {"name": "Juniper Networks"}}},
         {"name": "xr3", "interfaces": []},
     ]
     offset, limit = body["variables"]["offset"], body["variables"]["limit"]
@@ -228,8 +255,10 @@ def test_nautobot_facts(monkeypatch, tmp_path):
     inventory = inv.load({"source": "nautobot", "env_file": str(settings)})
     assert inventory.direct
     assert asyncio.run(inventory.refresh(None)) and seen == [("http://sot:8080", "abc", False)]
-    assert inventory.facts["xr1"] == inv.Facts(("MgmtEth0/RP0/CPU0/0",))
-    assert inventory.facts["xr2"] == inventory.facts["xr3"] == inv.Facts()
+    assert inventory.facts["xr1"] == inv.Facts(("MgmtEth0/RP0/CPU0/0",), "iosxr",
+                                               "platform IOS XR")
+    assert inventory.platform("xr2") == ("junos", "vendor Juniper Networks")
+    assert inventory.facts["xr3"] == inv.Facts()
 
     monkeypatch.setattr(nautobot, "PAGE", 2)
     assert asyncio.run(inventory.refresh(None)) and len(inventory.facts) == 3

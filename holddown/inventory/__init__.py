@@ -6,6 +6,11 @@ Holddown asks the source of truth: NetBox through its REST API, or through its M
 policy names a `command` to start it next to the upstream, and Nautobot through its
 GraphQL API.
 
+It also reads what the source says each router's platform is. The policy says which rules
+read a router's changes, and stays the one that does: where the source names another
+platform, the router is not changed until a person has made the two agree
+(policy.platform_mismatch).
+
     inventory:
       source: netbox               # NETBOX_URL and NETBOX_TOKEN come from the environment
       env_file: /path/to/file      # optional: KEY=VALUE lines that hold them instead
@@ -39,6 +44,10 @@ MAX_OBJECTS = 20000
 @dataclass(frozen=True)
 class Facts:
     mgmt: tuple = ()              # names of the management interfaces
+    # The router's platform as the source gives it, in Holddown's name for it, and what in
+    # the source says so. Empty where it gives none that Holddown knows for certain.
+    platform: str = ""
+    said: str = ""
 
 
 @dataclass
@@ -87,6 +96,12 @@ class Inventory:
     def mgmt(self, router):
         known = self.facts.get(router)
         return known.mgmt if known and known.mgmt else None
+
+    def platform(self, router):
+        """(platform, what in the source says so) of a router, or None where the source
+        gives it none that Holddown knows for certain, or does not have the router."""
+        known = self.facts.get(router)
+        return (known.platform, known.said) if known and known.platform else None
 
     async def refresh(self, client, now=None):
         """Fetch the facts again. On failure the management interfaces last read are kept,
@@ -144,6 +159,20 @@ def most(settings):
     return settings.get("max_objects", MAX_OBJECTS)
 
 
+def platforms(settings, rows):
+    """{device: (platform, what in the source says so)} of [(device, the source's names for
+    its platform, its vendor)], read as `holddown init` reads them, with the policy's own
+    `platforms` words. A device whose platform is not known for certain is not in it, and
+    neither is a name that devices of two platforms share."""
+    from ..discover import Device, overrides, platform_of
+    own, found = overrides(settings.get("platforms")), {}
+    for name, names, vendor in rows:
+        found.setdefault(name, []).append(
+            platform_of(Device(name, "", tuple(names), vendor or ""), own))
+    return {name: said[0] for name, said in found.items()
+            if said[0][0] and len({platform for platform, _ in said}) == 1}
+
+
 def load(settings):
     if not settings:
         return None
@@ -154,6 +183,13 @@ def load(settings):
                          f"{', '.join(SCOPES)}, each with a name or a list of names")
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise SystemExit("holddown: inventory: max_objects is a whole number above 0")
+    words = settings.get("platforms")
+    if words is not None:
+        from ..discover import overrides
+        if not isinstance(words, dict):
+            raise SystemExit("holddown: inventory: platforms: a mapping from a platform's "
+                             "name in the source to Holddown's, for example {cat9k: iosxe}")
+        overrides(words)
     return Inventory(dict(settings))
 
 

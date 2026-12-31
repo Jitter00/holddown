@@ -286,7 +286,9 @@ round the rules.
 
 **Whoever writes the source of truth.** With an inventory, anyone who can write to it can
 unmark a management interface. A change to that interface is then no `lockout`: it needs an
-approval, and is not refused.
+approval, and is not refused. They cannot choose the rules that read a router's changes: the
+platform comes from the policy, and one that the source gives as another stops changes on
+that router (`platform-mismatch`). That is also how they can keep the agent off a router.
 
 **People.** An approver, or two acting together under `four_eyes`, can approve anything.
 `four_eyes` compares names as text: one person with two names, or an administrator who adds
@@ -394,5 +396,5 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
 | The Slack service's key, or the account it runs as | Any pending request can be approved as any listed approver; with `four_eyes`, the second person is no protection |
 | The Slack app's tokens, without the key | Messages can be posted and changed as the app, so an approver can be shown something else than the request; nothing can be approved without a press by a listed member that Slack reports |
 | An approver's bastion account, without the key | Requests can be read, spoiled or deleted and the audit log edited; nothing can be approved |
-| The source of truth | Any router can be made lab |
+| The source of truth | A management interface can be unmarked, and a change to it then needs an approval and is not refused. The impact analysis can be made wrong, for the approver and for the policy's rules on it. Changes on a router can be stopped by giving it another platform; the rules that read a change cannot be chosen |
 | The `holddown` user or root on the bastion | Full access to the routers |

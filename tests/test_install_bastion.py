@@ -6,6 +6,12 @@ from pathlib import Path
 SCRIPT = (Path(__file__).parents[1] / "deploy" / "install-bastion.sh").read_text()
 
 
+def test_init_knows_a_bastion_by_the_folder_this_writes_policies_to():
+    """There `holddown init` names other next steps (policy.on_bastion)."""
+    from holddown import policy as pol
+    assert f"export HOLDDOWN_POLICY={pol.BASTION}/policy.yaml " in SCRIPT
+
+
 def test_the_sweep_it_writes_takes_every_policy_and_nothing_else(tmp_path):
     """It is a program of its own: nothing of the installer's is defined there."""
     sweep = re.search(r"cat > /usr/local/bin/holddown-sweep-all <<'EOF'\n(.*?)^EOF$", SCRIPT,

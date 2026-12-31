@@ -9,6 +9,7 @@ from test_change_set import (  # noqa: F401  (policy, state and signed are fixtu
     ADDRESS,
     COMMIT,
     COMMIT_SET,
+    CONFIRM,
     MAKE,
     TIMER,
     Routers,
@@ -136,6 +137,99 @@ def test_a_change_elsewhere_in_the_source_changes_nothing(policy, source):  # no
 
     refused, _ = play(policy, Routers(), script)[1]
     assert not refused and events("committed")
+
+
+def recorded_as(source, router, driver):
+    """Have the source give a router this platform, by its network driver."""
+    source.devices[router]["platform"] = {"name": f"x {driver}", "network_driver": driver}
+
+
+def test_a_router_the_source_gives_another_platform_is_not_changed(policy, source):  # noqa: F811
+    """The policy says which rules read a change. The source cannot say otherwise, and
+    where it does the router is not changed until a person has made the two agree."""
+    recorded_as(source, "xe1", "cisco_ios")
+    routers = Routers()
+
+    async def script(call):
+        return [await call(COMMIT, {**change("xe1"), "dry_run": True}),
+                await call(*look("xe1")),
+                await call(COMMIT, {**change("xe2"), "dry_run": True}),
+                await call(MAKE, {"changes": [change("xe1"), change("xe2")]})]
+
+    (refused, text), looked, other, (no_set, why) = play(policy, routers, script)[1]
+    assert refused and "(platform-mismatch)" in text
+    assert ("(nautobot) says xe1 is ios (platform cisco_ios), and Holddown's policy says "
+            "iosxe") in text and "change the router's platform in the policy file" in text
+    # Nothing of xe1's was sent, a command for it is, and so is another router's change.
+    assert not looked[0] and not other[0]
+    assert no_set and "(platform-mismatch)" in why
+    assert "xe1" not in routers.sent(COMMIT, dry_run=True) and not routers.sent(COMMIT)
+    assert "platform-mismatch" in [one["rule"] for one in events("decision")]
+    assert events("inventory-loaded")[-1]["platform_mismatch"] == ["xe1"]
+
+
+@pytest.mark.parametrize("driver, words", [
+    ("cisco_xe", None),                         # the same platform, in the source's spelling
+    ("cat9k", None),                            # a name Holddown does not know says nothing
+    ("cat9k", {"cat9k": "iosxe"}),              # ... until the policy says what it is
+    ("cisco_ios", {"ciscoios": "iosxe"})])      # a record that is known to be wrong
+def test_a_platform_that_says_the_same_or_nothing_refuses_nothing(
+        policy, source, driver, words):  # noqa: F811
+    recorded_as(source, "xe1", driver)
+    if words:
+        policy.inventory.settings["platforms"] = words
+
+    async def script(call):
+        await call(COMMIT, {**change("xe1"), "dry_run": True})
+        return await call(COMMIT, {**change("xe1"), **TIMER})
+
+    assert not play(policy, Routers(), script)[1][0] and events("committed")
+
+
+def test_a_platform_that_moves_after_the_dry_run_stops_the_commit(policy, source):  # noqa: F811
+    routers = Routers()
+
+    async def script(call):
+        await call(COMMIT, {**change("xe1"), "dry_run": True})
+        recorded_as(source, "xe1", "cisco_ios")
+        refused = await call(COMMIT, {**change("xe1"), **TIMER})
+        sent = routers.sent(COMMIT)
+        # Put right in the source, the change is the one that was dry-run and judged.
+        recorded_as(source, "xe1", "cisco_xe")
+        return refused, sent, await call(COMMIT, {**change("xe1"), **TIMER})
+
+    (refused, text), sent, (again, _) = play(policy, routers, script)[1]
+    assert refused and "(platform-mismatch)" in text and sent == []
+    assert not again and routers.sent(COMMIT) == ["xe1"]
+
+
+def test_a_confirm_is_not_held_up_by_the_platform(policy, source):  # noqa: F811
+    """Refusing it would only have the router roll back a change that was judged while the
+    source and the policy agreed."""
+    async def script(call):
+        await call(COMMIT, {**change("xe1"), "dry_run": True})
+        await call(COMMIT, {**change("xe1"), **TIMER})
+        await call(*look("xe1"))
+        recorded_as(source, "xe1", "cisco_ios")
+        policy.inventory.fetched_at = 0             # due to be read again
+        return await call(CONFIRM, {"router_name": "xe1"})
+
+    refused, _ = play(policy, Routers(), script)[1]
+    assert not refused and events("confirmed")
+    assert policy.inventory.platform("xe1") == ("ios", "platform cisco_ios")
+
+
+def test_a_set_is_not_committed_when_a_members_platform_has_moved(policy, source):  # noqa: F811
+    routers, session = Routers(), Session()
+
+    async def script(call):
+        made = await call(MAKE, {"changes": [change("xe1"), change("xe2")]})
+        recorded_as(source, "xe2", "cisco_ios")
+        return await call(COMMIT_SET, {"change_set": set_id([made])})
+
+    refused, text = play(policy, routers, script, session)[1]
+    assert refused and "(platform-mismatch)" in text and "says xe2 is ios" in text
+    assert "No member of change set" in text and routers.sent(COMMIT) == []
 
 
 def test_an_approved_set_is_refused_when_the_source_says_otherwise(
