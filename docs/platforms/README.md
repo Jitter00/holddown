@@ -163,5 +163,6 @@ each router its platform:
 - A policy with `upstream.adapter` can also give single routers another of the server's
   platforms, with the same `{platform: ...}` entry; every other router has the adapter's.
 
-Routers behind two different servers still need two proxies. [`lab/mixed/`](../../lab/mixed/README.md)
+Routers behind two different servers still need two proxies; in one network they share a
+folder and a topology ([More than one network](../deployment.md#more-than-one-network)). [`lab/mixed/`](../../lab/mixed/README.md)
 has a policy of this kind and what it did on a Junos and an IOS XE router.

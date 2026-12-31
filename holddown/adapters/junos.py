@@ -658,7 +658,7 @@ SERVER = Server(
         content="template_content", variables="vars_content", apply="apply_config",
         rendered=rendered, format_of=format_of,
         ignored=("dry_run", "commit_comment", "confirm_timeout_mins", "timeout")),
-    upstream=("junos-mcp-server", "-f", "~/devices.json", "-t", "stdio"),
+    upstream=("junos-mcp-server", "-f", "~/.config/holddown/devices.json", "-t", "stdio"),
     upstream_hint="  # cwd: /path/to/junos-mcp-server\n",
     platforms={"junos": "junos"},
 )

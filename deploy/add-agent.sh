@@ -7,7 +7,7 @@
 #     sudo deploy/add-agent.sh -l                     list the keys and what each may start
 #
 #   LABEL     who and what the key is, for the list (for example alice-laptop-iosxe)
-#   COMMAND   the proxy it may start: holddown, or holddown-NAME for a further policy
+#   COMMAND   the proxy it may start: holddown, or holddown-NAME for a further policy or network
 #   KEY       the public key, as text or as the path of a .pub file
 #   USER      whose agent it is. Written to the audit log and to approval requests, and the
 #             person a policy with four_eyes keeps from approving them. Use the name that
@@ -63,7 +63,7 @@ case "$COMMAND" in
     *) echo "COMMAND must be holddown or holddown-NAME" >&2; exit 2 ;;
 esac
 [ -x "/usr/local/bin/$COMMAND" ] || {
-    echo "/usr/local/bin/$COMMAND does not exist. Write its policy as /etc/holddown/${COMMAND#holddown-}.yaml and run deploy/install-bastion.sh." >&2
+    echo "/usr/local/bin/$COMMAND does not exist. Write its policy as /etc/holddown/${COMMAND#holddown-}.yaml, or as policy.yaml in /etc/holddown/networks/${COMMAND#holddown-}, and run deploy/install-bastion.sh." >&2
     exit 1
 }
 

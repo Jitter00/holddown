@@ -11,7 +11,8 @@
 #   /usr/local/bin/holddown-NAME  one per proxy, for agent keys to be tied to: the first policy
 #                                 under its adapter's name (holddown-junos), and one for each
 #                                 further policy /etc/holddown/NAME.yaml (a proxy guards one
-#                                 upstream server)
+#                                 upstream server). A network in a folder of its own,
+#                                 /etc/holddown/networks/NAME, has holddown-NAME
 #   /etc/holddown/policy.yaml     policy            (root-owned, world-readable)
 #   /etc/holddown/topology.yaml   routers and links (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
@@ -65,11 +66,60 @@ fi
 # approvers see every request with plain `holddown pending`.
 # A policy is a file with an `upstream:` section; topology.yaml and the like are not.
 is_policy() { grep -qs '^upstream:' "$1"; }
+# The proxies besides the first policy's, one a line: the NAME of its command, and its policy.
+proxies() {
+    for file in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
+        is_policy "$file" || continue
+        name=$(basename "$file" .yaml)
+        case "$file" in
+        /etc/holddown/networks/*)
+            network=$(basename "$(dirname "$file")")
+            case "$network" in
+            -*|*[!a-z0-9-]*)
+                echo "skipped, the name of a network has small letters, digits and -: $file" >&2
+                continue ;;
+            esac
+            name=$network ;;
+        *)
+            case "$name" in policy|*[!a-z0-9-]*) continue ;; esac ;;
+        esac
+        echo "$name $file"
+    done
+}
+PROXIES=$(proxies)
+# The first policy's proxy also answers to a name, that of its adapter (holddown-junos, say),
+# so that every proxy is asked for the same way from an agent machine.
+first=$(sed -n 's/^ *adapter: *\([a-z0-9-]*\).*/\1/p' /etc/holddown/policy.yaml | head -n 1)
+first=${first:-junos}
+# Two proxies cannot have one command: an agent key tied to it would start the wrong one.
+TWICE=$({ [ -e "/etc/holddown/$first.yaml" ] || echo "$first"
+          echo sweep-all
+          printf '%s\n' "$PROXIES" | cut -d' ' -f1; } | sort | uniq -d)
+if [ -n "$TWICE" ]; then
+    echo "Two proxies would have the same command, or one of Holddown's own. Rename a network or a policy file:" >&2
+    for name in $TWICE; do
+        echo "  holddown-$name" >&2
+        printf '%s\n' "$PROXIES" | sed -n "s/^$name /    /p" >&2
+        if [ "$name" = "$first" ]; then echo "    /etc/holddown/policy.yaml (its adapter)" >&2; fi
+    done
+    exit 1
+fi
+# `sudo holddown init --network NAME` writes files that only root can read. The policies are
+# for everyone to read; the logins and the inventory's token for the proxy's user alone.
+if [ -d /etc/holddown/networks ]; then
+    find /etc/holddown/networks -type d -exec chmod 755 {} +
+    find /etc/holddown/networks -type f \( -name '*.yaml' -o -name allowed_signers \) \
+        -exec chmod 644 {} +
+fi
+for secret in /etc/holddown/devices*.json /etc/holddown/inventory.env \
+              /etc/holddown/networks/*/devices*.json /etc/holddown/networks/*/inventory.env; do
+    [ -f "$secret" ] || continue
+    chown holddown: "$secret"
+    chmod 600 "$secret"
+done
 EXTRA=
-for extra in /etc/holddown/*.yaml; do
-    name=$(basename "$extra" .yaml)
-    case "$name" in policy|*[!a-z0-9-]*) continue ;; esac
-    is_policy "$extra" || continue
+while read -r name extra; do
+    [ -n "$name" ] || continue
     cat > "/usr/local/bin/holddown-$name" <<EOF
 #!/bin/sh
 # Holddown on the bastion, for the upstream server in $extra.
@@ -79,11 +129,9 @@ exec /opt/holddown/venv/bin/holddown "\$@"
 EOF
     chmod 755 "/usr/local/bin/holddown-$name"
     EXTRA="$EXTRA holddown-$name"
-done
-# The first policy's proxy also answers to a name, that of its adapter (holddown-junos, say),
-# so that every proxy is asked for the same way from an agent machine.
-first=$(sed -n 's/^ *adapter: *\([a-z0-9-]*\).*/\1/p' /etc/holddown/policy.yaml | head -n 1)
-first=${first:-junos}
+done <<LIST
+$PROXIES
+LIST
 if [ ! -e "/etc/holddown/$first.yaml" ]; then
     ln -sf holddown "/usr/local/bin/holddown-$first"
     EXTRA=" holddown-$first$EXTRA"
@@ -92,7 +140,7 @@ fi
 REMOVED=
 for old in /usr/local/bin/holddown-*; do
     name=${old#/usr/local/bin/holddown-}
-    is_policy "/etc/holddown/$name.yaml" && continue
+    printf '%s\n' "$PROXIES" | grep -q "^$name " && continue
     [ "$name" = "$first" ] && continue
     if [ -L "$old" ] || grep -qs '^# Holddown on the bastion, for the upstream server in ' "$old"; then
         rm -f "$old"
@@ -117,7 +165,7 @@ cat > /usr/local/bin/holddown-sweep-all <<'EOF'
 # Run by holddown-sweep.timer as the holddown user: one sweep per policy.
 umask 007
 status=0
-for policy in /etc/holddown/*.yaml; do
+for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
     grep -qs '^upstream:' "$policy" || continue     # topology.yaml and the like
     HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
         /opt/holddown/venv/bin/holddown sweep || status=1
@@ -243,7 +291,7 @@ fi
 echo "Sweep: $SWEEP"
 echo "Slack: $SLACK"
 # A policy the upgraded program does not load stops its proxy and the sweep: say so.
-for policy in /etc/holddown/*.yaml; do
+for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
     is_policy "$policy" || continue
     why=$(HOLDDOWN_POLICY=$policy /opt/holddown/venv/bin/python -c \
         'from holddown import policy; policy.load()' 2>&1) \

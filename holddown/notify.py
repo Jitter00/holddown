@@ -57,6 +57,9 @@ def _origin(record):
 def notice(record):
     """(name, text) for an audit record that a person should hear of, else None."""
     found = _notice(record)
+    if found and record.get("network"):
+        found = found[0], found[1].replace(
+            "Holddown: ", f"Holddown, network {_plain(record['network'])}: ", 1)
     if found and found[0] in ALWAYS:
         return found[0], found[1] + _origin(record)
     return found

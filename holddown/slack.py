@@ -334,6 +334,7 @@ class Desk:
         notify.announce(policy.notify, st.audit(
             "approval", request=rid, hash=record["hash"][:8], router=record["router"],
             status=status, approver=name, requester=asked, via="slack",
+            **{key: record[key] for key in ("network", "policy") if record.get(key)},
             slack_user=member, **({"alone": alone} if alone else {})), st.audit)
         self._settle(record, _ending(record))
         return True, ""

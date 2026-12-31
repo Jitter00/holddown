@@ -90,8 +90,8 @@ If you have NetBox, the labels and the topology can come from there:
 [Start with NetBox](docs/inventory.md#start-with-netbox) has the steps.
 
 The policy `init` writes starts the upstream server with the device list
-`~/.config/holddown/devices.json` (`~/devices.json` for `junos`): put your routers there, in
-the format that server reads, or name another file. With `--upstream` you give the whole
+`~/.config/holddown/devices.json`: put your routers there, in the format that server reads,
+or name another file. With `--upstream` you give the whole
 command yourself:
 
     holddown init --adapter junos --lab <lab-router> --upstream <command that starts junos-mcp-server>
@@ -99,6 +99,10 @@ command yourself:
 Register the proxy with your MCP client in place of the upstream server itself:
 
     claude mcp add junos -- holddown proxy
+
+For more than one network, give each a name: `holddown init --network ams` makes the same
+files in `~/.config/holddown/networks/ams/`, and `holddown proxy --network ams` guards it
+([More than one network](docs/deployment.md#more-than-one-network)).
 
 This repository's `.mcp.json` does the same for sessions started in this folder.
 

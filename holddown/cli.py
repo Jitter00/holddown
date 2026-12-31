@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -290,6 +291,8 @@ def fields(record):
         fields.append((label, value, list(more)))
 
     field("Request", _rid(record))
+    if record.get("network"):
+        field("Network", record["network"])
     members = record.get("change_set")
     if members:
         field("Change set", f"{len(members)} routers, confirmed all or none",
@@ -426,21 +429,46 @@ def described(record):
     return out.getvalue()
 
 
+def _choose(args):
+    """Have the rest of the command use the policy of the network that --network names."""
+    if getattr(args, "network", None):
+        os.environ["HOLDDOWN_POLICY"] = str(pol.network_path(args.network))
+
+
 def cmd_proxy(args):
     from . import proxy
+    _choose(args)
     proxy.main(args.user or "")
 
 
+def _home(path):
+    """A path as a policy names it: with ~ where it is under the home folder."""
+    try:
+        return f"~/{path.relative_to(Path.home())}"
+    except ValueError:
+        return str(path)
+
+
+def _arg(word):
+    """A word of the upstream's command as it goes into the policy's YAML list."""
+    return word if re.fullmatch(r"[\w./~+-][\w./~=+@-]*", word) else json.dumps(word)
+
+
 def cmd_init(args):
-    path = pol.default_path()
+    _choose(args)
+    path = Path(os.path.abspath(pol.default_path()))
     if path.exists() and not args.force:
         sys.exit(f"{path} already exists (use --force to overwrite)")
     a = adapters.get(args.adapter)
-    upstream = args.upstream or list(a.upstream)
+    network = pol.place(path)[0]
+    own = _home(path.parent / "devices.json")
+    upstream = args.upstream or [own if word.endswith("devices.json") else word
+                                 for word in a.upstream]
     devices = "\n".join(f"  {name}: lab" for name in args.lab) or "  # router-name: lab"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(TEMPLATE.format(
-        adapter=a.name, command=upstream[0], args=", ".join(upstream[1:]), hint=a.upstream_hint,
+        adapter=a.name, command=upstream[0], args=", ".join(map(_arg, upstream[1:])),
+        hint=a.upstream_hint,
         devices=devices, hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
         command_tools=", ".join(a.tools["command"]),
         changing=READ_ONLY if a.read_only else CHANGING.format(
@@ -453,25 +481,40 @@ def cmd_init(args):
                           for name in args.lab)
         topology.write_text(TOPOLOGY.format(devices=routers or "  {}\n"))
         print(f"wrote {topology}: list your routers, their addresses and the links between them")
-    listed = [word for word in upstream if word.endswith("devices.json")]
-    if listed and not args.upstream:
-        print(f"it starts the upstream server with the device list {listed[0]}: put your "
+    if own in upstream and not args.upstream:
+        print(f"it starts the upstream server with the device list {own}: put your "
               f"routers there, or name another file in the policy")
     print("edit it, then register the proxy with your MCP client, for example:")
-    print(f"  claude mcp add {a.name} -- holddown proxy")
+    name, options = a.name, ""
+    if network:
+        name, options = network, f" --network {network}"
+    print(f"  claude mcp add {name} -- holddown proxy{options}")
 
 
 def cmd_pending(_):
-    ttl = pol.load().approval_ttl
     pending = [a for a in st.list_approvals() if a["status"] == "pending"]
-    waiting = [a for a in pending if not _unusable(a, ttl)]
+    ttls, waiting, unread = {}, [], []
+    for record in pending:
+        origin = (record.get("network"), record.get("policy"))
+        if origin not in ttls:
+            try:
+                ttls[origin] = pol.load_for(record).approval_ttl
+            except (SystemExit, OSError) as error:
+                ttls[origin] = None
+                unread.append(str(error))
+        if ttls[origin] is None or not _unusable(record, ttls[origin]):
+            waiting.append((record, ttls[origin]))
     if not waiting:
         print("nothing waiting for approval")
-    for record in waiting:
+    for record, ttl in waiting:
         _describe(record, ttl)
+    for error in unread:
+        print(f"the policy of a request above cannot be read, so it cannot be answered "
+              f"here: {error}")
     if len(pending) > len(waiting):
         print(f"({len(pending) - len(waiting)} older request(s) not shown: lapsed)")
-    for router, commit in st.list_pending():
+    for network, router, commit in st.pending_by_network():
+        router += f" (network {network})" if network else ""
         left = int(commit.deadline - time.time())
         when = (f"rolls back in {left}s unless confirmed" if left > 0 else
                 f"timer ran out {-left}s ago; the router has not been looked at yet"
@@ -486,7 +529,8 @@ def cmd_pending(_):
 
 
 def cmd_show(args):
-    _describe(_find(args.hash), pol.load().approval_ttl)
+    record = _find(args.hash)
+    _describe(record, pol.load_for(record).approval_ttl)
 
 
 def _resolve(args, status):
@@ -495,7 +539,7 @@ def _resolve(args, status):
         sys.exit(f"request {_rid(record)} is {record['status']}, not pending")
     if not sys.stdin.isatty():
         sys.exit("approvals must be given by a person at a terminal")
-    policy = pol.load()
+    policy = pol.load_for(record)
     signers = policy.allowed_signers
     why = _unusable(record, policy.approval_ttl)
     if why:
@@ -546,19 +590,25 @@ def _resolve(args, status):
     notify.announce(policy.notify, st.audit(
         "approval", request=_rid(record), hash=record["hash"][:8],
         router=record["router"], status=status, approver=signer,
-        requester=record.get("requester", ""), **({"alone": alone} if alone else {})),
+        requester=record.get("requester", ""), **({"alone": alone} if alone else {}),
+        **{key: record[key] for key in ("network", "policy") if record.get(key)}),
         st.audit)
     print(f"{status}, signed by {signer}. The agent can retry the identical call once."
           if status == "approved" else f"denied, signed by {signer}.")
 
 
 def cmd_allow_signer(args):
-    signers = pol.load().allowed_signers
+    _choose(args)
+    policy = pol.load()
+    signers = policy.allowed_signers
     line = signing.signer_line(args.name, Path(args.public_key).expanduser().read_text())
     signers.parent.mkdir(parents=True, exist_ok=True)
     with open(signers, "a", encoding="utf-8") as stream:
         stream.write(line)
     print(f"{args.name} can now sign approvals ({signers})")
+    if policy.network and signers.parent != pol.default_path().parent:
+        print(f"That file is shared: {args.name} can approve in every network that has no "
+              f"allowed_signers of its own, not only in {policy.network}.")
 
 
 def cmd_slack(args):
@@ -586,15 +636,18 @@ def cmd_log(args):
         when = r["ts"][11:19]
         if r["event"] == "decision":
             what = r.get("command") or ("dry run" if r.get("dry_run") else "")
-            print(f"{when}  {r['verdict'].upper():5}  {r['tool']:28} {','.join(r['routers']):12} "
+            where = f"{r['network']}/" if r.get("network") else ""
+            routers = ",".join(where + router for router in r["routers"])
+            print(f"{when}  {r['verdict'].upper():5}  {r['tool']:28} {routers:12} "
                   f"{r['rule']:26} {r.get('hash', ''):8}  {what}")
         else:
             rest = {k: v for k, v in r.items() if k not in ("ts", "event")}
             print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
 
 
-def cmd_sweep(_):
+def cmd_sweep(args):
     from . import proxy
+    _choose(args)
     states, waiting = asyncio.run(proxy.sweep())
     for router, state in sorted(states.items()):
         print(f"{router}: {state}")
@@ -607,6 +660,7 @@ def cmd_sweep(_):
 
 
 def cmd_notify_test(args):
+    _choose(args)
     notifier = pol.load().notify
     if notifier is None:
         raise SystemExit("holddown: the policy has no notify section")
@@ -626,12 +680,20 @@ def main():
     parser = argparse.ArgumentParser(prog="holddown", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    def of_network(p):
+        p.add_argument("--network", metavar="NAME",
+                       help="use the network NAME: the folder networks/NAME next to the "
+                            "policy, with a policy, topology and device list of its own")
+
     p = sub.add_parser("proxy", help="run the MCP proxy (stdio)")
+    of_network(p)
     p.add_argument("--user", metavar="NAME",
                    help="who the agent works for: written to the audit log and to approval "
                         "requests, and the person the four-eyes rule keeps from approving")
     p.set_defaults(fn=cmd_proxy)
     p = sub.add_parser("init", help="write a starter policy file")
+    of_network(p)
     p.add_argument("--upstream", nargs=argparse.REMAINDER,
                    help="command that starts the MCP server to guard (must come last)")
     p.add_argument("--lab", action="append", default=[], metavar="ROUTER",
@@ -653,11 +715,14 @@ def main():
                                 "only where the policy has break_glass, and it is logged")
         p.set_defaults(fn=fn)
     p = sub.add_parser("allow-signer", help="let an SSH public key sign approvals")
+    of_network(p)
     p.add_argument("name", help="approver name recorded in the audit log")
     p.add_argument("public_key", help="path to the approver's .pub file")
     p.set_defaults(fn=cmd_allow_signer)
-    sub.add_parser("notify-test", help="send a test message to where the policy's notify "
-                                       "section points").set_defaults(fn=cmd_notify_test)
+    p = sub.add_parser("notify-test", help="send a test message to where the policy's notify "
+                                           "section points")
+    of_network(p)
+    p.set_defaults(fn=cmd_notify_test)
     slack_cmd = sub.add_parser("slack", help="show approval requests in a Slack channel and "
                                              "take the answers given there (stays running; "
                                              "needs holddown[slack])")
@@ -665,9 +730,11 @@ def main():
                            help="check the setup step by step, post a test message to the "
                                 "channel, and exit")
     slack_cmd.set_defaults(fn=cmd_slack)
-    sub.add_parser("sweep", help="look at the routers whose unconfirmed commits have outlived "
-                                 "their timers (for cron or a systemd timer)"
-                   ).set_defaults(fn=cmd_sweep)
+    p = sub.add_parser("sweep", help="look at the routers whose unconfirmed commits have "
+                                     "outlived their timers (for cron or a systemd timer); "
+                                     "with --network, every policy of that network")
+    of_network(p)
+    p.set_defaults(fn=cmd_sweep)
     p = sub.add_parser("log", help="decision trail")
     p.add_argument("-n", type=int, default=40)
     p.set_defaults(fn=cmd_log)

@@ -48,6 +48,9 @@ class Verdict:
     four_eyes: bool = False       # this request needs an approver who is not the requester
 
 
+MAIN = "policy"                   # the policy of a folder with one: policy.yaml
+
+
 @dataclass
 class Policy:
     upstream: dict
@@ -139,6 +142,10 @@ class Policy:
     # Secrets in what the routers show are replaced before the text leaves Holddown: in
     # replies to the agent, and in the diffs an approver, Slack and the audit log get.
     redact: rd.Redactor = field(default_factory=rd.Redactor)
+    # Which policy this is: its network ("" for one that is in no network's folder) and the
+    # name of its file, "policy" but for a network's further servers. See place().
+    network: str = ""
+    name: str = MAIN
 
     @property
     def adapter(self):
@@ -171,8 +178,16 @@ class Policy:
     @property
     def scope(self):
         """What keeps this policy's records on disk apart from another's. Policies for one
-        server with a platform per router share theirs."""
-        return self.default.name if self.default else self.server.name
+        server with a platform per router share theirs. Those of another network never do:
+        its `edge1` is another router."""
+        kind = self.default.name if self.default else self.server.name
+        return f"{self.network}.{kind}" if self.network else kind
+
+    @property
+    def origin(self):
+        """What a record says of the policy it comes from: nothing for the usual one."""
+        return {**({"network": self.network} if self.network else {}),
+                **({"policy": self.name} if self.name != MAIN else {})}
 
     def label(self, router):
         """production unless something says otherwise. With an inventory, only the
@@ -198,17 +213,77 @@ def default_path():
     return config_dir() / "policy.yaml"
 
 
+NETWORKS = "networks"             # the folder that holds a folder per network
+NETWORK_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
+def named(name):
+    """A network's name, which becomes part of a path. SystemExit when it
+    cannot be one: it can come from a file that approvers may write."""
+    if not isinstance(name, str) or not NETWORK_NAME.fullmatch(name):
+        raise SystemExit(f"holddown: network {str(name)[:80]!r}: a name has small letters, "
+                         f"digits and -, and starts with a letter or digit")
+    return name
+
+
+def place(path):
+    """(network, base folder) of a policy file. `BASE/networks/NAME/policy.yaml` is the policy
+    of the network NAME; any other file is in no network, and its own folder is the base.
+
+    The path decides, and not an option, so that the same file is always the same network,
+    however it was chosen."""
+    path = Path(os.path.abspath(Path(path).expanduser()))
+    for one in (path, path.resolve()):
+        if one.parent.parent.name == NETWORKS:
+            return named(one.parent.name), one.parent.parent.parent
+    return "", path.parent
+
+
+def base_dir():
+    """The folder that holds `networks/`: that of the policy in use, or above its network."""
+    return place(default_path())[1]
+
+
+def network_path(network):
+    """The file of a network's one policy."""
+    return base_dir() / NETWORKS / named(network) / f"{MAIN}.yaml"
+
+
+def path_of(record):
+    """The policy file a record came from, or None for the policy in use: a record of
+    before networks, or one of a policy file that is not in the usual place. A network's
+    policy is never replaced by another."""
+    network, name = record.get("network") or "", record.get("policy") or MAIN
+    if network:
+        return network_path(network)
+    here = default_path()
+    if (place(here)[0], here.stem) == ("", name):
+        return None
+    if not isinstance(name, str) or not NETWORK_NAME.fullmatch(name):
+        return None
+    beside = base_dir() / f"{name}.yaml"
+    return beside if beside.exists() else None
+
+
+def load_for(record):
+    """The policy a request is judged by: the one it came from."""
+    path = path_of(record)
+    return load(path) if path else load()
+
+
 def signers_path(policy_path, configured=None):
     """The allowed_signers file for a policy.
 
-    The one the policy names, else one next to the policy file, else the user's common one
-    in their Holddown configuration folder: the same approvers for every policy that does
-    not bring its own.
+    The one the policy names, else one next to the policy file, else, for a network, the
+    one in the folder above `networks/`, else the user's common one in their Holddown
+    configuration folder: the same approvers for every policy that does not bring its own.
     """
     if configured:
         return Path(configured).expanduser()
-    beside = Path(policy_path).parent / "allowed_signers"
-    return beside if beside.exists() else config_dir() / "allowed_signers"
+    for folder in (Path(policy_path).parent, place(policy_path)[1]):
+        if (folder / "allowed_signers").exists():
+            return folder / "allowed_signers"
+    return config_dir() / "allowed_signers"
 
 
 # The reason an agent gives for a change it decided on itself: an argument Holddown adds
@@ -878,8 +953,13 @@ def held_to(policy, routers, change_set=None):
 
 def load(path=None):
     path = Path(path).expanduser() if path else default_path()
+    network = place(path)[0]
     if not path.exists():
-        raise SystemExit(f"holddown: no policy at {path}. Run `holddown init` to create one.")
+        option = f" --network {network}" if network else ""
+        raise SystemExit(f"holddown: no policy at {path}. Run `holddown init{option}` to "
+                         f"create one.")
+    if network and path.stem != MAIN:
+        raise SystemExit(f"holddown: {path}: a network has one policy, policy.yaml")
     raw = yaml.safe_load(path.read_text())
     server, default = _upstream(raw["upstream"])
     labels, platforms = _devices(raw.get("devices") or {}, server, default)
@@ -980,6 +1060,8 @@ def load(path=None):
                   if server.template else ""),
         check_seconds=window,
         redact=redaction,
+        network=network,
+        name=path.stem,
     )
     settings = raw.get("topology")
     if isinstance(settings, dict) and settings.get("source") == "inventory":
