@@ -15,13 +15,13 @@ It was run twice: on 2026-12-14 with everything on one machine, and on 2026-12-1
 | Model | Claude Opus 4.8 | the same |
 | junos-mcp-server | commit `2fb721a`, NetClaw's own copy | the same; the bastion has a copy of its own |
 | Holddown | 0.40.0, and for the templates a build of what became 0.41.0 | 0.48.0 |
-| Routers | two vSRX on Junos 20.4R3.8, one labelled production and one lab | the same |
+| Routers | two vSRX on Junos 20.4R3.8. Holddown then had a label for lab routers, which one of them had; it is gone, and what is said below about the production router now holds for every router | the same |
 
 ## Why
 
 An agent with an MCP server for the routers can commit whatever it decides to. Whether it dry-runs a change first, asks a person or sets a rollback timer is up to the model and its instructions.
 
-Holddown makes those steps rules, in code, between the agent and the server. On a router labelled production:
+Holddown makes those steps rules, in code, between the agent and the server. On every router:
 
 - a change is dry-run first, and Holddown classifies the diff the router reports;
 - anything beyond an allowlisted kind of change needs a person's approval of that diff, signed;
@@ -50,9 +50,9 @@ NetClaw newer than 2.1.11 has a script for this, `scripts/integrations/holddown-
          "cwd": "/home/you/netclaw"
        }
 
-3. **Write the policy** with that command as the upstream, and name the routers that are labs. Every other router is production:
+3. **Write the policy** with that command as the upstream:
 
-       holddown init --adapter junos --lab <lab-router> --upstream \
+       holddown init --adapter junos --upstream \
            /home/you/.openclaw/python-runtimes/junos/bin/python -u \
            /home/you/netclaw/mcp-servers/junos-mcp-server/jmcp.py \
            -f /home/you/netclaw/mcp-servers/junos-mcp-server/devices.json -t stdio

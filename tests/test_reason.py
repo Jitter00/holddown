@@ -31,7 +31,7 @@ from holddown import state as st
 from holddown.state import Session
 
 WHY = "xe1 drops packets on Gi2 since 09:10: readdressing it to the spare /30"
-REQUIRED = "  reason: required\n"         # goes on under the policy's `production`
+REQUIRED = "  reason: required\n"         # goes on under the policy's `commits`
 DRY = {"dry_run": True}
 
 
@@ -129,7 +129,6 @@ def test_a_policy_can_want_a_change_request_or_a_reason(tmp_path):
     assert "`change`" in results[0][1] and "`reason`" in results[0][1]
     assert not routers.calls
     session, results = steps(policy, routers, [
-        (COMMIT, {**change("xe3"), **DRY}),                 # a lab router
         (COMMIT, {**change("xe4"), **DRY, "reason": WHY}),
         (MAKE, {"changes": pair, "change": "CR-7"}),        # a person's change request
         (MAKE, {"changes": pair, "reason": WHY})])
@@ -288,7 +287,6 @@ def test_the_policys_validator_judges_the_reason_and_can_refuse_it(tmp_path, sig
         (MAKE, {"changes": pair, "reason": "tidying up"}),
         (COMMIT, {**change("xe2"), **TIMER}),
         (COMMIT, {**one, **DRY}),                                   # no reason: not judged
-        (COMMIT, {**change("xe3"), **DRY, "reason": "tidying up"}),  # a lab router
         (COMMIT, {**one, **DRY, "reason": WHY, "evidence": SEEN}),
         (COMMIT, {**one, **TIMER})])
     assert results[0][0] and "(reason-rejected)" in results[0][1]
@@ -296,8 +294,8 @@ def test_the_policys_validator_judges_the_reason_and_can_refuse_it(tmp_path, sig
     assert results[1][0] and "(plan-first)" in results[1][1]        # no dry run on record
     assert results[2][0] and "(reason-rejected)" in results[2][1]
     assert results[3][0] and "(plan-first)" in results[3][1]        # nor of a set's member
-    assert not results[4][0] and not results[5][0] and not results[6][0]
-    assert results[7][0] and "(approval-required)" in results[7][1]
+    assert not results[4][0] and not results[5][0]
+    assert results[6][0] and "(approval-required)" in results[6][1]
     assert [r["accepted"] for r in events("reason-validated")] == [False, False, True]
     (record,) = st.list_approvals()
     assert record["validator"] == "matches open alert 4711"
@@ -570,7 +568,7 @@ def test_show_lays_a_request_out_as_the_slack_message_does(monkeypatch):
 
     from holddown import cli
     record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1",
-              "label": "production", "findings": ["bgp"], "diff": "+ x", "requester": "alice",
+              "findings": ["bgp"], "diff": "+ x", "requester": "alice",
               "reason": "the session flaps", "requested_at": 0, "proxy_pid": 0}
     shown = cli.described(record)
     assert shown.startswith(f"{notify.WAITING}\nasked by alice's agent\n\n"
@@ -599,7 +597,7 @@ def test_show_says_when_a_request_lapses(signed, monkeypatch, capsys):
     policy, _ = signed
     monkeypatch.setattr(cli.pol, "load", lambda *_: policy)
     record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1",
-              "label": "production", "findings": ["bgp"], "diff": "+ x",
+              "findings": ["bgp"], "diff": "+ x",
               "requested_at": time.time()}
 
     def show(**changed):
@@ -626,7 +624,7 @@ def test_show_sends_no_control_character_to_the_terminal():
     diff = ("+ set system login user evil class super-user\x1b[1A\x1b[2K\r"
             "+ set interfaces ge-0/0/0 description uplink\n\t+ tabbed \u202eline\x07")
     record = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "r1\x1b[2J",
-              "label": "production", "findings": ["bgp"], "diff": diff,
+              "findings": ["bgp"], "diff": diff,
               "requester": "alice\x08", "affected": ["one\x1b]0;title\x07"],
               "requested_at": 0, "proxy_pid": 0}
     shown = cli.described(record)

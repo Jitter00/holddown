@@ -1,16 +1,11 @@
 # Holddown policy for the Cisco IOS XE lab. Paths are relative to the repository root, so start
 # the proxy there:  HOLDDOWN_POLICY=lab/cml-iosxe/policy.yaml holddown proxy
-# (or run `holddown init --adapter iosxe --lab xe2` for a policy in ~/.config/holddown).
+# (or run `holddown init --adapter iosxe` for a policy in ~/.config/holddown).
 
 upstream:
   adapter: iosxe
   command: uvx
   args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, lab/cml-iosxe/devices.json]
-
-# Environment label per router. A router not listed here is production.
-devices:
-  xe1: production
-  xe2: lab
 
 tools:
   hidden: []
@@ -23,7 +18,7 @@ tools:
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`

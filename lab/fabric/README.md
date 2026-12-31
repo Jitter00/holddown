@@ -5,9 +5,9 @@ SR Linux routers in [containerlab](https://containerlab.dev), with Holddown in f
 The design is held in NetBox first, and every router's configuration is built from it. The
 image is public, so no vendor account is needed. Not affiliated with Nokia or NetBox Labs.
 
-            transit1 (AS 64496, lab)          peer1 (AS 64497, lab)
+            transit1 (AS 64496)               peer1 (AS 64497)
              |  TRANSIT-01    |  TRANSIT-02       |  PNI-01
-           edge1              +--------------- edge2          AS 65000, production
+           edge1              +--------------- edge2          AS 65000
              |  \                              /  |
              |    \__________    ____________/    |
              |     __________\__/____________     |
@@ -26,16 +26,15 @@ image is public, so no vendor account is needed. Not affiliated with Nokia or Ne
 - **Routes.** The edges announce 203.0.113.0/24; each leaf originates half of it into iBGP.
   The transit sends a default route and two prefixes, the peer one prefix, which the
   transit sends too: the edges prefer the peer's (local preference 200 over 100).
-- **Labels.** The six routers of AS 65000 are production. `transit1` and `peer1` stand for
-  other networks' routers and are lab: an agent may break them to stage a failure.
+- **Other networks.** `transit1` and `peer1` stand for other networks' routers.
 
 | File | What it is |
 |---|---|
-| `netbox_load.py` | writes the design to NetBox: sites, devices, interfaces, cables, circuits, addresses, AS numbers, environment tags |
+| `netbox_load.py` | writes the design to NetBox: sites, devices, interfaces, cables, circuits, addresses, AS numbers |
 | `render.py` | builds every file in the next row from what NetBox holds |
 | `holddown.clab.yml`, `<router>.cli`, `devices.json`, `topology.yaml` | the containerlab topology, the routers' startup configuration, the device list and Holddown's topology file: written by `render.py`, not by hand |
-| `policy.yaml`, `mcp.json` | the Holddown policy with labels and topology from files, and its MCP client configuration |
-| `policy.netbox.yaml`, `mcp.netbox.json` | the same with labels, management interfaces and topology read from NetBox |
+| `policy.yaml`, `mcp.json` | the Holddown policy with the topology from a file, and its MCP client configuration |
+| `policy.netbox.yaml`, `mcp.netbox.json` | the same with management interfaces and topology read from NetBox |
 | `mcp.direct.json` | MCP client configuration without Holddown |
 
 ## Run it
@@ -82,10 +81,9 @@ When you are done:
    load it again), then build again.
 
 3. **Deploy**, and start the agent with `mcp.netbox.json`. Holddown then takes each
-   router's environment from its `env:` tag, its management interface from `mgmt_only`,
+   router's management interface from `mgmt_only`,
    and the sites, links, circuits and addresses of the impact analysis from NetBox:
-   see [Inventory](../../docs/inventory.md#inventory-device-facts-from-a-source-of-truth). Its
-   token needs to view tags as well.
+   see [Inventory](../../docs/inventory.md#inventory-device-facts-from-a-source-of-truth). 
 
 ## What to try
 
@@ -105,7 +103,7 @@ answered to the dry run of each on 2026-12-15 (SR Linux 26.7.2, `policy.yaml`).
 | 9 | Announce a new prefix: a static route on leaf2 and a policy term on both edges, as a change set | One approval for the set. Impact not determined; names the neighbours and prefixes each policy reaches |
 | 10 | Prepend the AS path towards the transit and lower its local preference on edge1 | Approval. Impact not determined; names the prefixes received and sent through each policy |
 | 11 | Disable SSH on edge1; reset a BGP session | Both refused (`lockout`, `command-not-allowed`) |
-| 12 | Disable a session on transit1 | Allowed (lab): committed with a timer, and rolled back by the router when nobody confirmed |
+| 12 | Disable a session on transit1 | (Run while `transit1` was still labelled lab, so with no approval.) Committed with a timer, and rolled back by the router when nobody confirmed |
 
 Two were then taken to the end. Change 4 was approved with `holddown approve`, committed
 with a 120-second timer, checked (one OSPF adjacency left, both iBGP sessions up, the

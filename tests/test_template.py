@@ -17,7 +17,7 @@ upstream:
   adapter: junos
   command: junos-mcp-server
 devices:
-  vsrx3: lab
+  vsrx3: production
 tools:
   hidden: [{hidden}]
   read: [get_router_list]
@@ -28,7 +28,7 @@ commands:
   allow_prefixes: [show]
 topology:
   file: topology.yaml
-production:
+commits:
   deny_findings: [lockout]
   allow_findings: [description]
 """

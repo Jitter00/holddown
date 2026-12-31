@@ -425,10 +425,7 @@ def test_a_router_that_cannot_be_read_afterwards_is_not_confirmed(policy):
     assert last[0] and "the routing tables could not be read" in last[1]
 
 
-def test_a_lab_router_and_a_policy_without_a_baseline_are_not_read(policy, tmp_path):
-    lab = Lab(routers=("xe3",))
-    _, results = steps(policy, lab, [commit("xe3")])
-    assert not results[0][0] and not lab.commands("xe3")
+def test_a_policy_without_a_baseline_reads_none(tmp_path):
     path = tmp_path / "plain.yaml"
     path.write_text(POLICY)
     lab = Lab()
@@ -501,18 +498,20 @@ def test_an_approval_is_for_the_list_it_was_shown(signed, monkeypatch):
 
 
 def test_a_list_goes_with_the_dry_run_and_names_what_is_read(policy, tmp_path):
-    lab = Lab(routers=("xe1", "xe3"))
+    lab = Lab()
     _, results = steps(policy, lab, [
-        dry("xe1", expected_down={"interfaces": []}),                   # 0 not a list of names
-        dry("xe3", expected_down=DOWN),                                 # 1 a lab router
+        dry("xe1", expected_down={"interfaces": []}),                   # not a list of names
         dry("xe1"),
-        (COMMIT, {**change("xe1"), **TIMER, "expected_down": DOWN}),    # 3 with the commit
+        (COMMIT, {**change("xe1"), **TIMER, "expected_down": DOWN}),    # with the commit
     ])
-    assert [refused for refused, _ in results] == [True, True, False, True]
-    assert all("(bad-argument)" in results[at][1] for at in (0, 1, 3))
-    assert "reads nothing of the kind there" in results[1][1]
+    assert [refused for refused, _ in results] == [True, False, True]
+    assert all("(bad-argument)" in results[at][1] for at in (0, 2))
     assert not lab.sent(COMMIT)
-    # A policy that reads interfaces only does not take a list of OSPF neighbours.
+    # A policy that reads nothing of a router takes no list.
+    nothing = dataclasses.replace(policy, baseline=(), bgp_check=False)
+    _, results = steps(nothing, lab, [dry("xe1", expected_down=DOWN)])
+    assert results[0][0] and "reads nothing of the kind there" in results[0][1]
+    # One that reads interfaces only does not take a list of OSPF neighbours.
     narrow = dataclasses.replace(policy, baseline=("interfaces",), bgp_check=False)
     _, results = steps(narrow, lab, [dry("xe1", expected_down=DOWN)])
     assert results[0][0] and "names ospf" in results[0][1]

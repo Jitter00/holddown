@@ -1,12 +1,11 @@
 # Inventory: device facts from a source of truth
 
-Two facts decide how a change is judged and are not in the change itself: whether the router
-is production, and which of its interfaces carry management access. By default the first
-comes from the `devices` list of the policy file and the second is each adapter's assumption
+One fact decides how a change is judged and is not in the change itself: which of the
+router's interfaces carry management access. By default that is each adapter's assumption
 (`fxp0`, `mgmt0`, the lab's `Ethernet0/0` or `GigabitEthernet1`, any `MgmtEth` port).
 
-With an `inventory` section in the policy, Holddown reads both from a source of truth instead:
-NetBox or Nautobot.
+With an `inventory` section in the policy, Holddown reads it from a source of truth instead,
+NetBox or Nautobot, and can read the topology for the impact analysis there too.
 
 ## Start with NetBox
 
@@ -17,19 +16,18 @@ router has to have **the same name in both**:
 | What | Where it comes from |
 |---|---|
 | a router's address and login | `devices.json`, which the MCP server behind Holddown reads; it is not made from NetBox |
-| whether it is production, and its management interfaces | NetBox |
+| its management interfaces | NetBox |
 | sites, addresses and links, for the impact analysis | NetBox, or `topology.yaml` |
 | its platform | the policy: `adapter`, or `platform` for each router |
 
 The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/holddown/`
 ([Reference deployment](deployment.md)).
 
-1. **In NetBox,** give each device the tag `env:production` or `env:lab` (the tag's name,
-   not its slug), and set `mgmt_only` on its management interfaces. The impact analysis also
+1. **In NetBox,** set `mgmt_only` on each device's management interfaces. The impact analysis also
    needs sites, addresses on the interfaces, cables that are `connected` and circuits that
    are `active`. Make a read-only token that can view
    [these object types](impact-analysis.md#the-topology-from-netbox-or-nautobot).
-2. **Write the starter files.** `--lab` is not needed, since the labels come from NetBox:
+2. **Write the starter files:**
 
        holddown init --adapter <adapter>
 
@@ -56,9 +54,8 @@ The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/hol
          source: inventory
          file: topology.yaml     # optional: what NetBox does not hold
 
-   The `devices` list is then not used for labels. Keep it where it gives each router its
-   `platform` ([more than one kind of router](platforms/README.md#routers-of-more-than-one-kind-behind-one-server));
-   an `env` in it is ignored.
+   Routers [of more than one kind](platforms/README.md#routers-of-more-than-one-kind-behind-one-server)
+   also need a `devices` list with the `platform` of each.
 6. **Add an approver:**
 
        ssh-keygen -t ed25519 -f ~/.ssh/holddown_approver -C "holddown approvals"
@@ -80,18 +77,16 @@ slug in the `inventory` section:
     only: {tag: holddown}
 
 `only` limits what is read from NetBox, and not which routers the agent can reach. A router
-that is in `devices.json` and left out here can still be changed, as a production router. To
+that is in `devices.json` and left out here can still be changed, under the same rules. To
 keep the agent away from a router, leave it out of `devices.json`. More is under
 [Reading a part of a large source](#reading-a-part-of-a-large-source).
 
 **What goes wrong most easily:**
 
-- **A name that differs** between the two lists. The router is production and its management
-  interfaces are the adapter's assumption; no message says that NetBox does not know it.
-- **A label that is neither production nor lab.** Only `env:production`, `env:prod` and no
-  tag at all (or two that differ) are production. Every other, such as `env:staging`, is
-  treated as lab: its changes need no dry run and no approval.
-- **NetBox cannot be read.** Every router is production until it can.
+- **A name that differs** between the two lists. The router's management
+  interfaces are then the adapter's assumption; no message says that NetBox does not know it.
+- **NetBox cannot be read.** What was read last stays in use; before a first read, the
+  management interfaces are the adapter's assumption.
 
 The `writes` and `journal` sections further down are optional. They write to NetBox with
 tokens of their own, and can wait until this works.
@@ -127,7 +122,7 @@ tools:
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
 
@@ -135,8 +130,7 @@ approvals:
   ttl_minutes: 15
 ```
 
-**Nautobot, routers of more than one kind.** Each router has its platform in the policy, and
-its label comes from Nautobot:
+**Nautobot, routers of more than one kind.** Each router has its platform in the policy:
 
 ```yaml
 upstream:
@@ -144,7 +138,7 @@ upstream:
   command: uvx
   args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
 
-devices:                          # the platform only: an `env` here is ignored
+devices:
   edge1: {platform: junos}
   edge2: {platform: iosxe}
 
@@ -166,7 +160,7 @@ tools:
 commands:
   allow_prefixes: [show]
 
-production:
+commits:
   deny_findings: [lockout]
   allow_findings: [description]
 
@@ -194,10 +188,10 @@ upstream, and the same `env_file` serves it.
       args: [netbox-mcp-server]
       env_file: ~/.config/holddown/inventory.env
 
-| Source | Read through | Environment | Management interfaces |
-|---|---|---|---|
-| `netbox` | its REST API, or [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) with a `command` | a tag on the device, `env:production` or `env:lab` (`environment_tag_prefix` changes the prefix) | interfaces with `mgmt_only` set |
-| `nautobot` | its GraphQL API | the same tag | the same flag |
+| Source | Read through | Management interfaces |
+|---|---|---|
+| `netbox` | its REST API, or [netbox-mcp-server](https://github.com/netboxlabs/netbox-mcp-server) (read-only) with a `command` | interfaces with `mgmt_only` set |
+| `nautobot` | its GraphQL API | the same flag |
 
 Nautobot's own MCP server speaks HTTP only and is installed from a private package index, so
 that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBOT_TOKEN`:
@@ -210,25 +204,18 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
   passed. A change is judged on a read that began after the call came in, and the call
   waits for it.
 - **A commit that would now be judged otherwise is refused** (`inventory-changed`): the
-  impact analysis came out differently, the router's management interfaces are others, or
-  a member of a change set became production. The answer says what changed. Nothing is
+  impact analysis came out differently, or the router's management interfaces are others. The answer says what changed. Nothing is
   committed, an approval already given is void, and the change starts again with its dry
   run. What moved in the source without touching the change makes no difference.
-- **The inventory replaces the policy's `devices` list**; the two are not merged. A router the
-  inventory does not know is production. So is one with no environment tag, or with two.
-- **Any label other than `production` or `prod` is treated as lab**, `env:staging` too: the
-  rules for production routers do not apply to it.
-- **If the inventory cannot be read, every router is production** until a later read
-  succeeds. Old labels are not kept: a router moved to production while the source was down
-  must not stay lab. The management interfaces last read are kept, because forgetting them
-  would lift a protection. The audit log records `inventory-loaded` and
+- **If the inventory cannot be read, the management interfaces last read are kept**, because
+  forgetting them would lift a protection. The audit log records `inventory-loaded` and
   `inventory-unavailable`.
 - **Named management interfaces replace the assumption** in the three Cisco adapters. On Junos
   and SR Linux they are added to `fxp0` and `mgmt0`.
 - **The agent cannot reach the inventory's server.** The proxy lists and forwards the
   upstream's tools only.
 - **Give it a read-only token, in a file only the proxy's user can read.** Whoever can write
-  to the source of truth decides what Holddown treats as production, so the agent must not
+  to the source of truth decides which interfaces Holddown protects, so the agent must not
   be able to.
 
 ## Reading a part of a large source
@@ -246,7 +233,7 @@ Holddown reads every device, interface, address and circuit, unless the policy s
   Several names under one of them mean any of them; two of them mean both. Of the rest,
   only what belongs to those devices is read. A name the source does not know is an error,
   and so is anything else under `only`.
-- **A device left out is not known**: it is production, its management interfaces are the
+- **A device left out is not known**: its management interfaces are the
   adapter's assumption, and links to it are not in the topology. Name everything Holddown
   guards, and the neighbours whose links matter.
 - **It does not limit what the agent can reach.** That is the device list of the MCP server
@@ -282,7 +269,7 @@ active. Something else on the link (offline, decommissioning) refuses the set
 (`not-planned`). What else Holddown can write is in the sections below; everything that is
 not named there (devices, tags, `mgmt_only`) is never written.
 
-**A person always approves it**, also when every router of the set is a lab router: a
+**A person always approves it**, also when every finding of the set is allowed: a
 connected link is one that Holddown counts as another path when it judges later changes.
 
 **It is read again** before the commit and just before each write. When the status or the
@@ -341,7 +328,7 @@ The agent uses these in the configuration and gives the id to the change set:
     holddown_change_set(changes=[...], reservation="1a2b3c4d", established=[...])
 
 - **One approval** covers the routers' changes, the reservation and what is written after the
-  confirm. A person always gives it, also for a set of lab routers only.
+  confirm. A person always gives it, also when every finding is allowed.
 - **Holddown compares the diffs with the reservation** and tells the approver what differs: a
   reserved address or VLAN that a router's diff does not have, another length, an address of
   a pool that is not reserved for this set. It is told and not refused, since an address can

@@ -139,9 +139,8 @@ BOTH = ["vsrx1", "vsrx2"]
      None, "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "vsrx1", "command": "clear bgp neighbor all"}, None,
      "deny", "command-not-allowed"),
-    # The lab router: anything goes, dry run or not.
-    (TOOL, commit("vsrx2", SHUT), None, "allow", "lab"),
-    # Production: plan first.
+    # Plan first, on every router.
+    (TOOL, commit("vsrx2", SHUT), None, "deny", "plan-first"),
     (TOOL, commit("vsrx1", DESC), None, "deny", "plan-first"),
     (TOOL, commit("vsrx1", DESC, dry_run=True), None, "allow", "dry-run"),
     (TOOL, commit("vsrx1", DESC), planned("vsrx1", DESC, DESC_DIFF), "deny",

@@ -1,9 +1,8 @@
 """Inventory: facts about routers from a source of truth.
 
-The rules need two facts per router that are not in a change itself: whether the router is
-production, and which of its interfaces carry management access. Without an inventory both
-come from the policy file and from each adapter's own assumption. With one, Holddown asks
-the source of truth: NetBox through its REST API, or through its MCP server where the
+The rules need a fact per router that is not in a change itself: which of its interfaces
+carry management access. Without an inventory each adapter has its own assumption. With one,
+Holddown asks the source of truth: NetBox through its REST API, or through its MCP server where the
 policy names a `command` to start it next to the upstream, and Nautobot through its
 GraphQL API.
 
@@ -17,7 +16,7 @@ GraphQL API.
 It is read again after `refresh_minutes`, and at every dry run and commit.
 
 The agent never talks to the source. Give Holddown a read-only token: whoever can write to
-the source of truth decides what Holddown treats as production.
+the source of truth decides which interfaces Holddown protects.
 
 A source module supplies `async fetch(client, settings, environment) -> {router: Facts}`,
 where `client` is the MCP session to its server, or None for a source asked directly: one
@@ -39,7 +38,6 @@ MAX_OBJECTS = 20000
 
 @dataclass(frozen=True)
 class Facts:
-    label: str                    # "production", or what the source calls the environment
     mgmt: tuple = ()              # names of the management interfaces
 
 
@@ -86,28 +84,18 @@ class Inventory:
             return True
         return (now or time.time()) - self.fetched_at >= self.ttl
 
-    def label(self, router):
-        """A router the inventory does not know, or any router while the inventory cannot
-        be read, is production: the stricter rules apply when in doubt."""
-        known = self.facts.get(router)
-        return known.label if known else "production"
-
     def mgmt(self, router):
         known = self.facts.get(router)
         return known.mgmt if known and known.mgmt else None
 
     async def refresh(self, client, now=None):
-        """Fetch the facts again. On failure every router becomes production, whatever it
-        was: one that was moved to production while the source was unreachable must not
-        stay lab. The management interfaces last read are kept, since forgetting them
-        would lift a protection."""
+        """Fetch the facts again. On failure the management interfaces last read are kept,
+        since forgetting them would lift a protection."""
         self.fetched_at = now or time.time()
         try:
             self.facts = await self.source.fetch(client, self.settings, self.environment())
             self.error = ""
-        except Exception as error:  # noqa: BLE001  any failure means "unknown", never "lab"
-            self.facts = {name: Facts("production", known.mgmt)
-                          for name, known in self.facts.items()}
+        except Exception as error:  # noqa: BLE001  whatever it was, the facts stay
             self.error = f"{type(error).__name__}: {error}"
         if self.wants_topology:
             await self.refresh_topology(client)
@@ -162,8 +150,7 @@ def load(settings):
     return Inventory(dict(settings))
 
 
-def production(value):
-    """The label for an environment name from a source: "production" for anything that
-    says so, else the name itself."""
+def is_lab(value):
+    """Whether a label of an older policy says that a router is not production."""
     text = str(value or "").strip().lower()
-    return "production" if text in ("", "production", "prod") else text
+    return text not in ("", "production", "prod")

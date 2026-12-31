@@ -36,16 +36,15 @@ def netbox(devices, interfaces, calls=None, broken=False):
     return server
 
 
-def device(name, *tags):
-    return {"name": name, "tags": [{"name": tag} for tag in tags]}
+def device(name):
+    return {"name": name}
 
 
 def port(device_name, name):
     return {"name": name, "device": {"name": device_name}}
 
 
-DEVICES = [device("xe1", "env:production"), device("xe2", "env:lab"), device("xe3"),
-           device("xe4", "env:lab", "env:production"), device("xe5", "env:staging", "blue")]
+DEVICES = [device("xe1"), device("xe2"), device("xe3")]
 PORTS = [port("xe1", "GigabitEthernet3"), port("xe2", "GigabitEthernet1"),
          port("xe2", "GigabitEthernet4")]
 
@@ -63,30 +62,21 @@ def fetch(server, settings=None):
 def test_netbox_facts():
     ok, inventory = fetch(netbox(DEVICES, PORTS))
     assert ok and inventory.error == ""
-    assert inventory.facts["xe1"] == inv.Facts("production", ("GigabitEthernet3",))
-    assert inventory.facts["xe2"] == inv.Facts("lab", ("GigabitEthernet1", "GigabitEthernet4"))
-    assert inventory.label("xe5") == "staging"
-    # No environment tag, two that disagree, or a router NetBox does not know: production.
-    assert [inventory.label(name) for name in ("xe3", "xe4", "unknown")] == ["production"] * 3
+    assert inventory.facts["xe1"] == inv.Facts(("GigabitEthernet3",))
+    assert inventory.facts["xe2"] == inv.Facts(("GigabitEthernet1", "GigabitEthernet4"))
     assert inventory.mgmt("xe3") is None and inventory.mgmt("unknown") is None
 
 
 def test_netbox_pages_are_followed():
     calls = []
-    many = [device(f"r{n}", "env:lab") for n in range(250)]
+    many = [device(f"r{n}") for n in range(250)]
     ok, inventory = fetch(netbox(many, [], calls))
     assert ok and len(inventory.facts) == 250
     assert [c[3] for c in calls if c[0] == "dcim.device"] == [0, 100, 200]
 
 
-def test_another_tag_prefix():
-    ok, inventory = fetch(netbox([device("xe1", "tier:lab")], []), {"environment_tag_prefix": "tier:"})
-    assert ok and inventory.label("xe1") == "lab"
-
-
-def test_when_the_source_fails_every_router_is_production():
-    ok, inventory = fetch(netbox(DEVICES, PORTS))
-    assert inventory.label("xe2") == "lab"
+def test_when_the_source_fails_the_management_interfaces_stay():
+    _, inventory = fetch(netbox(DEVICES, PORTS))
 
     async def again():
         async with connect(netbox(DEVICES, PORTS, broken=True)) as client:
@@ -94,7 +84,6 @@ def test_when_the_source_fails_every_router_is_production():
 
     assert asyncio.run(again()) is False
     assert "not answering" in inventory.error
-    assert inventory.label("xe2") == "production" and inventory.label("xe1") == "production"
     # The management interfaces last read still count: forgetting them would lift a protection.
     assert inventory.mgmt("xe2") == ("GigabitEthernet1", "GigabitEthernet4")
     assert inventory.mgmt("never-seen") is None
@@ -121,16 +110,12 @@ def test_the_env_file_holds_the_token(tmp_path):
     assert environment["LOG_LEVEL"] == "WARNING"
 
 
-def test_the_policy_takes_labels_from_the_inventory_alone(tmp_path):
+def test_the_policy_takes_management_interfaces_from_the_inventory(tmp_path):
     text = (LAB / "cml-iosxe" / "policy.yaml").read_text() + "\ninventory:\n  source: netbox\n  command: uvx\n  args: [netbox-mcp-server]\n"
     path = tmp_path / "policy.yaml"
     path.write_text(text)
     policy = pol.load(path)
-    # The policy file says xe2 is lab; with an inventory configured and nothing read from it
-    # yet, nothing is.
-    assert policy.devices["xe2"] == "lab" and policy.label("xe2") == "production"
-    policy.inventory.facts = {"xe2": inv.Facts("lab"), "xe1": inv.Facts("production", ("GigabitEthernet3",))}
-    assert policy.label("xe2") == "lab" and policy.label("xe1") == "production"
+    policy.inventory.facts = {"xe2": inv.Facts(), "xe1": inv.Facts(("GigabitEthernet3",))}
     assert policy.mgmt("xe1") == ("GigabitEthernet3",) and policy.mgmt("xe2") is None
 
 
@@ -187,8 +172,8 @@ def test_management_interfaces_named_by_the_inventory(adapter, mgmt, diff, expec
 
 
 def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
-    """xe1 is production in the policy file and its management interface is assumed to be
-    GigabitEthernet1. The inventory says it is a lab router managed over GigabitEthernet2."""
+    """The management interface of xe1 is assumed to be GigabitEthernet1. The inventory says
+    it is managed over GigabitEthernet2."""
     monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path))
     case = CASES["iosxe"]
     path = tmp_path / "policy.yaml"
@@ -197,7 +182,7 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
     a = policy.adapter
     change = {a.router: "xe1", a.config: case["config"]}
     source_calls = []
-    source = netbox([device("xe1", "env:lab"), device("xe2", "env:production")],
+    source = netbox([device("xe1"), device("xe2")],
                     [port("xe1", "GigabitEthernet2")], source_calls)
 
     async def main():
@@ -211,7 +196,6 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
     # The dry-run reply (a description on GigabitEthernet2) is now a change to the management
     # interface.
     assert not first.isError and next(iter(session.plans.values())).findings == ("lockout.mgmt",)
-    # xe2 is lab in the policy file; the inventory makes it production.
     assert again.isError and "(plan-first)" in again.content[0].text
     # The dry run and the commit were each judged on a read of their own.
     assert len([c for c in source_calls if c[0] == "dcim.device"]) == 2
@@ -220,11 +204,11 @@ def test_the_proxy_reads_the_inventory_and_judges_by_it(tmp_path, monkeypatch):
 def nautobot_reply(body):
     """What Nautobot's GraphQL API returns for the device query, a page at a time."""
     rows = [
-        {"name": "xr1", "tags": [{"name": "env:production"}],
+        {"name": "xr1",
          "interfaces": [{"name": "MgmtEth0/RP0/CPU0/0", "mgmt_only": True},
                         {"name": "GigabitEthernet0/0/0/0", "mgmt_only": False}]},
-        {"name": "xr2", "tags": [{"name": "env:lab"}, {"name": "blue"}], "interfaces": []},
-        {"name": "xr3", "tags": [], "interfaces": []},
+        {"name": "xr2", "interfaces": []},
+        {"name": "xr3", "interfaces": []},
     ]
     offset, limit = body["variables"]["offset"], body["variables"]["limit"]
     return rows[offset:offset + limit]
@@ -244,14 +228,14 @@ def test_nautobot_facts(monkeypatch, tmp_path):
     inventory = inv.load({"source": "nautobot", "env_file": str(settings)})
     assert inventory.direct
     assert asyncio.run(inventory.refresh(None)) and seen == [("http://sot:8080", "abc", False)]
-    assert inventory.facts["xr1"] == inv.Facts("production", ("MgmtEth0/RP0/CPU0/0",))
-    assert inventory.label("xr2") == "lab" and inventory.label("xr3") == "production"
+    assert inventory.facts["xr1"] == inv.Facts(("MgmtEth0/RP0/CPU0/0",))
+    assert inventory.facts["xr2"] == inventory.facts["xr3"] == inv.Facts()
 
     monkeypatch.setattr(nautobot, "PAGE", 2)
     assert asyncio.run(inventory.refresh(None)) and len(inventory.facts) == 3
 
 
-def test_nautobot_without_a_token_or_an_answer_means_production(monkeypatch):
+def test_nautobot_without_a_token_or_an_answer_says_so(monkeypatch):
     from holddown.inventory import nautobot
     monkeypatch.delenv("NAUTOBOT_URL", raising=False)
     monkeypatch.delenv("NAUTOBOT_TOKEN", raising=False)
@@ -264,7 +248,6 @@ def test_nautobot_without_a_token_or_an_answer_means_production(monkeypatch):
     monkeypatch.setattr(nautobot, "_post", post)
     inventory = inv.load({"source": "nautobot", "env": {"NAUTOBOT_URL": "http://sot", "NAUTOBOT_TOKEN": "x"}})
     assert asyncio.run(inventory.refresh(None)) is False and "403" in inventory.error
-    assert inventory.label("xr2") == "production"
 
 
 def test_the_proxy_asks_a_direct_source_without_an_mcp_session(tmp_path, monkeypatch):
@@ -276,4 +259,4 @@ def test_the_proxy_asks_a_direct_source_without_an_mcp_session(tmp_path, monkeyp
                     + "\ninventory:\n  source: nautobot\n  env: {NAUTOBOT_URL: http://sot, NAUTOBOT_TOKEN: x}\n")
     policy = pol.load(path)
     asyncio.run(proxy.refresh_inventory(policy, None))
-    assert policy.label("xr2") == "lab" and policy.mgmt("xr1") == ("MgmtEth0/RP0/CPU0/0",)
+    assert policy.mgmt("xr1") == ("MgmtEth0/RP0/CPU0/0",)

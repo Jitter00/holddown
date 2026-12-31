@@ -25,7 +25,7 @@ upstream:
 devices:
   xe1: {platform: iosxe}
   xe2: {platform: iosxe}
-  xe3: {platform: iosxe, env: lab}
+  xe3: {platform: iosxe}
   xe4: {platform: iosxe}
   vsrx1: {platform: junos}
 tools:
@@ -38,7 +38,7 @@ commands:
   allow_prefixes: [show]
 topology:
   file: topology.yaml
-production:
+commits:
   deny_findings: [lockout]
   allow_findings: [description]
 """
@@ -296,7 +296,6 @@ def test_the_timers_are_sized_from_the_set_and_kept_under_the_policys_limit(poli
     short = dataclasses.replace(policy, max_timer=180)
     seconds, _, rule, reason = pol.set_timers(short, a_set("xe1", "xe2"))
     assert rule == "timer-too-long" and "needs 240 seconds" in reason
-    assert pol.set_timers(short, a_set("xe3", "xe3"))[2] == ""          # lab routers only
 
 
 def test_a_set_too_large_for_the_policys_timer_is_refused_before_any_commit(policy):

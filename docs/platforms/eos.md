@@ -49,8 +49,8 @@ Found on cEOS-lab 4.35.0F, while building this:
   different from the dry run's, does not confirm, and the switch rolls back.
 - **A setting given its default value is one of those.** A neighbour switched off with
   `<enabled>false</enabled>` is not switched on by `<enabled>true</enabled>`: the switch
-  takes the leaf away instead, the commit's list differs from the dry run's, and on a
-  production switch the change is not confirmed. Remove the leaf to switch the neighbour on:
+  takes the leaf away instead, the commit's list differs from the dry run's, and
+  the change is not confirmed. Remove the leaf to switch the neighbour on:
 
       <config><enabled xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0" nc:operation="remove"/></config>
 

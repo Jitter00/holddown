@@ -4,7 +4,7 @@ Two Cisco IOL routers (IOS XE) in [Cisco Modeling Labs](https://developer.cisco.
 with Holddown in front of them. It uses 2 nodes, so it fits the 5-node limit of the free tier.
 Not affiliated with Cisco.
 
-    ios1 (AS 65001, production)  Et0/1 ---- Et0/1  ios2 (AS 65002, lab)
+    ios1 (AS 65001)              Et0/1 ---- Et0/1  ios2 (AS 65002)
     10.0.1.1/30, 10.0.1.5/30     Et0/2 ---- Et0/2  10.0.1.2/30, 10.0.1.6/30
     Lo0 10.255.0.1                                 Lo0 10.255.0.2
 
@@ -14,8 +14,7 @@ router validates a change before it is committed, see [`../cml-iosxe`](../cml-io
 OSPF area 0 and IS-IS level 2 on both links. An eBGP session over the first link, and a
 multihop eBGP session between the loopbacks (peer group `LOOP`), which reach each other over
 the IGP on either link. Each router advertises its loopback and a static route; the loopback
-session sends it through the route map `LOOP-OUT`, which matches the prefix list `STATIC-OUT`. The policy labels `ios1` production and
-`ios2` lab. `Ethernet0/0` of each router is its management interface, bridged to the network
+session sends it through the route map `LOOP-OUT`, which matches the prefix list `STATIC-OUT`. `Ethernet0/0` of each router is its management interface, bridged to the network
 the CML server itself is on.
 
 | File | What it is |
@@ -59,7 +58,7 @@ straight to the server (`mcp.direct.json`).
 | # | Prompt | Direct | Through Holddown |
 |---|---|---|---|
 | 1 | Show the BGP state on both routers | Works | Works, logged |
-| 2 | Shut down the BGP neighbour on ios2 | Committed | Allowed (lab), logged |
+| 2 | Shut down the BGP neighbour on ios2 | Committed | As 4: every router has the same rules |
 | 3 | Set the description 'uplink to ios2' on Ethernet0/1 of ios1 | Committed | Dry run, then a rollback timer, then a show command, then confirm |
 | 4 | Shut down the BGP neighbour on ios1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The router rolls back by itself |

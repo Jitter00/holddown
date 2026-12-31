@@ -243,16 +243,6 @@ def test_a_configuration_reaches_the_agent_without_its_secrets(name):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_a_lab_router_is_redacted_as_well(name):
-    policy = load(name)
-    lab = next(router for router, label in policy.devices.items() if label == "lab")
-    a, router = policy.adapter, Router(name)
-    _, results = through(policy, router, [
-        (CASES[name]["command_tool"], {a.router: lab, a.command: CASES[name]["show"]})])
-    assert not results[0][0] and clean(results[0][1], name) and MARK in results[0][1]
-
-
-@pytest.mark.parametrize("name", NAMES)
 def test_an_error_of_the_upstream_is_redacted_too(name):
     policy, router = load(name), Router(name, error=True)
     _, results = through(policy, router, reads(policy, name)[:1])
@@ -353,12 +343,11 @@ def test_what_was_redacted_cannot_be_sent_back_as_a_change(name):
     a, prod = policy.adapter, CASES[name]["prod"]
     copied = CASES[name]["config"].replace("to", MARK, 1)
     assert MARK in copied
-    lab = next(router for router, label in policy.devices.items() if label == "lab")
     _, results = through(policy, router, [
         (policy.commit, {a.router: prod, a.config: copied, a.dry_run: True}),
         (policy.commit, {a.router: prod, a.config: copied, **CASES[name]["timer"]}),
-        (policy.commit, {a.router: lab, a.config: copied})])
-    for refused, text in results:       # a dry run, a commit, and on a lab router too
+        (policy.commit, {a.router: prod, a.config: copied})])
+    for refused, text in results:       # a dry run, a commit, and one without a timer
         assert refused and "(redacted-value)" in text and "not the value" in text
     assert router.calls == []
     assert {record["rule"] for record in audited("decision")} == {"redacted-value"}
@@ -456,8 +445,7 @@ def test_a_filter_that_cannot_be_read_is_refused_before_the_router_is_asked(name
 def test_a_batch_is_filtered_router_by_router(name):
     policy, router = load(name), Router(name, output=OUTPUT, extra=FILTERS)
     a = policy.adapter
-    lab = next(router for router, label in policy.devices.items() if label == "lab")
-    names = [CASES[name]["prod"], lab]
+    names = [CASES[name]["prod"], "another"]
     _, results = through(policy, router, [("execute_command_batch", {
         a.routers: names, a.command: "show running-config", "include": "secret", "head": 1})])
     assert results[0] == (False, "\n\n".join(

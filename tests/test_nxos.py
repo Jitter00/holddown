@@ -124,9 +124,7 @@ def test_an_inventory_names_the_management_interface():
     ("execute_command", {"router_name": "nx1", "command": "show system internal sysmgr state"}, Session(), "deny", "command-not-allowed"),
     ("execute_command", {"router_name": "nx1", "command": "show interface Ethernet1/1"}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
-    # lab
-    (TOOL, commit("nx2", BGP), Session(), "allow", "lab"),
-    # production
+    (TOOL, commit("nx2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("nx1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("nx1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("nx1", BGP, confirm_timeout_mins=2), planned("nx1", BGP, BGP_DIFF), "ask", "approval-required"),

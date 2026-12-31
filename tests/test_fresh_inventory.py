@@ -36,8 +36,8 @@ def port(name, there=None, active=True, mgmt=False, path=("2:c1",)):
             "_path": {"is_active": active, "path": list(path)} if there else None}
 
 
-def device(name, tag, *ports):
-    return {"name": name, "tags": [{"name": tag}], "location": {"name": "lab"},
+def device(name, *ports):
+    return {"name": name, "location": {"name": "lab"},
             "interfaces": list(ports)}
 
 
@@ -47,7 +47,7 @@ class Source:
     def __init__(self):
         self.reads, self.broken = 0, False
         self.devices = {
-            one: device(one, "env:production", port("GigabitEthernet1", mgmt=True),
+            one: device(one, port("GigabitEthernet1", mgmt=True),
                         port("GigabitEthernet2", other), port("GigabitEthernet3", other))
             for one, other in (("xe1", "xe2"), ("xe2", "xe1"))}
 
@@ -131,37 +131,11 @@ def test_a_commit_is_refused_when_the_source_says_otherwise(
 def test_a_change_elsewhere_in_the_source_changes_nothing(policy, source):  # noqa: F811
     async def script(call):
         await call(COMMIT, {**change("xe1"), "dry_run": True})
-        source.devices["new"] = device("new", "env:lab", port("GigabitEthernet9"))
+        source.devices["new"] = device("new", port("GigabitEthernet9"))
         return await call(COMMIT, {**change("xe1"), **TIMER})
 
     refused, _ = play(policy, Routers(), script)[1]
     assert not refused and events("committed")
-
-
-def test_a_lab_router_made_production_needs_what_production_needs(policy, source):  # noqa: F811
-    source.devices["xe1"]["tags"] = [{"name": "env:lab"}]
-    routers = Routers(GI2)
-
-    async def script(call):
-        await call(COMMIT, {**change("xe1"), "dry_run": True})
-        source.devices["xe1"]["tags"] = [{"name": "env:production"}]
-        return await call(COMMIT, {**change("xe1"), **TIMER})
-
-    refused, text = play(policy, routers, script)[1]
-    assert refused and "(approval-required)" in text and routers.sent(COMMIT) == []
-
-
-def test_a_source_that_is_down_at_the_commit_makes_every_router_production(
-        policy, source):  # noqa: F811
-    source.devices["xe1"]["tags"] = [{"name": "env:lab"}]
-    routers = Routers(GI2)
-
-    async def script(call):
-        source.broken = True
-        return await call(COMMIT, {**change("xe1"), **TIMER})
-
-    refused, text = play(policy, routers, script)[1]
-    assert refused and "(plan-first)" in text and routers.sent(COMMIT) == []
 
 
 def test_an_approved_set_is_refused_when_the_source_says_otherwise(
@@ -215,7 +189,7 @@ def test_a_plan_read_back_from_disk_compares_the_same(policy, source, tmp_path):
     back = plans["a" * 64]
     again = pol.impact_record(policy, [("xe1", back.diff)], back.state)
     assert pol.inventory_moved(policy, back.impact, again,
-                               [("xe1", "production", back.mgmt)]) == []
+                               [("xe1", back.mgmt)]) == []
 
 
 # --- what is read
@@ -283,7 +257,6 @@ def test_more_objects_than_the_policy_allows_is_an_error(monkeypatch):
     assert read_netbox(monkeypatch, {"max_objects": 2})[0].error == ""      # it has two devices
     inventory, _ = read_netbox(monkeypatch, {"max_objects": 1})             # in one page
     assert "more than 1 objects (max_objects)" in inventory.error
-    assert inventory.label("a") == "production"
 
     def endless(url, token, verify):
         return {"count": 900, "next": "more", "results": [{"id": 1, "name": "a"}] * 100}
@@ -294,13 +267,13 @@ def test_more_objects_than_the_policy_allows_is_an_error(monkeypatch):
 
 
 def test_more_devices_than_the_policy_allows_in_nautobot(monkeypatch):
-    monkeypatch.setattr(nautobot, "_post", lambda *args: [device("a", "env:lab"),
-                                                          device("b", "env:lab")])
+    monkeypatch.setattr(nautobot, "_post", lambda *args: [device("a"),
+                                                          device("b")])
     env = {"NAUTOBOT_URL": "http://x", "NAUTOBOT_TOKEN": "t"}
     for limit, fine in ((2, True), (1, False)):
         inventory = inv.load({"source": "nautobot", "max_objects": limit, "env": env})
         assert asyncio.run(inventory.refresh(None)) is fine
-        assert inventory.label("a") == ("lab" if fine else "production")
+        assert set(inventory.facts) == ({"a", "b"} if fine else set())
 
 
 @pytest.mark.parametrize("said, why", [
@@ -319,7 +292,7 @@ def test_a_circuit_behind_a_patch_panel_in_netbox(monkeypatch, said, why):
 
 @pytest.mark.parametrize("status, why", [("Active", ""), ("Offline", "its circuit is offline")])
 def test_a_circuit_behind_a_patch_panel_in_nautobot(monkeypatch, status, why):
-    devices = [device(one, "env:lab", port("e1", other, path=("2:c1", "9:panel", "53:end")))
+    devices = [device(one, port("e1", other, path=("2:c1", "9:panel", "53:end")))
                for one, other in (("a", "b"), ("b", "a"))]
     queries = []
 
@@ -334,5 +307,3 @@ def test_a_circuit_behind_a_patch_panel_in_nautobot(monkeypatch, status, why):
         {"NAUTOBOT_URL": "http://x", "NAUTOBOT_TOKEN": "t"}))
     assert raw["left_out"] == ([f"a:e1 - b:e1 ({why})"] if why else [])
     assert '(limit: $limit, offset: $offset, location: ["ams"], tags: ["x", "y"])' in queries[0]
-
-

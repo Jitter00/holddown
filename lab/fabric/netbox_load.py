@@ -12,7 +12,6 @@ How the design is held
 - One tenant, `holddown-fabric`, on everything: it is how `render.py` finds the lab.
 - Sites: `dc1` for the leaves, spines and edges; `transit-a` and `peer-b` for the two
   routers that stand for other networks.
-- Environment: tag `env:production` or `env:lab` on the device, which Holddown reads.
 - Local AS: custom field `local_asn` on the device.
 - Links: a cable between two interfaces inside the fabric; towards the transit and the
   peer, a circuit with a cable to each termination.
@@ -34,31 +33,30 @@ FABRIC_AS, TRANSIT_AS, PEER_AS = 65000, 64496, 64497
 SITES = {"dc1": [FABRIC_AS], "transit-a": [TRANSIT_AS], "peer-b": [PEER_AS]}
 ROLES = {"leaf": "4caf50", "spine": "2196f3", "edge": "ff9800",
          "transit": "9e9e9e", "peer": "607d8b"}
-ENVS = {"production": "f44336", "lab": "4caf50"}
 PREFIXES = {"10.0.0.0/24": "Fabric loopbacks", "10.1.0.0/24": "Fabric links",
             "192.0.2.0/24": "Links to transit and peers",
             "172.31.97.0/24": "Management", "203.0.113.0/24": "Announced to the Internet"}
 
-# name: (role, site, environment, AS, loopback, management, config context)
+# name: (role, site, AS, loopback, management, config context)
 DEVICES = {
-    "leaf1": ("leaf", "dc1", "production", FABRIC_AS, "10.0.0.1/32", "172.31.97.11/24",
+    "leaf1": ("leaf", "dc1", FABRIC_AS, "10.0.0.1/32", "172.31.97.11/24",
               {"bgp": {"originate": ["203.0.113.0/25"]}}),
-    "leaf2": ("leaf", "dc1", "production", FABRIC_AS, "10.0.0.2/32", "172.31.97.12/24",
+    "leaf2": ("leaf", "dc1", FABRIC_AS, "10.0.0.2/32", "172.31.97.12/24",
               {"bgp": {"originate": ["203.0.113.128/25"]}}),
-    "spine1": ("spine", "dc1", "production", FABRIC_AS, "10.0.0.3/32", "172.31.97.13/24",
+    "spine1": ("spine", "dc1", FABRIC_AS, "10.0.0.3/32", "172.31.97.13/24",
                {"bgp": {"route_reflector": True}}),
-    "spine2": ("spine", "dc1", "production", FABRIC_AS, "10.0.0.4/32", "172.31.97.14/24",
+    "spine2": ("spine", "dc1", FABRIC_AS, "10.0.0.4/32", "172.31.97.14/24",
                {"bgp": {"route_reflector": True}}),
-    "edge1": ("edge", "dc1", "production", FABRIC_AS, "10.0.0.5/32", "172.31.97.15/24",
+    "edge1": ("edge", "dc1", FABRIC_AS, "10.0.0.5/32", "172.31.97.15/24",
               {"bgp": {"originate": ["203.0.113.0/24"],
                        "local_preference": {"TRANSIT": 100, "PEER": 200}}}),
-    "edge2": ("edge", "dc1", "production", FABRIC_AS, "10.0.0.6/32", "172.31.97.16/24",
+    "edge2": ("edge", "dc1", FABRIC_AS, "10.0.0.6/32", "172.31.97.16/24",
               {"bgp": {"originate": ["203.0.113.0/24"],
                        "local_preference": {"TRANSIT": 100, "PEER": 200}}}),
-    "transit1": ("transit", "transit-a", "lab", TRANSIT_AS, "198.51.100.1/32",
+    "transit1": ("transit", "transit-a", TRANSIT_AS, "198.51.100.1/32",
                  "172.31.97.17/24",
                  {"bgp": {"originate": ["0.0.0.0/0", "198.51.100.0/24", "198.18.0.0/24"]}}),
-    "peer1": ("peer", "peer-b", "lab", PEER_AS, "198.18.0.1/32", "172.31.97.18/24",
+    "peer1": ("peer", "peer-b", PEER_AS, "198.18.0.1/32", "172.31.97.18/24",
               {"bgp": {"originate": ["198.18.0.0/24"]}}),
 }
 
@@ -141,9 +139,6 @@ def load(api):
         "description": "BGP autonomous system number configured on the device"})
     roles = {name: named(api, "dcim/device-roles/", name, color=colour)["id"]
              for name, colour in ROLES.items()}
-    tags = {name: api.ensure("extras/tags/", {"slug": f"env-{name}"}, {
-        "name": f"env:{name}", "slug": f"env-{name}", "color": colour,
-        "description": f"Environment: {name}"})["id"] for name, colour in ENVS.items()}
     nokia = named(api, "dcim/manufacturers/", "nokia")["id"]
     model = api.ensure("dcim/device-types/", {"slug": "7220-ixr-d2l"}, {
         "manufacturer": nokia, "model": "7220 IXR-D2L", "slug": "7220-ixr-d2l",
@@ -166,11 +161,11 @@ def load(api):
             **({"role": role} if role else {})})
 
     devices = {}
-    for name, (role, site, env, asn, loopback, mgmt, context) in DEVICES.items():
+    for name, (role, site, asn, loopback, mgmt, context) in DEVICES.items():
         device = api.ensure("dcim/devices/", {"name": name, "tenant_id": tenant}, {
             "name": name, "site": sites[site], "tenant": tenant, "device_type": model,
             "role": roles[role], "platform": platform, "status": "active",
-            "tags": [tags[env]], "custom_fields": {"local_asn": asn},
+            "custom_fields": {"local_asn": asn},
             "local_context_data": context}, update=True)
         devices[name] = device["id"]
         address(interface(device["id"], "lo0", "virtual", "loopback"), loopback, "loopback")

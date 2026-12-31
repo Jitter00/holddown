@@ -28,7 +28,7 @@ CHANGING = """\
 READ_ONLY = """\
   # No commit and no confirm tool: this server is read-only through Holddown. It has no
   # dry run and no commit that a router takes back by itself, so its tools that change a
-  # router are hidden and cannot be listed above. What follows about changes (production,
+  # router are hidden and cannot be listed above. What follows about changes (commits,
   # approvals, checks) is not used."""
 
 TEMPLATE = """\
@@ -46,10 +46,6 @@ upstream:
   command: {command}
   args: [{args}]
 {hint}
-# Environment label per router: production or lab. A router not listed is production.
-devices:
-{devices}
-
 tools:
   hidden: [{hidden}]
   read: [{read}]
@@ -68,7 +64,9 @@ commands:
 #                                 # the whole match when there is none
 #   secrets: false                # turn redaction off
 
-production:
+# Every change needs a dry run, a rollback timer, and an approval unless each of its
+# findings is in `allow_findings`. Reads need nothing.
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # What the impact analysis makes a change meet: approve (a human approval even for an
@@ -132,7 +130,7 @@ topology:
 # back at once that is not in the state it is held to, where the server has a tool for that.
 # Without it a change has until its rollback timer.
 # `baseline` is for changes nobody wrote checks for, an agent's own above all: Holddown
-# reads a production router before a commit and again before the confirm, and what was up
+# reads a router before a commit and again before the confirm, and what was up
 # before the change has to be up after it (interfaces, OSPF neighbours), and no routing
 # table may have lost more than `routes_drop_percent` of its routes. A change that means to
 # take something down says so with its dry run (expected_down), and then always needs a
@@ -275,11 +273,6 @@ def _disconnected(record):
     return False
 
 
-def _env(label):
-    """A router's environment as shown after its name: nothing for production, the default."""
-    return "" if label == "production" else f" ({label})"
-
-
 def fields(record):
     """What `holddown show` says about an approval record: ([(label, first line, further
     lines)], the heading of the diff, the diff). The Slack message shows these same fields.
@@ -296,13 +289,13 @@ def fields(record):
     members = record.get("change_set")
     if members:
         field("Change set", f"{len(members)} routers, confirmed all or none",
-              [f"{index}. {member['router']}{_env(member['label'])}: "
+              [f"{index}. {member['router']}: "
                f"{', '.join(member['findings']) or 'no change found'}"
                for index, member in enumerate(members, 1)])
     else:
         alone = record["findings"] == ["record"]        # no router: holddown/record.py
         field("System" if alone else "Router",
-              f"{record['router']}{_env(record['label'])}")
+              record["router"])
         field("Category", "the record alone, no change on a router" if alone else
               ", ".join(record["findings"]))
     request = record.get("change") or {}
@@ -464,12 +457,11 @@ def cmd_init(args):
     own = _home(path.parent / "devices.json")
     upstream = args.upstream or [own if word.endswith("devices.json") else word
                                  for word in a.upstream]
-    devices = "\n".join(f"  {name}: lab" for name in args.lab) or "  # router-name: lab"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(TEMPLATE.format(
         adapter=a.name, command=upstream[0], args=", ".join(map(_arg, upstream[1:])),
         hint=a.upstream_hint,
-        devices=devices, hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
+        hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
         command_tools=", ".join(a.tools["command"]),
         changing=READ_ONLY if a.read_only else CHANGING.format(
             commit=a.tools["commit"], confirm=a.tools["confirm"]),
@@ -477,9 +469,7 @@ def cmd_init(args):
     print(f"wrote {path}")
     topology = path.parent / "topology.yaml"
     if not topology.exists():
-        routers = "".join(f"  {name}:\n    site: \"\"\n    loopbacks: []\n    interfaces: {{}}\n"
-                          for name in args.lab)
-        topology.write_text(TOPOLOGY.format(devices=routers or "  {}\n"))
+        topology.write_text(TOPOLOGY.format(devices="  {}\n"))
         print(f"wrote {topology}: list your routers, their addresses and the links between them")
     if own in upstream and not args.upstream:
         print(f"it starts the upstream server with the device list {own}: put your "
@@ -696,8 +686,6 @@ def main():
     of_network(p)
     p.add_argument("--upstream", nargs=argparse.REMAINDER,
                    help="command that starts the MCP server to guard (must come last)")
-    p.add_argument("--lab", action="append", default=[], metavar="ROUTER",
-                   help="router to label lab (repeatable); all others are production")
     p.add_argument("--adapter", choices=adapters.NAMES, default="junos_netconf",
                    help="which upstream server and platform the policy is for (default: "
                         "junos_netconf, Junos through multivendor-netconf-mcp)")

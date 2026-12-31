@@ -10,7 +10,7 @@ not from a test.
 
 ## What is protected
 
-1. **The configuration and reachability of production routers.** This is what Holddown is
+1. **The configuration and reachability of the routers.** This is what Holddown is
    for.
 2. **The record of what was asked, decided and approved** (the audit log and the approval
    records).
@@ -56,7 +56,7 @@ section); where it is not built that way, B wins.
 | An approver | Read the diff before signing; keep the signing key from the agent | The approval rule is void for that approver |
 | Slack, its workspace's administrators and the Slack app's collaborators, if approvals are taken in Slack (`approvals: slack`) | Report truthfully which member pressed a button; keep the app's tokens | Anyone who can make Slack report a press, or who holds the tokens and can post as the app, can get a request approved in a listed approver's name. The requests and their diffs are readable by Slack and by whoever is in the channel |
 | The user the Slack service runs as, if used | Hold the service's signing key and tokens | Any pending request can be approved in any listed approver's name, four eyes included: two names can be signed for with the one key |
-| The source of truth (NetBox, Nautobot), if used | Say which routers are production and which interfaces are management | A production router is treated as lab, with no restrictions |
+| The source of truth (NetBox, Nautobot), if used | Say which interfaces are management, and how the routers are connected | A change to a management interface is not seen as a lockout and needs only an approval; the impact analysis misleads the approver |
 | The agent, its machine and its model | Nothing | |
 
 ## What the deployment has to guarantee
@@ -85,7 +85,7 @@ insists on a terminal, but that is a courtesy, not a control: a program can prov
 
 ## What Holddown stops
 
-For attacker A, on a router labelled production. The unit tests cover every row; the runs
+For attacker A, on any router. The unit tests cover every row; the runs
 on real routers are recorded in the README and in each lab's README, and they did not
 cover every row on every vendor.
 
@@ -95,27 +95,27 @@ cover every row on every vendor.
 | Write a file on the router through a `show` command | Pipes are refused (Cisco) or limited to stages that read (Junos, SR Linux); `>` is refused (SR Linux); show commands with a word known to write or clear are refused (Cisco). See gap 9 |
 | Read a password hash, an encoded key or an SNMP community out of the configuration, a show command or a diff | Every reply is redacted where it leaves the proxy, whichever tool or transport it came through; an approver signs the redacted diff |
 | Find a secret out by guessing: a filter pattern, a section name or a piece of evidence that matches only when the guess is right | The filters of the command tools are applied by the proxy to the redacted output; `grep` is refused on SR Linux; evidence is looked for in the redacted output |
-| Put the redaction mark back into a change, so that it becomes the password | A change whose text holds the mark is refused (`redacted-value`), on lab routers too |
+| Put the redaction mark back into a change, so that it becomes the password | A change whose text holds the mark is refused (`redacted-value`) |
 | Run a second command behind a `show`, with a carriage return | A command has to be one line of printable ASCII |
 | Use a tool the rules do not know (PFE shell, templates, any new upstream tool) | Only tools named in the policy are listed or forwarded |
 | Commit without showing the change first | A commit is refused unless the same router and text were dry-run in this session |
 | Describe a change as something milder than it is | Findings come from the diff the router reports at the dry run, not from the agent's words or its configuration text (`ios` is the exception, below) |
 | Slip the real change past the rules in an argument they do not read | Calls with arguments the upstream does not declare are refused; so are a dry-run flag or timer that could be read two ways |
-| Commit an approved change onto a configuration that has moved since its dry run (another approved change went in first) | On production routers the change is dry-run again just before the commit, and the commit is refused (`config-changed`) unless the router's diff is still the one that was approved |
+| Commit an approved change onto a configuration that has moved since its dry run (another approved change went in first) | The change is dry-run again just before the commit, and the commit is refused (`config-changed`) unless the router's diff is still the one that was approved |
 | Change something else after approval | The approval is signed over the change's hash (router, format, text), the diff recorded at the dry run and a nonce held in the proxy's memory |
 | Approve its own request | It cannot sign. An approval file written by hand, or signed by a key not in `allowed_signers`, is rejected. With approvals in Slack, the service's key answers only in the name of an approver the policy lists, and that name is part of what is signed. An agent that can act in an approver's Slack (a browser it drives, a signed-in session it can reach) can press the button: see "Who is trusted" |
 | Reuse an approval | Used once; lapses after `ttl_minutes`; tied to the request and the proxy session that issued it |
 | Cut management access | A change with a `lockout` finding is refused, with or without approval |
-| Leave a production change in place unattended | The commit must carry a rollback timer; the confirm needs a `show` command first |
+| Leave a change in place unattended | The commit must carry a rollback timer; the confirm needs a `show` command first |
 | Claim to be working for someone else | The requester's name comes from the forced command on the bastion, not from the agent |
 | Remove or rewrite audit entries | The agent has no access to the bastion's files |
 
 With `four_eyes`, a person whose agent asked for a change cannot be the one who approves it,
 unless the policy also has `break_glass` and they give a reason that is signed and logged.
 
-What an agent does not know fails closed: an unknown router is production, an unclassified
-line of a diff is `other` and needs approval, an unreadable inventory makes every router
-production, an unknown tool is refused.
+What an agent does not know fails closed: an unclassified line of a
+diff is `other` and needs approval, an unreadable inventory leaves the management interfaces
+last read in use, an unknown tool is refused.
 
 ## What Holddown only limits
 
@@ -146,7 +146,7 @@ production, an unknown tool is refused.
   `reachable` and `prefixes` on `holddown_change_set` only add to what a set is held to;
   they take nothing away from the policy's or the change file's. A ping is a command
   Holddown runs on a router, to an IPv4 address the agent or the policy named, five
-  packets, once per look: an agent can so make a production router ping any address
+  packets, once per look: an agent can so make a router ping any address
   that router can reach, which is no more than `ping` in `allow_prefixes` gives it, and
   it sees only whether the check passed. A check proves what it tried: one path from one
   source at one moment.
@@ -243,7 +243,7 @@ production, an unknown tool is refused.
   management, and an AAA or DNS server made unreachable by a change elsewhere. The new
   patterns were tested with written examples, not with diffs from the routers.
 - **Allowlisted changes need nobody.** By default that is interface descriptions. The text
-  is the agent's, on a production router, with no approval; it can carry misleading text or
+  is the agent's, with no approval; it can carry misleading text or
   instructions aimed at the next person or tool that reads it.
 - **The check before a confirm covers BGP sessions, and more only where it is set.** The
   agent's own look is nominal: any `show` command satisfies it. Since 2026-12-01 the proxy also reads
@@ -284,12 +284,9 @@ Holddown has not been run that way.
 login, the device credentials, or an approval key without a person present needs no way
 round the rules.
 
-**Lab routers.** A router labelled lab is unrestricted apart from the command filter. A
-wrong label, or a lab router that exchanges routes with production (as in this project's own
-labs), lets an unrestricted change reach production.
-
-**Whoever decides the labels.** With an inventory, anyone who can write to the source of
-truth can make a router lab or unmark a management interface.
+**Whoever writes the source of truth.** With an inventory, anyone who can write to it can
+unmark a management interface. A change to that interface is then no `lockout`: it needs an
+approval, and is not refused.
 
 **People.** An approver, or two acting together under `four_eyes`, can approve anything.
 `four_eyes` compares names as text: one person with two names, or an administrator who adds
@@ -317,7 +314,7 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    when a timer has run out whichever proxy of that vendor gets a call next looks at the
    router. Plans and requests are kept per person: a reconnect goes on with its dry run
    and its approval, another person's agent has neither. A dry run is good for
-   `production.plan_ttl_minutes` (60 unless set). The copy of a request that a signature is
+   `commits.plan_ttl_minutes` (60 unless set). The copy of a request that a signature is
    checked against used to be in the proxy's memory and is now a file that only the
    proxy's user can write; whoever becomes that user could always forward calls
    unchecked. Calls of the commit tool are
@@ -340,10 +337,10 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    `junos_netconf` the two are compared by findings, so another change of a kind the
    approved one already had passes. On `ios` the dry run's
    list is the server's forecast, so only the findings are compared: the commit may not
-   hold a kind of change the dry run did not. On a lab router, or without a timer, a
-   difference is logged and reported and nothing is undone.
+   hold a kind of change the dry run did not. Every commit has a
+   timer, so a commit that differs is undone by the router.
 3. **The timer is the agent's choice, up to a limit.** Since 2026-12-01 the policy caps it
-   on production routers (`production.max_timer_minutes`, 15 unless set), the approver is
+   (`commits.max_timer_minutes`, 15 unless set), the approver is
    shown it, and a retry after the approval cannot use a longer one. The timer shown is
    not part of what the approver signs.
 4. **A change that outlives its timer is reported, not undone.** When a timer has run out

@@ -1,17 +1,11 @@
 # Holddown policy for the SR Linux lab. Paths are relative to the repository root, so start
 # the proxy there:  HOLDDOWN_POLICY=lab/srlinux/policy.yaml holddown proxy
-# (or run `holddown init --adapter srlinux --lab srl2` for a policy in ~/.config/holddown).
+# (or run `holddown init --adapter srlinux` for a policy in ~/.config/holddown).
 
 upstream:
   adapter: srlinux
   command: holddown-srlinux-mcp
   args: [-f, lab/srlinux/devices.json]
-
-# Environment label per router. A router not listed here is production.
-devices:
-  srl1: production
-  srl2: lab
-  srl3: production
 
 tools:
   hidden: []
@@ -24,7 +18,7 @@ tools:
 commands:
   allow_prefixes: [show, info]
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`

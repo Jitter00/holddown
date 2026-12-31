@@ -86,7 +86,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
     note = ""
 
     def result(decision, rule, reason, **who):
-        return pol.Verdict(decision, rule, reason, verdict.label, digest, verdict.findings,
+        return pol.Verdict(decision, rule, reason, digest, verdict.findings,
                            **who)
 
     request = session.requests.get(digest)
@@ -182,7 +182,7 @@ def _approval_gate(verdict, plan, session, policy, timer=0, members=None, change
         st.write_approval(request.id, {
             "id": request.id, "hash": digest, "nonce": request.nonce, "status": "pending",
             "requested_at": now, "proxy_pid": os.getpid(), "router": plan.router,
-            "label": verdict.label, "findings": list(verdict.findings), **policy.origin,
+            "findings": list(verdict.findings), **policy.origin,
             "requester": session.user, "four_eyes": policy.four_eyes or verdict.four_eyes,
             "timer_seconds": timer,
             # What an approver is shown and signs, and Slack with them: without the
@@ -252,8 +252,7 @@ def _set_gate(verdict, session, policy, timer):
     on_file = pol.read_change(policy, change_set.change)[0] if change_set.change else None
     request = ({"name": change_set.change, "summary": (on_file or {}).get("summary", "")}
                if change_set.change else None)
-    members = [{"router": m["router"], "label": policy.label(m["router"]),
-                "findings": list(m["findings"])} for m in change_set.members]
+    members = [{"router": m["router"], "findings": list(m["findings"])} for m in change_set.members]
     answer = _approval_gate(verdict, whole, session, policy, timer, members, request,
                             [(m["router"], m["diff"]) for m in change_set.members])
     return dataclasses.replace(answer, change_set=change_set.hash)
@@ -457,7 +456,7 @@ async def write_journal(policy, session):
 async def refresh_inventory(policy, source, fresh=False):
     """Read the inventory again if it is due. For a call that needs it `fresh` that is
     unless a read has begun since the call came in: calls that wait together share one.
-    A failure is logged and leaves every router production until a later read succeeds."""
+    A failure is logged and leaves the facts last read in use."""
     if policy.inventory is None:
         return
     since = time.time() if fresh else None
@@ -766,13 +765,13 @@ def build(upstream, policy, session, source=None):
         return {"source": source.name, "kind": source.kind, "query": query,
                 "lines": lines, "total": total, "at": int(time.time())}
 
-    async def validated(name, routers, label, findings, diff, why, proof, brief=None):
+    async def validated(name, routers, findings, diff, why, proof, brief=None):
         """What the policy's validator says of a reason: its note when it accepts it.
         It is a program a person chose; it is given the change, the reason and the
         evidence as JSON, and refuses by exiting with another status than 0. One that
         cannot be run, or does not answer in time, refuses as well."""
         payload = json.dumps({
-            "routers": list(routers), "label": label, "findings": list(findings),
+            "routers": list(routers), "findings": list(findings),
             "diff": policy.redact.text(diff), "reason": why, "evidence": proof,
             "user": session.user,
             **{key: value for key, value in (brief or {}).items() if value}}).encode()
@@ -795,7 +794,7 @@ def build(upstream, policy, session, source=None):
                    f"This policy has a program that judges the reason for a change, and "
                    f"it could not be run or did not answer ({type(error).__name__}). This "
                    f"is a fault in the Holddown installation, not in the change: do not "
-                   f"retry, tell the human.", routers, label)
+                   f"retry, tell the human.", routers)
         st.audit("reason-validated", routers=list(routers), accepted=status == 0,
                  note=note, reason=why)
         if status:
@@ -803,7 +802,7 @@ def build(upstream, policy, session, source=None):
                    "The program this policy has to judge the reason for a change did "
                    "not accept yours" + (f": {note}" if note else ".")
                    + " The dry run is not on record. Do not reword the reason to get it "
-                     "through: tell the human what you found.", routers, label)
+                     "through: tell the human what you found.", routers)
         return note
 
     def told(tool):
@@ -882,10 +881,10 @@ def build(upstream, policy, session, source=None):
         st.audit("filter-list", router=router, lists=hit, read=guards is not None)
         return tuple(sorted({*found, "lockout.filter"}))
 
-    async def witnessed(router, a, plan, digest, label):
+    async def witnessed(router, a, plan, digest):
         """Why the commit just made is not the change of its dry run, as the policy's
         witness saw it on the router itself; "" when it is, and when there is no
-        witness for this router. A production router that the witness cannot read is
+        witness for this router. A router that the witness cannot read is
         held back as one whose commit differs, unless the policy says otherwise."""
         if not (policy.witness and a.witness_command):
             return ""
@@ -894,7 +893,7 @@ def build(upstream, policy, session, source=None):
         st.audit("witness-read", router=router, hash=digest[:8],
                  read=text is not None, same=not problem, note=problem,
                  **({"witness": policy.redact.text(text)} if problem and text else {}))
-        if text is None and not (policy.witness_required and label == "production"):
+        if text is None and not policy.witness_required:
             return ""
         return problem
 
@@ -1199,13 +1198,13 @@ def build(upstream, policy, session, source=None):
         st.audit("state-compared", router=router, hash=digest[:8], changed=changed, **where)
         return changed
 
-    async def diff_problem(router, args, judged, label, digest, **where):
+    async def diff_problem(router, args, judged, digest, **where):
         """Why the change in `args` would not make the diff that was judged, if the router
-        were asked now: "" when it still would, or where production is not rechecked.
+        were asked now: "" when it still would, or where the policy asks for no recheck.
         The change is dry-run again just before its commit; an approval is for a diff,
         and a configuration that moved since (another change, a person on the console)
         makes another one."""
-        if not (policy.recheck_diff and label == "production"):
+        if not policy.recheck_diff:
             return ""
         a = policy.adapter_for(router)
         again = {key: args[key] for key in (a.router, a.config, a.format)
@@ -1424,53 +1423,53 @@ def build(upstream, policy, session, source=None):
             reason = (f"Another commit or dry run is being made on {router} right now, and "
                       f"it has not finished within {st.RESERVE_WAIT} seconds. Nothing was "
                       f"sent to {router}. Try the identical call again in a moment.")
-            st.audit("decision", tool=name, routers=[router], label=policy.label(router),
-                     verdict="deny", rule="router-busy", reason=reason, hash="", findings=[],
+            st.audit("decision", tool=name, routers=[router], verdict="deny", rule="router-busy",
+                     reason=reason, hash="", findings=[],
                      command=None, dry_run=bool(args.get(s.dry_run)))
             raise Refused(f"Holddown refused this call (router-busy). {reason}") from None
 
     def reason_refusal(args, why, alone, claims=None, brief=None):
-        """(rule, reason, routers, label) when a call of the commit tool cannot go on
+        """(rule, reason, routers) when a call of the commit tool cannot go on
         for what it says, or does not say, about why; nothing otherwise. The reason
         belongs to the dry run: that is what the commit and the approver go by."""
         router = str(args.get(s.router, ""))
-        a, label = policy.adapter_for(router), policy.label(router)
+        a = policy.adapter_for(router)
         if a is None:
             return None
         if args.get(a.dry_run):
-            if policy.reason_required and alone and label == "production" and not why:
+            if policy.reason_required and alone and not why:
                 return ("reason-required",
-                        f"{router} is production, and this policy wants to know why a "
-                        f"change is made. If a person asked for it through a change "
+                        f"This policy wants to know why a change on {router} "
+                        f"is made. If a person asked for it through a change "
                         f"request, make it with {pol.SET_TOOL} and the request's name as "
                         f"`change`. If you decided on it yourself, dry-run it again with "
                         f"`{pol.REASON}`: what you saw and what the change is meant to do.",
-                        [router], label)
-            if (policy.evidence_required and alone and label == "production" and why
+                        [router])
+            if (policy.evidence_required and alone and why
                     and not claims):
                 return ("evidence-required",
-                        f"{router} is production, and this policy takes a reason only "
+                        f"For a change on {router} this policy takes a reason only "
                         f"with `{pol.EVIDENCE}`: show commands you have run, and the text "
                         f"in their output that the reason rests on. Holddown reads them "
-                        f"itself.", [router], label)
+                        f"itself.", [router])
             expected = (brief or {}).get("expected")
             if expected:
                 problem = expected_refusal(router, expected)
                 if problem:
-                    return (*problem, [router], label)
-            if (policy.summary_required and alone and label == "production" and why
+                    return (*problem, [router])
+            if (policy.summary_required and alone and why
                     and not ((brief or {}).get("summary") and (brief or {}).get("affected"))):
                 return ("summary-required",
-                        f"{router} is production, and this policy takes a reason only "
+                        f"For a change on {router} this policy takes a reason only "
                         f"with `{pol.SUMMARY}` (what the change does) and "
                         f"`{pol.AFFECTED}` (the devices, sessions and services it could "
-                        f"affect), for the human who approves it.", [router], label)
+                        f"affect), for the human who approves it.", [router])
             return None
         if claims is not None or brief:
             return ("bad-argument",
                     f"`{pol.EVIDENCE}`, `{pol.SUMMARY}`, `{pol.AFFECTED}` and "
                     f"`{pol.EXPECTED}` go with the dry run of a change, where Holddown "
-                    f"records them. Commit without them.", [router], label)
+                    f"records them. Commit without them.", [router])
         plan = session.plans.get(pol.change_hash(a, router, args))
         if why and plan is not None and why != plan.reason:
             return ("reason-differs",
@@ -1478,17 +1477,17 @@ def build(upstream, policy, session, source=None):
                     + (f"another `{pol.REASON}`" if plan.reason else f"no `{pol.REASON}`")
                     + f", and the reason is recorded with the dry run. Commit without "
                       f"`{pol.REASON}`, or dry-run the change again with the one you mean.",
-                    [router], label)
+                    [router])
         return None
 
     def held_kinds(router):
         """The kinds of state a change on this router is held to by what the proxy
         reads itself: the policy's baseline, where the platform can be read for it, and
         the BGP sessions."""
-        a, label = policy.adapter_for(router), policy.label(router)
-        if a is None or label != "production":
+        a = policy.adapter_for(router)
+        if a is None:
             return []
-        return [*(["bgp"] if watched_on(router, a, label) else []),
+        return [*(["bgp"] if watched_on(a) else []),
                 *(kind for kind in policy.baseline if kind in a.baseline)]
 
     def expected_refusal(router, expected):
@@ -1519,7 +1518,7 @@ def build(upstream, policy, session, source=None):
         router = args.get(s.router, "")
         a = policy.adapter_for(router) if isinstance(router, str) else None
         if (policy.inventory is None or name != policy.commit or a is None
-                or args.get(a.dry_run) or policy.label(router) != "production"):
+                or args.get(a.dry_run)):
             return
         digest = pol.change_hash(a, router, args)
         plan = session.plans.get(digest)
@@ -1527,12 +1526,12 @@ def build(upstream, policy, session, source=None):
             return
         moved = pol.inventory_moved(
             policy, plan.impact, impact_of(policy, [(router, plan.diff)], plan.state),
-            [(router, "production", plan.mgmt)])
+            [(router, plan.mgmt)])
         if moved:
             session.plans.pop(digest, None)
             session.requests.pop(digest, None)
-            st.audit("decision", tool=name, routers=[router], label="production",
-                     verdict="deny", rule="inventory-changed", reason="; ".join(moved),
+            st.audit("decision", tool=name, routers=[router], verdict="deny",
+                     rule="inventory-changed", reason="; ".join(moved),
                      hash=digest[:8], findings=list(plan.findings), command=None,
                      dry_run=False)
             raise inventory_refusal(moved, "dry-run the change again")
@@ -1549,13 +1548,13 @@ def build(upstream, policy, session, source=None):
                 "deny", "unknown-argument",
                 f"{name} does not declare the argument(s) {', '.join(extra)}, so Holddown "
                 f"will not forward them. Declared arguments: {declared}.",
-                verdict.label, verdict.change_hash)
+                verdict.change_hash)
         if verdict.decision == "ask":
             verdict = _approval_gate(verdict, session.plans[verdict.change_hash], session,
                                      policy, s.timer_seconds * int(args.get(s.timer) or 0))
         routers = pol.routers_of(s, args)
-        st.audit("decision", tool=name, routers=routers, label=verdict.label,
-                 verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
+        st.audit("decision", tool=name, routers=routers, verdict=verdict.decision,
+                 rule=verdict.rule, reason=verdict.reason,
                  hash=verdict.change_hash[:8], findings=list(verdict.findings),
                  command=args.get(s.command), dry_run=bool(args.get(s.dry_run)),
                  **_in_set(verdict))
@@ -1570,9 +1569,9 @@ def build(upstream, policy, session, source=None):
                 return await sent(name, args, verdict, a, alone)
         return await sent(name, args, verdict, a, alone, why, proof, brief)
 
-    def watched_on(router, a, label):
+    def watched_on(a):
         """Whether the proxy reads the BGP sessions of a router around a change."""
-        return bool(a.bgp_command and policy.bgp_check and label == "production")
+        return bool(a.bgp_command and policy.bgp_check)
 
     async def bgp_problems(router, held, down=()):
         """Why the BGP sessions of a router are not what its unconfirmed change means them
@@ -1726,7 +1725,7 @@ def build(upstream, policy, session, source=None):
         means for the BGP sessions, and the policy's standing checks."""
         a = policy.adapter_for(router)
         problems = []
-        if held is not None and watched_on(router, a, policy.label(router)):
+        if held is not None and watched_on(a):
             problems += await bgp_problems(router, held, held.expected.get("bgp", ()))
         if held is not None:
             problems += await baseline_problems(router, held)
@@ -1963,7 +1962,7 @@ def build(upstream, policy, session, source=None):
         for member in left:
             router = member["router"]
             problems = []
-            if watched_on(router, policy.adapter_for(router), policy.label(router)):
+            if watched_on(policy.adapter_for(router)):
                 held = session.pending.get(router)
                 problems = (await bgp_problems(
                     router, held, [*change_set.down.get(router, ()),
@@ -1992,10 +1991,10 @@ def build(upstream, policy, session, source=None):
             unsettled[router] = [*unsettled.get(router, ()), *problems]
         return [], unsettled
 
-    def refuse(name, rule, reason, routers=(), label="", change_set="", logged=False):
+    def refuse(name, rule, reason, routers=(), change_set="", logged=False):
         """Refuse a call of one of Holddown's own tools, on the record."""
         if not logged:
-            st.audit("decision", tool=name, routers=list(routers), label=label, verdict="deny",
+            st.audit("decision", tool=name, routers=list(routers), verdict="deny",
                      rule=rule, reason=reason, hash="", findings=[], command=None,
                      dry_run=False,
                      **({"change_set": change_set[:8]} if change_set else {}))
@@ -2054,7 +2053,7 @@ def build(upstream, policy, session, source=None):
             session.sets.pop(change_set.hash, None)
             session.requests.pop(change_set.hash, None)
             st.audit("decision", tool=name, routers=change_set.routers,
-                     label=pol.set_label(policy, change_set), verdict="deny",
+                     verdict="deny",
                      rule="inventory-changed", reason="; ".join(moved), hash="",
                      findings=[], command=None, dry_run=False, change_set=change_set.id)
             raise inventory_refusal(moved, f"make the set again with {pol.SET_TOOL}",
@@ -2110,22 +2109,21 @@ def build(upstream, policy, session, source=None):
                    "This policy takes a change set only for a change request a person "
                    "has put on file: give its name as `change`. Ask the human for it.",
                    routers)
-        if (policy.reason_required and not args.get("change") and not why
-                and any(policy.label(router) == "production" for router in routers)):
+        if (policy.reason_required and not args.get("change") and not why):
             refuse(name, "reason-required",
-                   f"This policy wants to know why a change on a production router is "
+                   f"This policy wants to know why a change is "
                    f"made. If a person asked for it through a change request, give its "
                    f"name as `change`. If you decided on it yourself, give `{pol.REASON}`: "
                    f"what you saw and what the change is meant to do.", routers)
         wanted = policy.evidence_required and why and not claims and not args.get("change")
-        if wanted and any(policy.label(router) == "production" for router in routers):
+        if wanted:
             refuse(name, "evidence-required",
                    f"This policy takes a reason only with `{pol.EVIDENCE}`: show commands "
                    f"you have run, and the text in their output that the reason rests "
                    f"on. Holddown reads them itself.", routers)
         wanted = (policy.summary_required and why and not args.get("change")
                   and not (brief.get("summary") and brief.get("affected")))
-        if wanted and any(policy.label(router) == "production" for router in routers):
+        if wanted:
             refuse(name, "summary-required",
                    f"This policy takes a reason only with `{pol.SUMMARY}` (what the change "
                    f"does) and `{pol.AFFECTED}` (the devices, sessions and services it "
@@ -2162,7 +2160,7 @@ def build(upstream, policy, session, source=None):
                     refuse(name, "bad-argument", f"For {router}: {problem}", routers)
                 problem = expected_refusal(router, pol.expected_of(its))
                 if problem:
-                    refuse(name, *problem, routers, policy.label(router))
+                    refuse(name, *problem, routers)
             expected = {router: pol.expected_of(its) for router, its in expected.items()}
         established = {}
         for entry in sessions if isinstance(sessions, list) else [None]:
@@ -2215,7 +2213,7 @@ def build(upstream, policy, session, source=None):
             except Refused as refusal:
                 refuse(name, "change-set-dry-run-failed",
                        f"The dry run on {router} was refused or failed, so no set was made "
-                       f"and nothing was committed. {refusal}", routers, policy.label(router))
+                       f"and nothing was committed. {refusal}", routers)
             reply = reply[0] if isinstance(reply, tuple) else reply
             digest = pol.change_hash(a, router, change)
             plan = session.plans.get(digest)
@@ -2223,11 +2221,9 @@ def build(upstream, policy, session, source=None):
                 refuse(name, "change-set-dry-run-failed",
                        f"The dry run on {router} did not show a change, so no set was "
                        f"made and nothing was committed. {router} answered: "
-                       f"{_text(types.CallToolResult(content=reply))[:500]}", routers,
-                       policy.label(router))
+                       f"{_text(types.CallToolResult(content=reply))[:500]}", routers)
             members.append({"router": router, "hash": digest, "args": dict(change),
                             "diff": plan.diff, "state": plan.state, "mgmt": plan.mgmt,
-                            "label": policy.label(router),
                             "findings": list(plan.findings), "config_text": plan.config_text})
             content += [types.TextContent(type="text", text=f"== {len(members)}. {router} =="),
                         *reply]
@@ -2246,14 +2242,12 @@ def build(upstream, policy, session, source=None):
                       if request and request[kind]})
         if why:
             about.update(reason=why, evidence=proof, **brief)
-            label = policy.label(next((r for r in routers
-                                       if policy.label(r) == "production"), routers[0]))
-            if policy.reason_validator and label == "production":
+            if policy.reason_validator:
                 diffs = "\n\n".join(f"== {i}. {m['router']} ==\n{m['diff']}"
                                     for i, m in enumerate(members, 1))
                 try:
                     about["note"] = await validated(
-                        name, routers, label,
+                        name, routers,
                         tuple(dict.fromkeys(f for m in members for f in m["findings"])),
                         diffs, why, proof, brief)
                 except Refused:
@@ -2274,8 +2268,7 @@ def build(upstream, policy, session, source=None):
         session.sets[change_set.hash] = change_set
         if change_set.reservation:
             records.bound(change_set)
-        label = pol.set_label(policy, change_set)
-        st.audit("decision", tool=name, routers=routers, label=label, verdict="allow",
+        st.audit("decision", tool=name, routers=routers, verdict="allow",
                  rule="change-set", reason="", hash="", findings=list(change_set.findings),
                  command=None, dry_run=True, change_set=change_set.id)
         st.audit("change-set-recorded", change_set=change_set.id, routers=routers,
@@ -2384,17 +2377,16 @@ def build(upstream, policy, session, source=None):
                            routers, change_set=change_set.hash)
             if change_set and change_set.after and not change_set.committed:
                 await still_planned(name, change_set)
-            if (policy.inventory and change_set and not change_set.committed
-                    and pol.set_label(policy, change_set) == "production"):
+            if (policy.inventory and change_set and not change_set.committed):
                 moved = pol.inventory_moved(
                     policy, change_set.impact, pol.set_impact(policy, change_set),
-                    [(m["router"], m.get("label", ""), m.get("mgmt"))
+                    [(m["router"], m.get("mgmt"))
                      for m in change_set.members])
                 if moved:
                     session.sets.pop(change_set.hash, None)
                     session.requests.pop(change_set.hash, None)
-                    st.audit("decision", tool=name, routers=routers, label="production",
-                             verdict="deny", rule="inventory-changed",
+                    st.audit("decision", tool=name, routers=routers, verdict="deny",
+                             rule="inventory-changed",
                              reason="; ".join(moved), hash="", findings=[], command=None,
                              dry_run=False, change_set=change_set.id)
                     raise inventory_refusal(moved, f"make the set again with {pol.SET_TOOL}")
@@ -2402,15 +2394,15 @@ def build(upstream, policy, session, source=None):
             if verdict.decision != "deny" and not set(args) <= {"change_set", "timer_seconds"}:
                 verdict = pol.Verdict("deny", "bad-argument",
                                       f"{name} takes `change_set` and `timer_seconds`.",
-                                      verdict.label, change_set=verdict.change_set)
+                                      change_set=verdict.change_set)
             seconds, timers = 0, {}
             if verdict.decision != "deny":
                 seconds, timers, _, _ = pol.set_timers(policy, change_set,
                                                        args.get("timer_seconds"))
             if verdict.decision == "ask":
                 verdict = _set_gate(verdict, session, policy, seconds)
-            st.audit("decision", tool=name, routers=routers, label=verdict.label,
-                     verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
+            st.audit("decision", tool=name, routers=routers, verdict=verdict.decision,
+                     rule=verdict.rule, reason=verdict.reason,
                      hash=verdict.change_hash[:8], findings=list(verdict.findings),
                      command=None, dry_run=False, **_in_set(verdict))
             if verdict.decision != "allow":
@@ -2424,8 +2416,8 @@ def build(upstream, policy, session, source=None):
                     change_set=change_set.id)]
             if changed:
                 session.sets.pop(change_set.hash, None)
-                st.audit("decision", tool=name, routers=routers, label=verdict.label,
-                         verdict="deny", rule="state-changed", reason="; ".join(changed),
+                st.audit("decision", tool=name, routers=routers, verdict="deny",
+                         rule="state-changed", reason="; ".join(changed),
                          hash="", findings=[], command=None, dry_run=False,
                          change_set=change_set.id)
                 raise state_refusal(changed, f"make the set again with {pol.SET_TOOL}")
@@ -2433,14 +2425,14 @@ def build(upstream, policy, session, source=None):
             for member in change_set.members:
                 problem = await diff_problem(
                     member["router"], member["args"], member["diff"],
-                    policy.label(member["router"]), member["hash"],
+                    member["hash"],
                     change_set=change_set.id)
                 if problem:
                     moved.append(f"{member['router']}: {problem}")
             if moved:
                 session.sets.pop(change_set.hash, None)
-                st.audit("decision", tool=name, routers=routers, label=verdict.label,
-                         verdict="deny", rule="config-changed", reason="; ".join(moved),
+                st.audit("decision", tool=name, routers=routers, verdict="deny",
+                         rule="config-changed", reason="; ".join(moved),
                          hash="", findings=[], command=None, dry_run=False,
                          change_set=change_set.id)
                 raise diff_refusal(moved, f"Make the set again with {pol.SET_TOOL}")
@@ -2457,8 +2449,8 @@ def build(upstream, policy, session, source=None):
             except Refused as refusal:
                 for member in change_set.members:
                     snapshots.pop(member["router"], None)
-                st.audit("decision", tool=name, routers=routers, label=verdict.label,
-                         verdict="deny", rule="baseline-unread", reason=str(refusal),
+                st.audit("decision", tool=name, routers=routers, verdict="deny",
+                         rule="baseline-unread", reason=str(refusal),
                          hash="", findings=[], command=None, dry_run=False,
                          change_set=change_set.id)
                 raise
@@ -2475,8 +2467,8 @@ def build(upstream, policy, session, source=None):
                     return [], ("the commits before it took longer than the set's timers "
                                 "allow for")
                 one = pol.Verdict(
-                    "allow", verdict.rule, label=policy.label(router),
-                    change_hash=member["hash"], findings=tuple(member["findings"]),
+                    "allow", verdict.rule, change_hash=member["hash"],
+                    findings=tuple(member["findings"]),
                     request=verdict.request, approver=verdict.approver,
                     change_set=change_set.hash)
                 try:
@@ -2589,7 +2581,7 @@ def build(upstream, policy, session, source=None):
         if verdict.decision != "allow" or set(args) != {"change_set"}:
             refuse(name, *((verdict.rule, verdict.reason) if verdict.decision != "allow" else
                            ("bad-argument", f"{name} takes `change_set` and nothing else.")),
-                   routers, verdict.label, verdict.change_set)
+                   routers, verdict.change_set)
         left = [m for m in change_set.members if m["hash"] not in change_set.confirmed]
         away, unsettled = await set_problems(change_set, left)
         by = set_check_by(change_set)
@@ -2599,7 +2591,7 @@ def build(upstream, policy, session, source=None):
                      unreachable=away)
             done, failed = await undo_set(change_set, why)
             refuse(name, "checks-failed", undone(change_set, why, done, failed), routers,
-                   verdict.label, change_set.hash)
+                   change_set.hash)
         soon = (f" The checks are due in {int(by - time.time())} seconds: if the set is "
                 f"not in that state by then, Holddown rolls it back at once." if by else "")
         if away:
@@ -2609,7 +2601,7 @@ def build(upstream, policy, session, source=None):
                    f"{change_set.id} in place, so no member was confirmed. Every member "
                    f"rolls back by itself when its timer runs out. If the router should "
                    f"be reachable, call {name} again; if not, let the set roll back, and "
-                   f"tell the human.{soon}", routers, verdict.label, change_set.hash)
+                   f"tell the human.{soon}", routers, change_set.hash)
         if unsettled:
             for router, problems in unsettled.items():
                 not_confirmed(router, f"it was not in the state the set is held to "
@@ -2621,9 +2613,8 @@ def build(upstream, policy, session, source=None):
                    f"to ({what}). No member was confirmed. A session can take a minute "
                    f"to come up: look again and call {name} again. Every member rolls back "
                    f"by itself when its timer runs out; if the sessions do not get there, "
-                   f"let them, and tell the human.{soon}", routers, verdict.label,
-                   change_set.hash)
-        st.audit("decision", tool=name, routers=routers, label=verdict.label, verdict="allow",
+                   f"let them, and tell the human.{soon}", routers, change_set.hash)
+        st.audit("decision", tool=name, routers=routers, verdict="allow",
                  rule=verdict.rule, reason="", hash="", findings=list(verdict.findings),
                  command=None, dry_run=False, change_set=change_set.id)
         failed, content = {}, []
@@ -2687,7 +2678,7 @@ def build(upstream, policy, session, source=None):
             args = {**args, a.comment: f"{args.get(a.comment) or ''} {tag}".strip()}
         router = args.get(a.router, "")
         watched = (name in (policy.commit, policy.confirm)
-                   and watched_on(router, a, verdict.label))
+                   and watched_on(a))
         before = None
         seen = {}
         if (name == policy.commit and not args.get(a.dry_run) and not verdict.change_set
@@ -2695,18 +2686,18 @@ def build(upstream, policy, session, source=None):
             changed = await state_problems(router, plan.state, verdict.change_hash)
             if changed:
                 session.plans.pop(verdict.change_hash, None)
-                st.audit("decision", tool=name, routers=[router], label=verdict.label,
-                         verdict="deny", rule="state-changed", reason="; ".join(changed),
+                st.audit("decision", tool=name, routers=[router], verdict="deny",
+                         rule="state-changed", reason="; ".join(changed),
                          hash=verdict.change_hash[:8], findings=list(verdict.findings),
                          command=None, dry_run=False)
                 raise state_refusal(changed, "dry-run the change again")
-            moved = await diff_problem(router, args, plan.diff, verdict.label,
+            moved = await diff_problem(router, args, plan.diff,
                                        verdict.change_hash)
             if moved:
                 session.plans.pop(verdict.change_hash, None)
                 session.requests.pop(verdict.change_hash, None)
-                st.audit("decision", tool=name, routers=[router], label=verdict.label,
-                         verdict="deny", rule="config-changed", reason=moved,
+                st.audit("decision", tool=name, routers=[router], verdict="deny",
+                         rule="config-changed", reason=moved,
                          hash=verdict.change_hash[:8], findings=list(verdict.findings),
                          command=None, dry_run=False)
                 raise diff_refusal([moved], "Dry-run the change again")
@@ -2716,8 +2707,8 @@ def build(upstream, policy, session, source=None):
                 try:
                     seen = await snapshot_before(router, verdict.change_hash)
                 except Refused as refusal:
-                    st.audit("decision", tool=name, routers=[router], label=verdict.label,
-                             verdict="deny", rule="baseline-unread", reason=str(refusal),
+                    st.audit("decision", tool=name, routers=[router], verdict="deny",
+                             rule="baseline-unread", reason=str(refusal),
                              hash=verdict.change_hash[:8], findings=list(verdict.findings),
                              command=None, dry_run=False, **_in_set(verdict))
                     raise
@@ -2772,7 +2763,7 @@ def build(upstream, policy, session, source=None):
                 filters.shape("", **asked)
             except ValueError as error:
                 st.audit("decision", tool=name, routers=pol.routers_of(s, args),
-                         label=verdict.label, verdict="deny", rule="bad-argument",
+                         verdict="deny", rule="bad-argument",
                          reason=str(error), hash="", findings=[],
                          command=args.get(s.command), dry_run=False)
                 raise Refused(f"Holddown refused this call (bad-argument). {error}.") from None
@@ -2819,9 +2810,8 @@ def build(upstream, policy, session, source=None):
                                impact=impact_of(policy, [(router, diff)], now), state=now,
                                mgmt=list(policy.mgmt(router) or ()),
                                **(brief or {}))
-                if (why and alone and policy.reason_validator
-                        and verdict.label == "production"):
-                    plan.note = await validated(name, [router], verdict.label,
+                if (why and alone and policy.reason_validator):
+                    plan.note = await validated(name, [router],
                                                 plan.findings, diff, why, plan.evidence,
                                                 brief)
                 older = session.plans.get(digest)
@@ -2856,7 +2846,7 @@ def build(upstream, policy, session, source=None):
                     differs = pol.commit_differs(a, plan, a.committed_diff(text),
                                                  policy.mgmt(router))
                     differs = "; ".join(filter(None, (
-                        differs, await witnessed(router, a, plan, digest, verdict.label))))
+                        differs, await witnessed(router, a, plan, digest))))
                 timer = args.get(a.timer)
                 if timer:
                     again = {key: args[key] for key in (a.router, a.config, a.format)
@@ -2893,8 +2883,8 @@ def build(upstream, policy, session, source=None):
                     change_set.committed.append(digest)
                     session.sets[change_set.hash] = change_set
                 said = (plan.reason if plan else "") or why
-                st.audit("committed", router=router, hash=digest[:8], label=verdict.label,
-                         request=verdict.request, approver=verdict.approver,
+                st.audit("committed", router=router, hash=digest[:8], request=verdict.request,
+                         approver=verdict.approver,
                          **{a.timer: timer}, **_in_set(verdict),
                          **({} if timer else {"permanent": True}),
                          **({"reason": said} if said else {}))
@@ -3005,7 +2995,7 @@ async def run(user=""):
         raise SystemExit("holddown: this policy has four_eyes, so the proxy has to be told "
                          "who the agent works for: holddown proxy --user NAME")
     if pol.FOUR_EYES in policy.impact_rules.values() and not user:
-        raise SystemExit("holddown: this policy's production: impact asks for four_eyes, so "
+        raise SystemExit("holddown: this policy's commits: impact asks for four_eyes, so "
                          "the proxy has to be told who the agent works for: holddown proxy "
                          "--user NAME")
     if user:
@@ -3022,7 +3012,7 @@ async def run(user=""):
         elif policy.inventory is not None:
             # The inventory's MCP server runs next to the upstream. The agent cannot reach
             # it: the proxy lists and forwards the upstream's tools only.
-            # If it cannot be started, the proxy still runs, with every router production.
+            # If it cannot be started, the proxy still runs, without its facts.
             settings = policy.inventory.settings
             try:
                 sot = StdioServerParameters(
@@ -3049,6 +3039,12 @@ async def run(user=""):
             sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=params.command)
+        if policy.was_lab:
+            note = ("the policy labels these routers other than production, which means nothing "
+                    "any more: every router has the same rules")
+            st.audit("labels-ignored", routers=list(policy.was_lab), note=note)
+            print(f"holddown: {', '.join(policy.was_lab)}: {note} (docs/enforcement.md)",
+                  file=sys.stderr)
         if policy.notify is None:
             st.audit("notify-missing", note="the policy has no notify section: nobody is told "
                                             "when a change fails")

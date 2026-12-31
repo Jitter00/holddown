@@ -111,7 +111,7 @@ def test_a_commit_the_router_has_no_record_of_is_not_confirmed(name, monkeypatch
 
 
 @pytest.mark.parametrize("command", [stub(SAME, status=1), ("/nonexistent/witness",)])
-def test_a_witness_that_cannot_read_holds_a_production_change_back(command, monkeypatch):
+def test_a_witness_that_cannot_read_holds_a_change_back(command, monkeypatch):
     results = through("junos", monkeypatch, command)[2]
     assert "(commit-differs)" in results[3].content[0].text
     assert "could not read the router" in results[3].content[0].text
@@ -122,11 +122,6 @@ def test_a_witness_that_need_not_answer_holds_nothing_back(monkeypatch):
     results = through("junos", monkeypatch, stub(SAME, status=1), required=False)[2]
     assert not results[3].isError
     assert events("witness-read")[0]["read"] is False and not events("commit-differs")
-
-
-def test_a_lab_router_the_witness_cannot_read_is_left_alone(monkeypatch):
-    results = through("junos", monkeypatch, stub(SAME, status=1), router="vsrx2")[2]
-    assert not results[3].isError and not events("commit-differs")
 
 
 def test_without_a_witness_nothing_is_run(monkeypatch):

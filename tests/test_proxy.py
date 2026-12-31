@@ -394,19 +394,19 @@ def test_on_ios_the_lists_may_differ_in_lines_but_not_in_findings():
     assert "(commit-differs)" in more[3].content[0].text
 
 
-def test_a_lab_router_is_told_but_nothing_is_held_back():
+def test_a_commit_without_a_dry_run_or_a_timer_reaches_no_router():
     case = CASES["srlinux"]
 
     def steps(policy):
         a = policy.adapter
         change = {a.router: "srl2", a.config: case["config"]}
-        return [(policy.commit, {**change, a.dry_run: True}), (policy.commit, change)]
+        return [(policy.commit, change), (policy.commit, {**change, a.dry_run: True}),
+                (policy.commit, change)]
 
-    _, session, _, _, results = run(
-        {**case, "commit_reply": "Configuration committed on srl2.\nChanges:\n"
-                                 "delete / system ssh-server mgmt"}, steps)
-    assert not results[1].isError and not session.pending
-    assert "committed without a timer" in results[1].content[-1].text
+    policy, session, calls, _, results = run(case, steps)
+    assert "(plan-first)" in results[0].content[0].text
+    assert "(rollback-not-armed)" in results[2].content[0].text and not session.pending
+    assert [c[1].get(policy.adapter.dry_run) for c in calls if c[0] == policy.commit] == [True]
 
 
 def script(case, play, user=""):
@@ -1045,16 +1045,6 @@ def test_the_dry_run_before_a_commit_can_be_turned_off(name):
     assert not results[1].isError
     assert [bool(c[1].get(a.dry_run)) for c in calls if c[0] == policy.commit] == [True, False]
     assert not audit_events("diff-rechecked")
-
-
-def test_a_lab_router_is_not_dry_run_again_before_its_commit():
-    case = CASES["junos"]
-    lab = next(r for r, label in pol.load(case["policy"]).devices.items() if label == "lab")
-    policy, _, calls, results = commit_after_moving(
-        "junos", [case["dry_run_reply"], moved_reply("junos")], router=lab)
-    assert not results[1].isError
-    assert [bool(c[1].get(policy.adapter.dry_run)) for c in calls
-            if c[0] == policy.commit] == [True, False]
 
 
 def test_a_diff_moved_is_judged_by_its_lines():

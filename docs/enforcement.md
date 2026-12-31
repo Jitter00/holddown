@@ -21,26 +21,43 @@ adapter.
   the upstream never acts on something the rules did not see. So is a dry-run flag that is
   not true or false, or a timer that is not a whole number: the upstream could read those
   differently from Holddown.
-- Lab routers: commits allowed.
-- Production routers:
+- A change, on any router (there is one rule for all of them):
   1. the exact change must be dry-run first;
   2. the commit must use `confirm_timeout_mins`;
   3. anything touching management access is denied;
   4. anything except an interface description needs `holddown approve`;
   5. `confirm_commit` is accepted only for a change the proxy saw committed, before its timer
      runs out, and after a `show` command has run on the router;
-  6. the timer may not be longer than `production.max_timer_minutes` (15 unless set), and
+  6. the timer may not be longer than `commits.max_timer_minutes` (15 unless set), and
      the approver is shown it;
   7. `confirm_commit` is refused until the BGP sessions are what the change means them to
      be (`state-not-reached`). The proxy reads them itself before the commit and before the
      confirm: a neighbour the diff shuts down or removes has to be down, any other
      neighbour the diff touches has to be Established, and no other session that was
-     Established may be lost. `production.bgp_check: false` turns this off;
+     Established may be lost. `commits.bgp_check: false` turns this off;
   8. `confirm_commit` is refused when the change list in the commit's reply is not the one
      of the dry run (`commit-differs`): the router's configuration moved in between, or the
      upstream did something else. The router then rolls back when the timer runs out;
   9. with a `witness` in the policy, the same holds for what Holddown reads on the router
      itself after the commit (next section).
+
+### Policies with production and lab routers
+
+Before, a router could be labelled `lab`, and a change on it then needed no dry run, no
+approval, no timer and no check. That is gone: a label that turns the rules off is easily
+wrong, and reads were free on every router anyway. To let a kind of change through without
+an approval, name its finding in `allow_findings`; it still needs the dry run, the timer and
+the checks.
+
+An older policy still loads, and only gets stricter:
+
+- `router: lab`, `router: production` and `env:` under `devices` are read and mean nothing.
+  When there were lab routers, the proxy names them once as it starts, on stderr and in the
+  audit log (`labels-ignored`).
+- The section `production:` is the older name of `commits:`, with the same keys. A policy
+  that has both does not load.
+- An `env:` tag in NetBox or Nautobot is no longer read.
+- The JSON that a `reason_validator` is given has no `label` any more.
 
 ## A second look at a commit: the witness
 
@@ -71,7 +88,7 @@ A witness is a second way to the router that the upstream has no part in:
   by the proxy's user only. On Junos a login of class `read-only` with the
   `view-configuration` permission is enough. A secret that one login is shown and the
   other is not does not count as a difference; the rest of the line does.
-- **A router the witness cannot read is not confirmed** when it is production (the
+- **A router the witness cannot read is not confirmed** (the
   program fails, or takes longer than 15 seconds). `required: false` lets such a commit
   be confirmed; the failure is still in the audit log.
 - The program is not run by a shell, and a router name that is not letters, digits, `.`,
@@ -88,7 +105,7 @@ run, for an interface description and for a BGP change, and both were confirmed.
 witness pointed at another router the confirm was refused and the router rolled back at
 its timer. One difference was seen that is the router's doing: for a new login Junos adds
 a `uid` line at the commit, which no dry run shows. Such a change is a lockout and is
-refused on a production router anyway; any other statement the router completes at the
+refused anyway; any other statement the router completes at the
 commit would be taken for a difference with the `junos` adapter, and the change rolled
 back.
 
@@ -99,7 +116,7 @@ plain-text secrets of its configuration, and an agent may read the configuration
 proxy replaces them with `REDACTED-BY-HOLDDOWN` before a text leaves it:
 
 - in every reply to the agent, from a read tool or a show command, as text, set commands,
-  XML or JSON, on production and lab routers alike;
+  XML or JSON;
 - in the diff of a dry run and of a commit, as the agent sees it and as an approver, Slack,
   the audit log and the policy's validator get it. The approver signs the redacted diff.
   The rules still read the diff as the router gave it, so a change of a login is a
@@ -148,15 +165,15 @@ its own to the upstream's:
 2. `holddown_commit_change_set` commits the set. Holddown holds every router of it,
    judges the set as one, and commits the members itself, in order (see below for all at
    once):
-   - one member that touches management access on a production router refuses them all;
+   - one member that touches management access refuses them all;
    - if any member needs an approval, the call asks for one, for the whole set.
      `holddown approve` shows every router, every diff, the timer and the sessions the set
      is held to, and the one signature covers them all;
-   - every member gets the same rollback timer, a lab router too. Holddown sizes it from
+   - every member gets the same rollback timer. Holddown sizes it from
      the number of members: 30 seconds for each commit, two minutes for the checks and 5
      seconds for each confirm, in whole minutes, given to each router in its own unit. The
      agent can ask for longer with `timer_seconds`. A set that needs more than
-     `production.max_timer_minutes` is refused before anything is committed;
+     `commits.max_timer_minutes` is refused before anything is committed;
    - the first member whose commit fails, or changes something else than its dry run
      showed, stops the rest (`change-set-stopped`). Nothing of the set is then confirmed.
    The commit tool refuses a member of a set by itself.
@@ -175,7 +192,7 @@ its own to the upstream's:
    cannot choose this: it is how the network is managed, not a property of one change.
 3. `holddown_confirm_change_set` confirms every member or none. Before the first confirm is
    sent, every member has to be committed and still unconfirmed, unchanged from its dry
-   run, looked at with a `show` command (production routers) and with time left on its
+   run, looked at with a `show` command and with time left on its
    timer. Then Holddown looks itself:
    - it runs a command on every member, up to three times, and refuses the confirm when
      one does not answer (`member-unreachable`): a change on one router that cut the path
@@ -240,7 +257,7 @@ agent makes on its own. The policy names kinds of state, not items:
       baseline: [interfaces, ospf, routes]
       routes_drop_percent: 10   # the default
 
-Holddown reads a production router for each kind just before the commit and again before
+Holddown reads each router of a change for each kind just before the commit and again before
 the confirm, with its own show commands, and holds the change to "nothing got worse":
 
 - every interface that was up is up (on Junos a unit is an interface of its own);
@@ -250,7 +267,7 @@ the confirm, with its own show commands, and holds the change to "nothing got wo
 What was down before, and what came up, does not count. Anything else refuses the
 confirm (`state-not-reached`), and when the check window is over the change is rolled
 back, as for any other check. The BGP sessions were already read this way
-(`production: bgp_check`) and still are.
+(`commits: bgp_check`) and still are.
 
 - A kind that cannot be read before the commit stops the commit (`baseline-unread`), and
   nothing is sent to the router: afterwards nobody could say what the change cost. A kind
@@ -328,7 +345,7 @@ names another folder), and the agent gives its name as `change` to `holddown_cha
     only routing hellos reads 0.
 - `timer_minutes` is the rollback timer of every member, in place of the one Holddown
   works out. It has to cover the commits and may not be longer than
-  `production.max_timer_minutes`.
+  `commits.max_timer_minutes`.
 - `check_seconds` is the check window of this change, in place of the policy's
   `checks: seconds`. It is shorter than the timer.
 - The file is read when the set is made, and what it says is part of what the approver is
@@ -381,8 +398,8 @@ Whoever approves the change is shown which of the two it is, above the diff:
 - It goes to the audit log with the dry run, the approval request and the commit, and
   into the notice of an approval request.
 - It is one paragraph of plain text, 400 characters at most.
-- `reason: required` under `production` in the policy makes it a rule: a change on a
-  production router is refused at its dry run (`reason-required`) unless it has a change
+- `reason: required` under `commits` in the policy makes it a rule: a change
+  is refused at its dry run (`reason-required`) unless it has a change
   request or a reason. Without that line a change may have neither, and the approver is
   told so ("none given, and no change request").
 
@@ -403,7 +420,7 @@ paths):
                   protocols bgp group EBGP
 
 They belong to the dry run, are signed into the approval like the reason, and go to the
-validator. `summary: required` under `production` makes a reason without both a refusal
+validator. `summary: required` under `commits` makes a reason without both a refusal
 (`summary-required`).
 
 The reason is the agent's claim: the diff and the findings are what the router and
@@ -464,15 +481,15 @@ Loki. The first three results are shown to the approver, and the count of the re
 A query that returns nothing, a source that does not answer in ten seconds, and a query
 that returns a single value (`time()`), are refusals like the ones above.
 
-`evidence: required` under `production` makes a reason without evidence a refusal
+`evidence: required` under `commits` makes a reason without evidence a refusal
 (`evidence-required`). A change with a change request needs neither.
 
-**A validator of your own.** `reason_validator` under `production` names a program
-(a list: the program and its arguments, not run by a shell). For every change on a
-production router that comes with a reason, Holddown runs it after the dry run and
+**A validator of your own.** `reason_validator` under `commits` names a program
+(a list: the program and its arguments, not run by a shell). For every change
+that comes with a reason, Holddown runs it after the dry run and
 gives it one JSON object on standard input:
 
-    {"routers": ["xe1"], "label": "production", "findings": ["other"], "diff": "...",
+    {"routers": ["xe1"], "findings": ["other"], "diff": "...",
      "reason": "...", "evidence": [{"router": "xe1", "command": "...", "shows": "...",
      "lines": ["..."], "at": 1765357200}], "user": "alice"}
 

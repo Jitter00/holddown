@@ -50,7 +50,7 @@ refused.
 
 ## Set it up
 
-    holddown init --adapter pyats --lab <lab-router> --upstream <command that starts pyATS_MCP>
+    holddown init --adapter pyats --upstream <command that starts pyATS_MCP>
 
 Then, in the policy, give the server its testbed where the command does not:
 

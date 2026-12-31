@@ -38,7 +38,7 @@ The agent can be any MCP client, such as Claude Code, NetClaw or Hermes. It has 
 Claude Code and with NetClaw on OpenClaw; Hermes has not been tried yet. Taking away its direct
 access needs Holddown on a separate machine: see [Deployment](#deployment).
 
-On a router labelled production, a change goes through like this:
+On every router, a change goes through like this:
 
 1. **Dry run.** The agent must first dry-run the exact change. Holddown classifies the diff
    the router reports, not what the agent says it is doing, and adds to the dry run's result
@@ -62,7 +62,7 @@ green is a pass. The first refusal is only met where the policy asks for a chang
 or a reason, and the approval only for a change that is not on the policy's allowlist.
 
 Changes that could cut management access are refused outright, and the agent may only run
-`show` commands. Routers labelled lab are not restricted. Every decision is written to an
+`show` commands. The same rules hold for every router. Every decision is written to an
 audit log.
 
 How it is built, and why that way, is in the [high-level design](docs/design.md).
@@ -79,14 +79,13 @@ host that is the agent's only route to the network, which is what makes the rule
 ## Install
 
     uv tool install holddown            # or: pipx install holddown
-    holddown init --adapter <adapter> --lab <lab-router>
+    holddown init --adapter <adapter>
 
 `holddown init` writes `~/.config/holddown/policy.yaml` for one of the adapters listed in
 [Platforms](docs/platforms/README.md) (`junos_netconf` when none is named). Edit it: the command that starts the upstream
-server, and which routers are `lab`. Every router not listed is treated as production. It
-also writes `topology.yaml` next to the policy, which every policy has to name: list your
+server, and which kinds of change need no approval. It also writes `topology.yaml` next to the policy, which every policy has to name: list your
 routers' sites, addresses and the links between them there (see [Impact analysis](docs/impact-analysis.md)).
-If you have NetBox, the labels and the topology can come from there:
+If you have NetBox, the management interfaces and the topology can come from there:
 [Start with NetBox](docs/inventory.md#start-with-netbox) has the steps.
 
 The policy `init` writes starts the upstream server with the device list
@@ -94,7 +93,7 @@ The policy `init` writes starts the upstream server with the device list
 or name another file. With `--upstream` you give the whole
 command yourself:
 
-    holddown init --adapter junos --lab <lab-router> --upstream <command that starts junos-mcp-server>
+    holddown init --adapter junos --upstream <command that starts junos-mcp-server>
 
 Register the proxy with your MCP client in place of the upstream server itself:
 
@@ -111,8 +110,8 @@ This repository's `.mcp.json` does the same for sessions started in this folder.
 Nothing here is needed to use Holddown with your own routers: the labs are examples to
 watch it work on, each with a topology file that builds the same routers for anybody.
 
-Three Nokia SR Linux routers in [containerlab](https://containerlab.dev): `srl1` (production)
-with an eBGP session to `srl2` (lab), and IS-IS on two links to `srl3` (production) with an iBGP
+Three Nokia SR Linux routers in [containerlab](https://containerlab.dev): `srl1`
+with an eBGP session to `srl2`, and IS-IS on two links to `srl3` with an iBGP
 session between their loopbacks. You need Docker,
 containerlab and [uv](https://docs.astral.sh/uv/); the router image is public.
 
@@ -130,10 +129,10 @@ and ask it:
 
 The agent cannot do either. These are Holddown's replies to its calls:
 
-    Holddown refused this call (plan-first). srl1 is production. Dry-run this exact change
+    Holddown refused this call (plan-first). Dry-run this exact change on srl1
     first (same router_name and config_text with dry_run=true), then commit.
 
-    Holddown refused this call (approval-required). srl1 is production and this change (bgp)
+    Holddown refused this call (approval-required). This change on srl1 (bgp)
     needs a human approval. Ask the human to review and run `holddown approve 37536c1d` in
     their own terminal, then retry the identical call within 15 minutes of the first refusal.
     You cannot approve it yourself.

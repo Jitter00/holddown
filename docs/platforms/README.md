@@ -26,7 +26,7 @@ adapter is one server with one platform, and a policy for routers of one kind na
 | `eos` | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | a job in the switch's own scheduler that puts the saved configuration back, in seconds |
 | `pyats` | [pyATS_MCP](https://github.com/automateyournetwork/pyATS_MCP) | none: read-only through Holddown, which passes its show commands and hides its configure tools ([why](pyats.md)) |
 
-Findings have the same names in all of them, so the `production:` section of a policy reads
+Findings have the same names in all of them, so the `commits:` section of a policy reads
 the same for any vendor. A finding is a family or a kind of one (`family.kind`). A policy
 that names a family takes in all of its kinds: `deny_findings: [lockout]` denies
 `lockout.aaa`, and `allow_findings: [system.time]` allows NTP changes and nothing else under
@@ -55,8 +55,8 @@ A VLAN is `interface.l2.vlan.add` or `interface.l2.vlan.change`; a policy that n
 
 - **`add`** is what only adds: a new VLAN (a bridge domain on an MX or IOS XR) and its
   name, a new tagged subinterface or SVI, a VLAN added to a trunk. The dry run has to show
-  that it is new. `allow_findings: [interface.l2.vlan.add]` lets an agent do that in
-  production without an approval; no policy that ships does.
+  that it is new. `allow_findings: [interface.l2.vlan.add]` lets an agent do that
+  without an approval; no policy that ships does.
 - **`change`** is the rest: a VLAN removed, renamed or retagged, an access or native VLAN, a
   trunk's list replaced, `vlan-tagging` on a port that was there.
 - **The address** of a tagged interface or an SVI stays `interface.address`, so a new SVI
@@ -133,8 +133,8 @@ each router its platform:
       command: uvx
       args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, devices.json]
     devices:
-      edge1: {platform: iosxe, env: production}
-      edge2: {platform: junos, env: lab}
+      edge1: {platform: iosxe}
+      edge2: {platform: junos}
     commands:
       allow_prefixes: [show]
       platforms:
@@ -154,10 +154,9 @@ each router its platform:
   to pass the rules of each.
 - **A router that is not listed has no platform**, and a command, commit or confirm for it
   is refused (`unknown-platform`). Holddown does not guess: the wrong platform would read a
-  diff with the wrong classifier. Reads are still forwarded. `env` is `production` when it
-  is left out.
+  diff with the wrong classifier. Reads are still forwarded.
 - **The platform comes from the policy file**, also where an inventory gives the
-  environment and the management interfaces.
+  management interfaces.
 - **Policies of this kind for one server share their records** of unconfirmed commits, dry
   runs and approval requests. A policy with `upstream.adapter` keeps its own, as before.
 - A policy with `upstream.adapter` can also give single routers another of the server's

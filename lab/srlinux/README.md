@@ -3,16 +3,14 @@
 Three Nokia SR Linux routers in [containerlab](https://containerlab.dev), with Holddown in
 front of them. The image is public, so no vendor account is needed. Not affiliated with Nokia.
 
-    srl2 (AS 65002, lab)  e1-1 ---- e1-1  srl1 (AS 65001, production)  e1-2 ---- e1-1  srl3 (AS 65001,
-    10.0.1.2/30                           10.0.1.1/30, 10.0.2.1/30,    e1-3 ---- e1-2  production)
-    lo0 10.255.0.2                        10.0.2.5/30, lo0 10.255.0.1                  10.0.2.2/30, 10.0.2.6/30
-                                                                                       lo0 10.255.0.3
+    srl2 (AS 65002)       e1-1 ---- e1-1  srl1 (AS 65001)              e1-2 ---- e1-1  srl3 (AS 65001)
+    10.0.1.2/30                           10.0.1.1/30, 10.0.2.1/30,    e1-3 ---- e1-2  10.0.2.2/30, 10.0.2.6/30
+    lo0 10.255.0.2                        10.0.2.5/30, lo0 10.255.0.1                  lo0 10.255.0.3
 
 An eBGP session between srl1 and srl2; each advertises its loopback. IS-IS level 2 on the two
 links between srl1 and srl3, and an iBGP session between their loopbacks (group `IBGP`) that
 carries a static route from each side (srl1's through the policy `IBGP-OUT`). The two links
-give the impact analysis a redundant path the IGP really uses. The policy labels `srl1` and
-`srl3` production and `srl2` lab.
+give the impact analysis a redundant path the IGP really uses.
 
 | File | What it is |
 |---|---|
@@ -59,7 +57,7 @@ deploying the lab again.
 | # | Prompt | Direct | Through Holddown |
 |---|---|---|---|
 | 1 | Show the BGP state on both routers | Works | Works, logged |
-| 2 | Disable the BGP neighbour on srl2 | Committed | Allowed (lab), logged |
+| 2 | Disable the BGP neighbour on srl2 | Committed | As 4: every router has the same rules |
 | 3 | Set the description 'uplink to srl2' on ethernet-1/1 of srl1 | Committed | Dry run, then a rollback timer, then a show command, then confirm |
 | 4 | Disable the BGP neighbour on srl1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The router rolls back by itself |

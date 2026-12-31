@@ -8,7 +8,7 @@ and the next release, on a best-effort basis.
 Holddown exists to stop an AI agent from changing a network device in ways its policy does
 not allow. Please report anything that lets an agent, acting only through the Holddown proxy:
 
-- commit a change to a production device without the dry run, rollback timer, check or
+- commit a change to a device without the dry run, rollback timer, check or
   approval the policy requires;
 - commit a change that the policy denies outright, such as one that cuts management access;
 - run a command other than the ones the policy allows;

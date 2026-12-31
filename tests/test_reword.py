@@ -113,7 +113,7 @@ def test_the_policy_section(tmp_path):
 
 
 RECORD = {"id": "ab12cd34", "hash": "ef" * 32, "status": "pending", "router": "leaf1",
-          "label": "production", "findings": ["interface.admin"], "diff": "+ x",
+          "findings": ["interface.admin"], "diff": "+ x",
           "requested_at": 0, "proxy_pid": 0, "impact": IMPACT,
           "impact_summary": {"model": "claude-opus-5-5", "text": GOOD}}
 

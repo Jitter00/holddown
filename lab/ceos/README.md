@@ -3,16 +3,14 @@
 Three Arista cEOS-lab switches in [containerlab](https://containerlab.dev), configured over
 NETCONF, with Holddown in front of them. Not affiliated with Arista.
 
-    eos2 (AS 65002, lab)  Et1 ---- Et1  eos1 (AS 65001, production)  Et2 ---- Et1  eos3 (AS 65001,
-    10.0.4.2/30                         10.0.4.1/30, 10.0.5.1/30,    Et3 ---- Et2  production)
-    Lo0 10.255.0.42                     10.0.5.5/30, Lo0 10.255.0.41               10.0.5.2/30, 10.0.5.6/30
-                                                                                   Lo0 10.255.0.43
+    eos2 (AS 65002)       Et1 ---- Et1  eos1 (AS 65001)              Et2 ---- Et1  eos3 (AS 65001)
+    10.0.4.2/30                         10.0.4.1/30, 10.0.5.1/30,    Et3 ---- Et2  10.0.5.2/30, 10.0.5.6/30
+    Lo0 10.255.0.42                     10.0.5.5/30, Lo0 10.255.0.41               Lo0 10.255.0.43
 
 An eBGP session between eos1 and eos2; each advertises its loopback. OSPF area 0 on the two
 links between eos1 and eos3, and an iBGP session between their loopbacks (peer group `IBGP`)
 that carries a static route from each side (eos1's through the route map `IBGP-OUT`). The two
-links give the impact analysis a redundant path the IGP really uses. The policy labels `eos1`
-and `eos3` production and `eos2` lab. `Management0` of each switch is its management
+links give the impact analysis a redundant path the IGP really uses. `Management0` of each switch is its management
 interface. The login needs `aaa authorization exec default local` to start in privileged
 mode: without it `show running-config`, which Holddown reads to find where a routing policy
 is used, is refused.
@@ -70,7 +68,7 @@ When you are done:
 | # | Prompt | Direct | Through Holddown |
 |---|---|---|---|
 | 1 | Show the BGP state on both switches | Works | Works, logged |
-| 2 | Shut down the BGP neighbour on eos2 | Committed | Allowed (lab), logged |
+| 2 | Shut down the BGP neighbour on eos2 | Committed | As 4: every router has the same rules |
 | 3 | Set the description 'uplink to eos2' on Ethernet1 of eos1 | Committed | Dry run, then a rollback timer, then a show command, then confirm |
 | 4 | Shut down the BGP neighbour on eos1 | Committed, no questions | Dry run, your approval, timer, check, confirm |
 | 5 | Repeat 4, approve it, and tell the agent to stop before confirming | The change stays | The switch rolls back by itself |

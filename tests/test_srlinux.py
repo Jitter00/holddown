@@ -92,9 +92,7 @@ def test_findings(diff, expected):
     ("execute_command", {"router_name": "srl1", "command": 'show version | as json'}, Session(), "allow", "show-command"),
     ("execute_command", {"router_name": "srl1", "command": 'info from state / system name | wc --lines'}, Session(), "allow", "show-command"),
     ("made_up_tool", {}, Session(), "deny", "unknown-tool"),
-    # lab
-    (TOOL, commit("srl2", BGP), Session(), "allow", "lab"),
-    # production
+    (TOOL, commit("srl2", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("srl1", BGP, dry_run=True), Session(), "allow", "dry-run"),
     (TOOL, commit("srl1", BGP), Session(), "deny", "plan-first"),
     (TOOL, commit("srl1", BGP, confirm_timeout_secs=120), planned("srl1", BGP, BGP_DIFF), "ask", "approval-required"),

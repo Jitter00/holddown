@@ -11,7 +11,7 @@ There is no emulator topology file here, because the two routers do not run in o
 (`topology.yaml` lists them for the impact analysis, with no link between them). It was
 tried on `vsrx1` of the Junos lab (a vSRX on KVM, Junos 20.4) and `xe1` of
 [`lab/cml-iosxe/`](../cml-iosxe/README.md) (a Catalyst 8000V in Cisco Modeling Labs, IOS XE
-17.13), both labelled production in `policy.yaml`.
+17.13).
 
 | File | What it is |
 |---|---|

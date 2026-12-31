@@ -5,13 +5,8 @@
 VERIFY_SSL=false) accepts a self-signed certificate. A token that starts with `nbt_` is
 a v2 token, sent as `Bearer`; any other as `Token`.
 
-What is read:
-- a device's environment from a tag, `env:production` or `env:lab` by default
-  (`environment_tag_prefix` in the policy's `inventory` section changes the prefix);
-- its management interfaces: those with `mgmt_only` set.
-
-A device with no such tag, or with two that disagree, is production. So is one that the
-policy's `only` leaves out: it is not read.
+What is read: a device's management interfaces, those with `mgmt_only` set. A device that
+the policy's `only` leaves out is not read.
 """
 import asyncio
 import json
@@ -20,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import MAX_OBJECTS, Facts, most, production, scope
+from . import MAX_OBJECTS, Facts, most, scope
 
 TOOL = "netbox_get_objects"
 PAGE = 100                    # the server's maximum
@@ -122,8 +117,7 @@ async def _of_devices(client, object_type, filters, fields, environment, setting
 
 
 async def fetch(client, settings, environment=None):
-    prefix = settings.get("environment_tag_prefix", "env:")
-    devices = await _all(client, "dcim.device", scope(settings), ["name", "tags", "id"],
+    devices = await _all(client, "dcim.device", scope(settings), ["name", "id"],
                          environment, most(settings))
     interfaces = await _of_devices(client, "dcim.interface", {"mgmt_only": True},
                                    ["name", "device"], environment, settings, devices)
@@ -137,10 +131,7 @@ async def fetch(client, settings, environment=None):
         name = device.get("name")
         if not name:
             continue
-        said = {tag.get("name", "")[len(prefix):] for tag in device.get("tags") or ()
-                if tag.get("name", "").startswith(prefix)}
-        label = production(said.pop()) if len(said) == 1 else "production"
-        facts[name] = Facts(label, tuple(sorted(mgmt.get(name, ()))))
+        facts[name] = Facts(tuple(sorted(mgmt.get(name, ()))))
     return facts
 
 

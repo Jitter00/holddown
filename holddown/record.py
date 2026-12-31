@@ -275,7 +275,7 @@ class Record:
     def _known(self, router):
         """Whether this is a router Holddown reads: one the inventory or the policy has."""
         listed = (self.policy.inventory.facts if self.policy.inventory is not None
-                  else {**self.policy.devices, **self.policy.platforms})
+                  else self.policy.routers)
         return router in listed and self.policy.adapter_for(router) is not None
 
     @staticmethod
@@ -529,7 +529,7 @@ class Record:
     def _device(self, name):
         """The device an LLDP system name is: without its domain where only that is known."""
         known = {*(self.policy.inventory.facts if self.policy.inventory else ()),
-                 *self.policy.devices, *self.policy.platforms,
+                 *self.policy.routers,
                  *(self.policy.topology.sites if self.policy.topology else ())}
         short = name.split(".")[0]
         return short if name not in known and short in known else name
@@ -745,14 +745,14 @@ class Record:
         verdict = pol.Verdict(
             "ask", "approval-required",
             f"This changes what {self.writes.source} says, which Holddown judges changes by, "
-            f"so it needs a human approval:\n{text}\n", "production", digest, (FINDING,))
+            f"so it needs a human approval:\n{text}\n", digest, (FINDING,))
         if what == "correct" and all(item.get("field") in self.writes.free for item in items):
-            verdict = pol.Verdict("allow", "record-description", "", "production", digest,
+            verdict = pol.Verdict("allow", "record-description", "", digest,
                                   (FINDING,))
         else:
             verdict = self.gate(verdict, st.Plan(
                 self.writes.source, text, (FINDING,), "", reason=why.strip()))
-        st.audit("decision", tool=name, routers=routers, label=verdict.label,
+        st.audit("decision", tool=name, routers=routers,
                  verdict=verdict.decision, rule=verdict.rule, reason=verdict.reason,
                  hash=digest[:8], findings=[FINDING], command=None, dry_run=False)
         if verdict.decision != "allow":

@@ -9,11 +9,10 @@ upstream:
   command: uvx
   args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, lab/mixed/devices.json]
 
-# Platform and environment label per router. `env` is production when it is left out. A
-# router not listed here has no platform: a command, commit or confirm for it is refused.
+# Platform per router. A router not listed here has no platform: a command, commit or confirm for it is refused.
 devices:
-  vsrx1: {platform: junos, env: production}
-  xe1: {platform: iosxe, env: production}
+  vsrx1: {platform: junos}
+  xe1: {platform: iosxe}
 
 tools:
   hidden: []
@@ -28,7 +27,7 @@ commands:
   # platforms:
   #   junos: {allow_prefixes: [show, ping]}   # a platform's own list, in place of the one above
 
-production:
+commits:
   deny_findings: [lockout]        # never allowed
   allow_findings: [description]   # allowed without approval
   # any other finding needs `holddown approve`
