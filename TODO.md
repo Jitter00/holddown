@@ -335,7 +335,9 @@ What a router did is still mostly what the upstream MCP server says it did. The 
 ## Inventory
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
-- [ ] Take the lab servers' device lists (names, addresses, platform) from the inventory too.
+- [ ] Make `devices.json` (names, primary addresses, platform) from the inventory, for the
+      devices `only` names and in the format of every supported MCP server. Logins are given
+      separately and never read from the inventory.
 
 ### Writing to NetBox and Nautobot
 
