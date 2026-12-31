@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.61.0](https://github.com/Jitter00/holddown/compare/v0.60.0...v0.61.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* routers labelled lab now get the full rules, and env: tags are not read. The production: section is now commits: (the old name is still read). The JSON for a reason_validator has no label.
+
+### Features
+
+* one rule for every router ([#157](https://github.com/Jitter00/holddown/issues/157)) ([93c2bb7](https://github.com/Jitter00/holddown/commit/93c2bb7c028fac79f7d02342d27903a2643e9b9b))
+
 ## [0.60.0](https://github.com/Jitter00/holddown/compare/v0.59.0...v0.60.0) (2026-12-31)
 
 
