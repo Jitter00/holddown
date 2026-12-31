@@ -6,8 +6,8 @@ environment or `env_file`
 VERIFY_SSL=false) accepts a self-signed certificate. A token that starts with `nbt_` is
 a v2 token, sent as `Bearer`; any other as `Token`.
 
-What is read: a device's management interfaces, those with `mgmt_only` set. A device that
-the policy's `only` leaves out is not read.
+What is read: a device's management interfaces, those with `mgmt_only` set, and its
+platform. A device that the policy's `only` leaves out is not read.
 """
 import asyncio
 import json
@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import MAX_OBJECTS, Facts, most, scope
+from . import MAX_OBJECTS, Facts, most, platforms, scope
 
 TOOL = "netbox_get_objects"
 PAGE = 100                    # the server's maximum
@@ -118,8 +118,9 @@ async def _of_devices(client, object_type, filters, fields, environment, setting
 
 
 async def fetch(client, settings, environment=None):
-    devices = await _all(client, "dcim.device", scope(settings), ["name", "id"],
-                         environment, most(settings))
+    devices = await _all(client, "dcim.device", scope(settings),
+                         ["name", "id", "platform", "device_type"], environment,
+                         most(settings))
     interfaces = await _of_devices(client, "dcim.interface", {"mgmt_only": True},
                                    ["name", "device"], environment, settings, devices)
     mgmt = {}
@@ -127,28 +128,38 @@ async def fetch(client, settings, environment=None):
         device = (interface.get("device") or {}).get("name")
         if device and interface.get("name"):
             mgmt.setdefault(device, []).append(interface["name"])
+    said = platforms(settings, [(device.get("name"), _platform(device), _vendor(device))
+                                for device in devices])
     facts = {}
     for device in devices:
         name = device.get("name")
         if not name:
             continue
-        facts[name] = Facts(tuple(sorted(mgmt.get(name, ()))))
+        facts[name] = Facts(tuple(sorted(mgmt.get(name, ()))), *said.get(name, ()))
     return facts
+
+
+def _platform(row):
+    """What NetBox calls a device's platform: its slug and its name."""
+    value = row.get("platform")
+    value = value if isinstance(value, dict) else {}
+    return [one for one in (value.get("slug"), value.get("name")) if one]
+
+
+def _vendor(row):
+    kind = row.get("device_type")
+    return _name(kind.get("manufacturer")) or "" if isinstance(kind, dict) else ""
 
 
 async def devices(client, settings, environment=None):
     """Every device with its status, platform, vendor and primary address, for `holddown
     init` (holddown.discover.Device)."""
     from ..discover import Device
-
-    def names(value):
-        return [one for one in ((value or {}).get("slug"), (value or {}).get("name")) if one]
     rows = await _all(client, "dcim.device", scope(settings),
                       ["name", "status", "platform", "device_type", "primary_ip"],
                       environment, most(settings))
     return [Device(row.get("name") or "", _role(row.get("status")),
-                   tuple(names(row.get("platform"))),
-                   _name((row.get("device_type") or {}).get("manufacturer")) or "",
+                   tuple(_platform(row)), _vendor(row),
                    (row.get("primary_ip") or {}).get("address") or "") for row in rows]
 
 

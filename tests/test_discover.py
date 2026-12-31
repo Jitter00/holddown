@@ -137,6 +137,26 @@ def test_a_new_network_gets_one_policy_for_every_server(source, capsys):
     assert "t0k3n" not in shown + "".join(files(source.folder).values())
 
 
+def test_on_a_bastion_it_names_the_installer_and_the_agents_machine(source, capsys, monkeypatch):
+    monkeypatch.setattr(pol, "BASTION", source.base)
+    init()
+    shown = capsys.readouterr().out
+    for part in ("\nOn a bastion the agent is on another machine, so no MCP client is "
+                 "registered here. Next:\n",
+                 "  sudo deploy/install-bastion.sh ", "it adds the proxy command holddown-ams\n",
+                 "  deploy/setup-agent.sh <bastion> ams ",
+                 f"put both in {source.folder / 'inventory.env'}, as NAME=value lines",
+                 "as `env_file` in the policy's `inventory` section\n"):
+        assert part in shown, part
+    # Nothing in it is for an MCP client on this machine.
+    assert "claude mcp add" not in shown and "start your MCP client" not in shown
+    assert "t0k3n" not in shown
+    # A second run that changes nothing ends as it does anywhere else.
+    init()
+    shown = capsys.readouterr().out
+    assert "Nothing to write" in shown and "On a bastion" not in shown
+
+
 def test_it_says_which_logins_are_missing(source, capsys):
     source.rows[:] = [row for row in source.rows if row[0] == "nx1"]
     init()

@@ -218,6 +218,7 @@ def default_path():
 
 
 NETWORKS = "networks"             # the folder that holds a folder per network
+BASTION = Path("/etc/holddown")   # where deploy/install-bastion.sh keeps the policies
 NETWORK_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 
 
@@ -246,6 +247,12 @@ def place(path):
 def base_dir():
     """The folder that holds `networks/`: that of the policy in use, or above its network."""
     return place(default_path())[1]
+
+
+def on_bastion():
+    """Whether the policy in use is one of a bastion install. The agent is then on another
+    machine, and its MCP client is not here to register a proxy with."""
+    return base_dir() == BASTION
 
 
 def network_path(network):
@@ -1519,6 +1526,11 @@ def decide(policy, state, tool, args):
         router = args.get(policy.server.router, "")
         if policy.adapter_for(router) is None:
             return _unknown(policy, [str(router)] if router else [])
+        # A confirm is let through: refusing it would only have the router roll back a
+        # change that was judged while the two agreed.
+        differs = platform_mismatch(policy, router) if tool == policy.commit else ""
+        if differs:
+            return Verdict("deny", "platform-mismatch", differs)
         return (_confirm if tool == policy.confirm else _commit)(policy, state, args)
     return Verdict("deny", "unknown-tool", f"{tool} is not in the Holddown catalogue.")
 
@@ -1534,6 +1546,30 @@ def _unknown(policy, routers):
                    f"The routers it lists: {', '.join(sorted(policy.platforms)) or 'none'}. "
                    f"Do not retry it; a person has to add the router, with its platform, "
                    f"to the policy file.")
+
+
+def platform_mismatch(policy, router):
+    """Why a router is not changed although the policy gives it a platform: the source of
+    truth names another one. "" where the two agree, and where the source names none that
+    Holddown knows for certain or does not have the router.
+
+    The policy's platform stays the one that reads a change. The source cannot replace it,
+    since then whoever can write there would choose the rules; it can only stop a change
+    until a person has made the two agree."""
+    a = policy.adapter_for(router) if isinstance(router, str) else None
+    said = policy.inventory.platform(router) if policy.inventory is not None and a else None
+    if said is None or said[0] == a.platform.name:
+        return ""
+    source = policy.inventory.settings.get("source")
+    fix = (f"run `holddown init --network {policy.network}` again, which shows the difference "
+           f"and takes the source's platform into the policy"
+           if policy.network and policy.upstreams else
+           "change the router's platform in the policy file")
+    return (f"The source of truth ({source}) says {router} is {said[0]} ({said[1]}), and "
+            f"Holddown's policy says {a.platform.name}. The platform decides which rules "
+            f"read a change, so nothing is dry-run or committed on {router} until the two "
+            f"agree. Do not retry it; tell the human, who has to correct the record in "
+            f"{source}, or {fix}.")
 
 
 def _command(policy, args):
@@ -1981,6 +2017,10 @@ def _commit_set(policy, state, args):
                     f"back.")
     for member in change_set.members:
         router = member["router"]
+        differs = platform_mismatch(policy, router)
+        if differs:
+            return deny("platform-mismatch",
+                        f"{differs} No member of change set {name} was committed.")
         if state.pending.get(router) is not None:
             return deny("unconfirmed-change-pending",
                         f"{router} has an unconfirmed change. Nothing of change set {name} "

@@ -236,7 +236,8 @@ NO_INVENTORY = """\
 INVENTORY = """\
 # Management interfaces and the topology are read from here (docs/inventory.md).
 # `holddown init --network NAME` reads the routers again, and adds what is new to `devices`
-# above and to the device list. `platforms` is what --platform said.
+# above and to the device list. `platforms` is what --platform said. A router that the
+# source gives another platform than `devices` does is not changed until the two agree.
 """
 
 TOPOLOGY = """\
@@ -539,6 +540,20 @@ def register_line(network, adapter=""):
     return f"claude mcp add {network} -- holddown proxy --network {network}"
 
 
+def bastion_steps(network=""):
+    """What `init` says on a bastion in place of the command that registers the proxy: the
+    agent is on another machine, and gets to one proxy with a key the bastion ties to it."""
+    again = (f"it adds the proxy command holddown-{network}" if network
+             else "it prints the proxy commands, each a holddown-<name>")
+    here = "sudo deploy/install-bastion.sh"
+    there = f"deploy/setup-agent.sh <bastion> {network or '<name>'}"
+    return ("On a bastion the agent is on another machine, so no MCP client is registered "
+            "here. Next:\n"
+            f"  {here:<{len(there)}}   here, again: {again}\n"
+            f"  {there}   on the agent's machine: it prints what to run here for its key\n"
+            "Both are in docs/deployment.md.")
+
+
 def _fill(args):
     """Fill a network from the source of truth that --sot or its policy names, or from its
     own device list. False where one policy is to be written by hand instead: with
@@ -585,6 +600,9 @@ def cmd_init(args):
     if _home(own) in text and not args.upstream:
         print(f"it starts the upstream server with the device list {_home(own)}: put your "
               f"routers there, or name another file in the policy")
+    if pol.on_bastion():
+        print(f"edit it. {bastion_steps(pol.place(path)[0])}")
+        return
     print("edit it, then register the proxy with your MCP client, for example:")
     print(f"  {register_line(pol.place(path)[0], adapter)}")
 

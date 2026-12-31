@@ -6,8 +6,8 @@ in the policy's `inventory` section. NAUTOBOT_URL and NAUTOBOT_TOKEN come from t
 environment or `env_file`
 (or `env`); NAUTOBOT_VERIFY_SSL=false accepts a self-signed certificate.
 
-What is read: a device's management interfaces, those with `mgmt_only` set. A device that
-the policy's `only` leaves out is not read.
+What is read: a device's management interfaces, those with `mgmt_only` set, and its
+platform. A device that the policy's `only` leaves out is not read.
 """
 import asyncio
 import json
@@ -15,14 +15,15 @@ import ssl
 import urllib.error
 import urllib.request
 
-from . import Facts, most, scope
+from . import Facts, most, platforms, scope
 
 DIRECT = True                 # no MCP server to start
 PAGE = 200
 # What `only` names, as an argument of the devices query.
 ARGUMENTS = {"site": "location", "tag": "tags", "tenant": "tenant"}
 QUERY = ("query ($limit: Int, $offset: Int) { devices(limit: $limit, offset: $offset) "
-         "{ name interfaces { name mgmt_only } } }")
+         "{ name platform { name network_driver } device_type { manufacturer { name } } "
+         "interfaces { name mgmt_only } } }")
 
 
 def _post(url, token, verify, body):
@@ -69,6 +70,8 @@ def _scoped(query, settings):
 
 async def fetch(client, settings, environment):
     devices = await _all(settings, environment, _scoped(QUERY, settings))
+    said = platforms(settings, [(device.get("name"), _platform(device), _vendor(device))
+                                for device in devices])
     facts = {}
     for device in devices:
         name = device.get("name")
@@ -76,8 +79,18 @@ async def fetch(client, settings, environment):
             continue
         mgmt = sorted(port["name"] for port in device.get("interfaces") or ()
                       if port.get("mgmt_only") and port.get("name"))
-        facts[name] = Facts(tuple(mgmt))
+        facts[name] = Facts(tuple(mgmt), *said.get(name, ()))
     return facts
+
+
+def _platform(row):
+    """What Nautobot calls a device's platform: its network driver first, then its name."""
+    value = row.get("platform") or {}
+    return [one for one in (value.get("network_driver"), value.get("name")) if one]
+
+
+def _vendor(row):
+    return ((row.get("device_type") or {}).get("manufacturer") or {}).get("name") or ""
 
 
 DEVICES_QUERY = (
@@ -93,13 +106,10 @@ async def devices(client, settings, environment):
     from ..discover import Device
     found = []
     for row in await _all(settings, environment, _scoped(DEVICES_QUERY, settings)):
-        platform = row.get("platform") or {}
         address = row.get("primary_ip4") or row.get("primary_ip6") or {}
         found.append(Device(
             row.get("name") or "", str((row.get("status") or {}).get("name") or "").lower(),
-            tuple(one for one in (platform.get("network_driver"), platform.get("name")) if one),
-            ((row.get("device_type") or {}).get("manufacturer") or {}).get("name") or "",
-            address.get("address") or ""))
+            tuple(_platform(row)), _vendor(row), address.get("address") or ""))
     return found
 
 

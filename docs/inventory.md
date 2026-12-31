@@ -19,6 +19,7 @@ one thing you add yourself. If you have neither, see
 | a router's name, address and platform | NetBox, when you run `holddown init`; kept in `devices.json` and the policy |
 | its login | you, in `devices.json`, which the MCP servers behind Holddown read |
 | its management interfaces | NetBox, read again at every dry run and commit |
+| whether its platform is still the one in the policy | the same |
 | sites, addresses and links, for the impact analysis | the same |
 
 Give the network a name, here `ams`. Its files are in `~/.config/holddown/networks/ams/`; on
@@ -87,7 +88,9 @@ primary address, or shares its name with another is left out too.
 which source to read. It shows new routers and
 changed addresses and platforms, and writes them after a `yes`; logins, comments and the rest
 of the policy stay. Until then a new router has no platform, and its changes are refused
-(`unknown-platform`). A router that is gone from NetBox is listed and not removed.
+(`unknown-platform`). A router whose platform NetBox now gives as another is not changed
+either (`platform-mismatch`, [below](#when-the-source-names-another-platform)). A router that
+is gone from NetBox is listed and not removed.
 
 **To start with some of the devices,** give those a tag of their own in NetBox:
 `--only tag=holddown`. It is kept in the policy:
@@ -264,6 +267,31 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
 - **Give it a read-only token, in a file only the proxy's user can read.** Whoever can write
   to the source of truth decides which interfaces Holddown protects, so the agent must not
   be able to.
+
+### When the source names another platform
+
+The platform decides which rules read a router's changes, and it comes from the policy:
+somebody who can write to NetBox cannot choose the rules. NetBox is asked all the same, with
+the management interfaces, and a router that it gives another platform than the policy does
+is not changed until a person has made the two agree:
+
+- **A dry run or a commit on that router is refused** (`platform-mismatch`), by itself or as
+  a member of a change set. The answer names both platforms and what in the source says so:
+  `says xe1 is ios (platform cisco_ios), and Holddown's policy says iosxe`.
+- **Commands still run**, by the policy's rules, and so does the confirm of a change that
+  was committed before the two differed: refusing it would only roll that change back.
+- **To make them agree**, correct the record in the source; or run `holddown init --network
+  NAME` again, which shows the router as `was iosxe` and writes the new platform after a
+  `yes`. Where the source's name is known to mean another platform, say so in the policy's
+  `inventory` section, as `--platform` does: `platforms: {cisco_ios: iosxe}`.
+- **What says nothing refuses nothing**: a device without a platform, a platform name that
+  Holddown does not know, two devices of one name with different platforms, and a router
+  that the source does not have or that `only` leaves out.
+- **`inventory-loaded` in the audit log lists these routers** (`platform_mismatch`) at
+  every read, so `holddown log` shows them before an agent meets the refusal.
+
+This compares the source with the policy. Neither is the router's own word for what it is:
+a record that was wrong when `init` read it is in both.
 
 ## Reading a part of a large source
 

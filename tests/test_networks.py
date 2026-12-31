@@ -218,6 +218,25 @@ def test_init_makes_a_network_that_loads(base, adapter, capsys, monkeypatch):
     assert "claude mcp add new -- holddown proxy --network new\n" in capsys.readouterr().out
 
 
+def test_init_on_a_bastion_points_at_the_agents_machine(base, capsys, monkeypatch):
+    monkeypatch.setattr(pol, "BASTION", base)
+    cli.cmd_init(argparse.Namespace(network="new", adapter="iosxe", upstream=None, force=False))
+    shown = capsys.readouterr().out
+    assert "\nedit it. On a bastion the agent is on another machine" in shown
+    assert "here, again: it adds the proxy command holddown-new\n" in shown
+    assert "  deploy/setup-agent.sh <bastion> new " in shown and "claude mcp add" not in shown
+    # The policy outside a network: the installer names its command after the adapter.
+    monkeypatch.setenv("HOLDDOWN_POLICY", str(base / "policy.yaml"))
+    cli.cmd_init(argparse.Namespace(adapter="iosxe", upstream=None, force=False))
+    shown = capsys.readouterr().out
+    assert "here, again: it prints the proxy commands, each a holddown-<name>\n" in shown
+    assert "  deploy/setup-agent.sh <bastion> <name> " in shown and "claude mcp add" not in shown
+    # Another folder is not a bastion, whoever runs it.
+    monkeypatch.setattr(pol, "BASTION", base / "elsewhere")
+    cli.cmd_init(argparse.Namespace(adapter="iosxe", upstream=None, force=True))
+    assert "claude mcp add iosxe -- holddown proxy\n" in capsys.readouterr().out
+
+
 def test_a_network_has_one_policy(base):
     other = base / "networks" / "ams" / "nxos.yaml"
     other.write_text((base / "networks" / "ams" / "policy.yaml").read_text())

@@ -92,7 +92,10 @@ To make one and to connect an agent to it (`init` finds the MCP servers itself, 
 On a bastion, run `sudo holddown init --network ams` (with `--sot netbox`, also
 `sudo --preserve-env=NETBOX_URL,NETBOX_TOKEN`), edit the files, and run the installer
 again. It adds the command `holddown-ams` for agent keys, takes the network into the sweep, and makes `devices*.json` and `inventory.env` readable
-by the `holddown` user alone. It stops when two proxies would have the same command. The
+by the `holddown` user alone. It stops when two proxies would have the same command. Where
+the policy is under `/etc/holddown`, `init` ends with these steps in place of the
+`claude mcp add` line, and with `deploy/setup-agent.sh` for the
+[agent's machine](#agent-machine). The
 Slack service reads `/etc/holddown/policy.yaml`: its channel and approvers are for every
 network, and a network's policy needs the same `approvals: slack:` section to accept them.
 

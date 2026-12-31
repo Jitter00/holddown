@@ -318,13 +318,20 @@ def fill(network, only=(), platforms=(), junos="", yes=False, sot=""):
         print("written")
     if policy is None and settings and not settings.get("env_file"):
         name = settings["source"].upper()
-        notes.append(f"the proxy reads {name}_URL and {name}_TOKEN from its environment too: "
-                     f"start your MCP client where they are set")
+        notes.append(
+            f"the proxy reads {name}_URL and {name}_TOKEN too, and on a bastion it is not "
+            f"started from your shell: put both in {folder / 'inventory.env'}, as NAME=value "
+            f"lines, and name that file as `env_file` in the policy's `inventory` section"
+            if pol.on_bastion() else
+            f"the proxy reads {name}_URL and {name}_TOKEN from its environment too: "
+            f"start your MCP client where they are set")
     if notes:
         print("\nStill to do:")
         for note in notes:
             print(f"- {note}")
-    if policy is None:
+    if policy is None and pol.on_bastion():
+        print(f"\n{cli.bastion_steps(network)}")
+    elif policy is None:
         print("\nRegister the proxy with your MCP client, for example:")
         print(f"  {cli.register_line(network)}")
     elif text:

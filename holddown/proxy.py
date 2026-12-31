@@ -473,8 +473,11 @@ async def _refresh_inventory(policy, source, since):
     if source is None and not inventory.direct:      # its MCP server could not be started
         return
     if await inventory.refresh(source):
+        # On the record at every read, so that a person sees it before a change is refused.
+        differs = sorted(r for r in policy.platforms if pol.platform_mismatch(policy, r))
         st.audit("inventory-loaded", source=inventory.settings.get("source"),
-                 routers=len(inventory.facts))
+                 routers=len(inventory.facts),
+                 **({"platform_mismatch": differs} if differs else {}))
     else:
         st.audit("inventory-unavailable", source=inventory.settings.get("source"),
                  note=inventory.error)

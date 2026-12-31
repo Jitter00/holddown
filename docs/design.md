@@ -225,6 +225,7 @@ The reply to the agent says what a commit will meet: it can go ahead, it needs a
 | `contradicts-check` | the diff takes down a BGP session the change is held to have Established |
 | `state-changed` | something that was up at the dry run is down just before the commit |
 | `inventory-changed` | NetBox or Nautobot now says something else that bears on the change than at its dry run |
+| `platform-mismatch` | NetBox or Nautobot gives the router another platform than the policy. The dry run is refused too; a confirm is not |
 | `not-planned` | `brings_up` names a link with nothing planned on it, or with something that is neither planned nor live |
 | `source-unavailable` | NetBox or Nautobot could not be read for a set that brings up a link |
 | `config-changed` | the dry run, made again just before the commit, no longer gives the approved diff |
@@ -403,6 +404,7 @@ A failure either stops a change before it reaches the router or leaves it to rol
 | The inventory cannot be read | The management interfaces last read stay in use until a later read succeeds | `inventory-unavailable` in the audit log |
 | A diff line no rule knows | The finding `other`, which needs an approval | The approval request |
 | A router with no platform in a policy for several kinds | Commands, commits and confirms are refused; reads are forwarded | `unknown-platform` |
+| The source of truth gives a router another platform than the policy | Dry runs and commits on it are refused until a person makes the two agree; commands and confirms go through | `platform-mismatch`, and `inventory-loaded` in the audit log |
 | Evidence cannot be read, or the reason validator fails | The dry run is refused and nothing is put on record | `evidence-not-read`, `validator-failed` |
 | The baseline cannot be read before the commit | The commit is refused; nothing is sent | `baseline-unread` |
 | The state, the diff or the source of truth moved since the dry run | The commit is refused; the change is dry-run and approved again | `state-changed`, `config-changed`, `inventory-changed` |
