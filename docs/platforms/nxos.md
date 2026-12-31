@@ -11,7 +11,9 @@ were run too (2026-12-30). Nothing was run on hardware. The lab is [`lab/cml-nxo
 talks to the switch over SSH with netmiko: install Holddown as `holddown[nxos]`.
 `devices.json` is the same as for the `ios` adapter:
 
-    {"nx1": {"host": "192.168.15.51", "username": "holddown", "password": "..."}}
+    {"nx1": {"host": "192.168.15.51", "username": "", "password_env": ""}}
+
+With both empty the login is by SSH key ([Logins](README.md#logins)).
 
 The login needs the `network-admin` role. The switch needs `feature scheduler`, which holds
 the rollback of a timed commit; the server does not switch it on and refuses a timed commit

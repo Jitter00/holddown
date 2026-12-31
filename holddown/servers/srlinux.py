@@ -6,7 +6,9 @@ It exists so that Holddown has an SR Linux server to sit in front of: no publish
 offers a dry run with the device's own diff and a confirmed commit. It applies no rules of
 its own. Connected to an agent directly, it commits whatever it is given.
 
-devices.json:  {"srl1": {"host": "172.31.99.11", "username": "admin", "password": "..."}}
+devices.json:  {"srl1": {"host": "172.31.99.11", "username": "admin",
+                         "password_env": "SRL_PASSWORD"}}
+JSON-RPC has no login by SSH key, so both are needed.
 Optional per router: "scheme" ("http" by default, or "https") and "verify" (false to accept a
 self-signed certificate).
 """
@@ -21,6 +23,7 @@ import urllib.request
 from mcp.server.fastmcp import FastMCP
 
 from .. import filters
+from .login import login
 
 mcp = FastMCP("srlinux")
 DEVICES = {}
@@ -40,11 +43,15 @@ def cli(router, commands):
     device = DEVICES[router]
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "cli",
                        "params": {"commands": commands, "output-format": "text"}}).encode()
-    login = f"{device['username']}:{device['password']}".encode()
+    username, password = login(router, device)
+    if not password:
+        raise ValueError(f"Router {router} needs a username and password_env: SR Linux's "
+                         f"JSON-RPC has no login by SSH key.")
+    basic = f"{username}:{password}".encode()
     request = urllib.request.Request(
         f"{device.get('scheme', 'http')}://{device['host']}/jsonrpc", body,
         {"Content-Type": "application/json",
-         "Authorization": "Basic " + base64.b64encode(login).decode()})
+         "Authorization": "Basic " + base64.b64encode(basic).decode()})
     context = None
     if device.get("scheme") == "https" and device.get("verify") is False:
         context = ssl._create_unverified_context()

@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+import yaml
+
 from . import adapters, signing
 from . import impact as im
 from . import policy as pol
@@ -34,27 +36,10 @@ READ_ONLY = """\
 TEMPLATE = """\
 # Holddown policy. Rules are fixed in the code; this file holds the facts they use.
 
-# The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
-# (iosxe, iosxr, junos_netconf and eos: multivendor-netconf-mcp,
-# https://github.com/Jitter00/multivendor-netconf-mcp; junos: Juniper's junos-mcp-server;
-# srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown;
-# pyats: pyATS_MCP, which Holddown only reads through).
-# For routers of more than one kind behind one server, give `server:` in place of
-# `adapter:` and a platform for each router (see docs/platforms/README.md).
-upstream:
-  adapter: {adapter}
-  command: {command}
-  args: [{args}]
-{hint}
-tools:
-  hidden: [{hidden}]
-  read: [{read}]
-  command: [{command_tools}]
-{changing}
-
+{servers}
 # CLI commands the agent may run. Everything else is denied.
 commands:
-  allow_prefixes: [{prefixes}]
+  allow_prefixes: [{prefixes}]{prefixes_note}
 
 # Passwords, keys and SNMP communities in what a router shows are replaced by
 # REDACTED-BY-HOLDDOWN before the text reaches the agent, an approver, Slack or the audit
@@ -95,17 +80,8 @@ commits:
 # The routers and links a change is placed on, to say what it does to the network (see
 # docs/impact-analysis.md). Required: `holddown init` writes a topology.yaml next
 # to this file with your routers and no links; put in their sites, addresses and links.
-topology:
-  file: topology.yaml
-  # source: inventory   # read it from the inventory's NetBox or Nautobot instead, each
-  #                     # time the inventory is read; the file then adds what it lacks
-
-# NetBox or Nautobot as the source of the labels and management interfaces, in place of the
-# `devices` list above, which is then not used (docs/inventory.md). The token is read-only.
-# inventory:
-#   source: netbox                # or nautobot
-#   env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=... and NETBOX_TOKEN=...
-
+{topology}
+{inventory}
 # How each change ended, written to the router's Journal tab in NetBox or Notes tab in
 # Nautobot (docs/inventory.md). The token is another one, that may only add entries.
 # journal:
@@ -199,6 +175,68 @@ approvals:
   #   channel: C0123ABCD
   #   approvers:
   #     U0123ABCD: alice
+"""
+
+# The servers of a policy, one way or the other: a single one, with the adapter that knows it
+# and its own tools, or a network's, which `holddown init --network` fills.
+ONE_SERVER = """\
+# The MCP server Holddown runs and guards, and the adapter that knows its tools and replies
+# (iosxe, iosxr, junos_netconf and eos: multivendor-netconf-mcp,
+# https://github.com/Jitter00/multivendor-netconf-mcp; junos: Juniper's junos-mcp-server;
+# srlinux: holddown-srlinux-mcp, ios: holddown-ios-mcp, both installed with Holddown;
+# pyats: pyATS_MCP, which Holddown only reads through).
+# For routers of more than one kind behind one server, give `server:` in place of
+# `adapter:` and a platform for each router (see docs/platforms/README.md).
+upstream:
+  adapter: {adapter}
+  command: {command}
+  args: [{args}]
+{hint}
+tools:
+  hidden: [{hidden}]
+  read: [{read}]
+  command: [{command_tools}]
+{changing}
+"""
+SERVERS = """\
+# The MCP servers Holddown runs and guards. The platform of a router under `devices` decides
+# which one it is behind; the agent has one set of tools for all of them
+# (docs/platforms/README.md, "Routers behind more than one server").
+upstreams:
+{upstreams}
+
+# The platform of each router. A router not listed has none: nothing is let through for it.
+devices:
+{devices}
+
+# The tools are Holddown's own. One can be kept from the agent:
+# tools:
+#   hidden: [get_state]
+"""
+
+# The parts of TEMPLATE that depend on whether the facts come from an inventory.
+FILE_TOPOLOGY = """\
+topology:
+  file: topology.yaml
+  # source: inventory   # read it from the inventory's NetBox or Nautobot instead, each
+  #                     # time the inventory is read; the file then adds what it lacks
+"""
+READ_TOPOLOGY = """\
+topology:
+  source: inventory     # read from NetBox or Nautobot each time the inventory is read
+  file: topology.yaml   # adds what the inventory lacks
+"""
+NO_INVENTORY = """\
+# NetBox or Nautobot as the source of the management interfaces (docs/inventory.md).
+# NETBOX_URL and NETBOX_TOKEN (NAUTOBOT_...) are read from the environment; the token is
+# read-only.
+# inventory:
+#   source: netbox                # or nautobot
+"""
+INVENTORY = """\
+# Management interfaces and the topology are read from here (docs/inventory.md).
+# `holddown init --network NAME` reads the routers again, and adds what is new to `devices`
+# above and to the device list. `platforms` is what --platform said.
 """
 
 TOPOLOGY = """\
@@ -447,38 +485,108 @@ def _arg(word):
     return word if re.fullmatch(r"[\w./~+-][\w./~=+@-]*", word) else json.dumps(word)
 
 
+def _command(server, path):
+    """The words that start a server, with the device list `path` for its own."""
+    return [_home(path) if word.endswith("devices.json") else word for word in server.upstream]
+
+
+def policy_text(adapter, own, upstream=None):
+    """A starter policy for one server and one platform, with the device list `own`."""
+    a = adapters.get(adapter)
+    command = upstream or _command(a, own)
+    return TEMPLATE.format(
+        servers=ONE_SERVER.format(
+            adapter=a.name, command=command[0], args=", ".join(map(_arg, command[1:])),
+            hint=a.upstream_hint, hidden=", ".join(a.tools["hidden"]),
+            read=", ".join(a.tools["read"]), command_tools=", ".join(a.tools["command"]),
+            changing=READ_ONLY if a.read_only else CHANGING.format(
+                commit=a.tools["commit"], confirm=a.tools["confirm"])),
+        prefixes=", ".join(a.allow_prefixes), prefixes_note="",
+        topology=FILE_TOPOLOGY, inventory=NO_INVENTORY)
+
+
+def server_lines(name, own, indent="  "):
+    """A server's entry in a policy's `upstreams`."""
+    server = adapters.server(name)
+    command = _command(server, own)
+    hint = "".join(f"{indent}{line}\n" for line in server.upstream_hint.splitlines())
+    return (f"{indent}{name}:\n{indent}  command: {command[0]}\n"
+            f"{indent}  args: [{', '.join(map(_arg, command[1:]))}]\n{hint}").rstrip("\n")
+
+
+def network_text(upstreams, devices, inventory=None):
+    """The policy of a new network: the lines of its servers and routers, and the
+    `inventory` section."""
+    return TEMPLATE.format(
+        servers=SERVERS.format(upstreams="\n".join(upstreams), devices="\n".join(devices)),
+        prefixes="show, info", prefixes_note="    # info is SR Linux's",
+        topology=READ_TOPOLOGY if inventory else FILE_TOPOLOGY,
+        inventory=INVENTORY + yaml.safe_dump({"inventory": inventory}, sort_keys=False)
+        if inventory else NO_INVENTORY)
+
+
+def topology_text(names=()):
+    """A starter topology.yaml with these routers and no links."""
+    return TOPOLOGY.format(devices="".join(
+        f"  {json.dumps(name)}:\n    site: \"\"\n    loopbacks: []\n    interfaces: {{}}\n"
+        for name in names) or "  {}\n")
+
+
+def register_line(network, adapter=""):
+    """The command that registers a policy's proxy with an MCP client."""
+    if not network:
+        return f"claude mcp add {adapter} -- holddown proxy"
+    return f"claude mcp add {network} -- holddown proxy --network {network}"
+
+
+def _fill(args):
+    """Fill a network from the source of truth that --sot or its policy names, or from its
+    own device list. False where one policy is to be written by hand instead: with
+    --upstream, or with --adapter where nothing says which routers there are."""
+    from . import network as nw
+    sot, adapter = getattr(args, "sot", None) or "", args.adapter
+    path, listed = pol.network_path(args.network), nw.own_list(args.network).exists()
+    if args.upstream or (adapter and not sot and not listed and (
+            args.force or not path.exists())):
+        if sot:
+            sys.exit(f"holddown: --sot {sot} finds out what the routers are: leave out "
+                     f"--upstream")
+        return False
+    if adapter not in (None, "junos", "junos_netconf"):
+        sys.exit("holddown: `init` finds the adapters from the routers' platforms: leave out "
+                 "--adapter. (`--adapter junos` alone is for Junos through junos-mcp-server.)")
+    if args.force:
+        sys.exit("holddown: --force is not needed: the files that exist are only added to")
+    nw.fill(args.network, getattr(args, "only", None), getattr(args, "platform", None),
+            adapters.ADAPTERS[adapter][0] if adapter else "",
+            bool(getattr(args, "yes", False)), sot)
+    return True
+
+
 def cmd_init(args):
+    if getattr(args, "network", None) and _fill(args):
+        return
+    if any(getattr(args, name, None) for name in ("sot", "only", "platform", "yes")):
+        sys.exit("holddown: --sot, --only, --platform and --yes are for --network, with its "
+                 "routers in NetBox, Nautobot or its devices.json (docs/inventory.md)")
     _choose(args)
     path = Path(os.path.abspath(pol.default_path()))
     if path.exists() and not args.force:
         sys.exit(f"{path} already exists (use --force to overwrite)")
-    a = adapters.get(args.adapter)
-    network = pol.place(path)[0]
-    own = _home(path.parent / "devices.json")
-    upstream = args.upstream or [own if word.endswith("devices.json") else word
-                                 for word in a.upstream]
+    adapter, own = args.adapter or "junos_netconf", path.parent / "devices.json"
+    text = policy_text(adapter, own, args.upstream)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(TEMPLATE.format(
-        adapter=a.name, command=upstream[0], args=", ".join(map(_arg, upstream[1:])),
-        hint=a.upstream_hint,
-        hidden=", ".join(a.tools["hidden"]), read=", ".join(a.tools["read"]),
-        command_tools=", ".join(a.tools["command"]),
-        changing=READ_ONLY if a.read_only else CHANGING.format(
-            commit=a.tools["commit"], confirm=a.tools["confirm"]),
-        prefixes=", ".join(a.allow_prefixes)))
+    path.write_text(text)
     print(f"wrote {path}")
     topology = path.parent / "topology.yaml"
     if not topology.exists():
-        topology.write_text(TOPOLOGY.format(devices="  {}\n"))
+        topology.write_text(topology_text())
         print(f"wrote {topology}: list your routers, their addresses and the links between them")
-    if own in upstream and not args.upstream:
-        print(f"it starts the upstream server with the device list {own}: put your "
+    if _home(own) in text and not args.upstream:
+        print(f"it starts the upstream server with the device list {_home(own)}: put your "
               f"routers there, or name another file in the policy")
     print("edit it, then register the proxy with your MCP client, for example:")
-    name, options = a.name, ""
-    if network:
-        name, options = network, f" --network {network}"
-    print(f"  claude mcp add {name} -- holddown proxy{options}")
+    print(f"  {register_line(pol.place(path)[0], adapter)}")
 
 
 def cmd_pending(_):
@@ -686,9 +794,23 @@ def main():
     of_network(p)
     p.add_argument("--upstream", nargs=argparse.REMAINDER,
                    help="command that starts the MCP server to guard (must come last)")
-    p.add_argument("--adapter", choices=adapters.NAMES, default="junos_netconf",
+    p.add_argument("--adapter", choices=adapters.NAMES,
                    help="which upstream server and platform the policy is for (default: "
-                        "junos_netconf, Junos through multivendor-netconf-mcp)")
+                        "junos_netconf, Junos through multivendor-netconf-mcp). Not needed "
+                        "with --network, where the routers' platforms say it")
+    p.add_argument("--sot", choices=("netbox", "nautobot"),
+                   help="with --network: read the routers from this source of truth. Its address "
+                        "and token are NETBOX_URL and NETBOX_TOKEN, or NAUTOBOT_URL and "
+                        "NAUTOBOT_TOKEN, in the environment. Without it the routers are those "
+                        "in the network's devices.json")
+    p.add_argument("--only", action="append", metavar="site=NAME",
+                   help="with --sot: read these devices only, by site, tag or tenant "
+                        "(repeatable; several names with commas)")
+    p.add_argument("--platform", action="append", metavar="NAME=PLATFORM",
+                   help="with --network: what a platform there is, where Holddown does not "
+                        "know its name, for example cat9k=iosxe (repeatable)")
+    p.add_argument("--yes", action="store_true",
+                   help="with --network: write the files without asking")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_init)
     sub.add_parser("pending", help="changes waiting for approval").set_defaults(fn=cmd_pending)

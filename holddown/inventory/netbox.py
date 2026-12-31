@@ -1,6 +1,7 @@
 """NetBox, read directly through its REST API, or through NetBox Labs' netbox-mcp-server
 (read-only; `uvx netbox-mcp-server`) where the policy's `inventory` section names a
-`command` to start it. Read directly, NETBOX_URL and NETBOX_TOKEN come from `env_file`
+`command` to start it. Read directly, NETBOX_URL and NETBOX_TOKEN come from the
+environment or `env_file`
 (or `env`), the same names the MCP server takes; NETBOX_VERIFY_SSL=false (or
 VERIFY_SSL=false) accepts a self-signed certificate. A token that starts with `nbt_` is
 a v2 token, sent as `Bearer`; any other as `Token`.
@@ -51,7 +52,7 @@ def _where(environment):
     """(address, token, whether to verify the certificate)"""
     url, token = (environment or {}).get("NETBOX_URL"), (environment or {}).get("NETBOX_TOKEN")
     if not url or not token:
-        raise RuntimeError("NETBOX_URL and NETBOX_TOKEN are not set (see env_file)")
+        raise RuntimeError("NETBOX_URL and NETBOX_TOKEN are not set in the environment")
     verify = all(str((environment or {}).get(name, "true")).lower() not in ("false", "0", "no")
                  for name in ("NETBOX_VERIFY_SSL", "VERIFY_SSL"))
     return url.rstrip("/"), token, verify
@@ -133,6 +134,22 @@ async def fetch(client, settings, environment=None):
             continue
         facts[name] = Facts(tuple(sorted(mgmt.get(name, ()))))
     return facts
+
+
+async def devices(client, settings, environment=None):
+    """Every device with its status, platform, vendor and primary address, for `holddown
+    init` (holddown.discover.Device)."""
+    from ..discover import Device
+
+    def names(value):
+        return [one for one in ((value or {}).get("slug"), (value or {}).get("name")) if one]
+    rows = await _all(client, "dcim.device", scope(settings),
+                      ["name", "status", "platform", "device_type", "primary_ip"],
+                      environment, most(settings))
+    return [Device(row.get("name") or "", _role(row.get("status")),
+                   tuple(names(row.get("platform"))),
+                   _name((row.get("device_type") or {}).get("manufacturer")) or "",
+                   (row.get("primary_ip") or {}).get("address") or "") for row in rows]
 
 
 def _role(value):

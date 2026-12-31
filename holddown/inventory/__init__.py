@@ -7,8 +7,8 @@ policy names a `command` to start it next to the upstream, and Nautobot through 
 GraphQL API.
 
     inventory:
-      source: netbox
-      env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=..., NETBOX_TOKEN=...
+      source: netbox               # NETBOX_URL and NETBOX_TOKEN come from the environment
+      env_file: /path/to/file      # optional: KEY=VALUE lines that hold them instead
       refresh_minutes: 5
       only: {site: [ams, lon]}     # optional: read these devices only (site, tag, tenant)
       max_objects: 20000           # optional: the most objects of a type that are read
@@ -120,11 +120,18 @@ class Inventory:
         extra = {k: str(v) for k, v in (self.settings.get("env") or {}).items()}
         path = self.settings.get("env_file")
         if path:
-            for line in Path(path).expanduser().read_text().splitlines():
-                key, sep, value = line.strip().partition("=")
-                if sep and key and not key.startswith("#"):
-                    extra[key.strip()] = value.strip().strip("'\"")
+            extra.update(read_env(path))
         return {**os.environ, **extra}
+
+
+def read_env(path):
+    """The KEY=VALUE lines of a settings file."""
+    found = {}
+    for line in Path(path).expanduser().read_text().splitlines():
+        key, sep, value = line.strip().partition("=")
+        if sep and key and not key.startswith("#"):
+            found[key.strip()] = value.strip().strip("'\"")
+    return found
 
 
 def scope(settings):

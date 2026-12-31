@@ -25,7 +25,8 @@ def call(source, settings, path, body=None, method=None):
     env, name = Inventory(settings).environment(), source.upper()
     url, token = env.get(f"{name}_URL"), env.get(f"{name}_TOKEN")
     if not url or not token:
-        raise RuntimeError(f"{name}_URL and {name}_TOKEN are not set (see env_file)")
+        raise RuntimeError(f"{name}_URL and {name}_TOKEN are not set in the environment "
+                           f"or in env_file")
     verify = str(env.get(f"{name}_VERIFY_SSL", "true")).lower() not in ("false", "0", "no")
     scheme = "Bearer" if token.startswith("nbt_") else "Token"
     request = urllib.request.Request(

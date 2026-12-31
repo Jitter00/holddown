@@ -9,53 +9,57 @@ NetBox or Nautobot, and can read the topology for the impact analysis there too.
 
 ## Start with NetBox
 
-For somebody who has NetBox and has just installed Holddown. NetBox does not tell Holddown
-how to reach a router, only how to judge a change on it, so there are two lists, and a
-router has to have **the same name in both**:
+For somebody who has NetBox and has just installed Holddown. Nautobot goes the same way.
+`holddown init` reads the routers from it and writes the files for them; the logins are the
+one thing you add yourself. If you have neither, see
+[Without a source of truth](#without-a-source-of-truth).
 
 | What | Where it comes from |
 |---|---|
-| a router's address and login | `devices.json`, which the MCP server behind Holddown reads; it is not made from NetBox |
-| its management interfaces | NetBox |
-| sites, addresses and links, for the impact analysis | NetBox, or `topology.yaml` |
-| its platform | the policy: `adapter`, or `platform` for each router |
+| a router's name, address and platform | NetBox, when you run `holddown init`; kept in `devices.json` and the policy |
+| its login | you, in `devices.json`, which the MCP servers behind Holddown read |
+| its management interfaces | NetBox, read again at every dry run and commit |
+| sites, addresses and links, for the impact analysis | the same |
 
-The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/holddown/`
-([Reference deployment](deployment.md)).
+Give the network a name, here `ams`. Its files are in `~/.config/holddown/networks/ams/`; on
+a bastion they are in `/etc/holddown/networks/ams/`
+([More than one network](deployment.md#more-than-one-network)):
 
-1. **In NetBox,** set `mgmt_only` on each device's management interfaces. The impact analysis also
-   needs sites, addresses on the interfaces, cables that are `connected` and circuits that
-   are `active`. Make a read-only token that can view
-   [these object types](impact-analysis.md#the-topology-from-netbox-or-nautobot).
-2. **Write the starter files:**
+    policy.yaml       one, whatever the vendors
+    devices.json      every router, its address and login
+    topology.yaml     what NetBox does not hold
 
-       holddown init --adapter <adapter>
+1. **In NetBox,** give each device a platform and a primary address, and set `mgmt_only` on its
+   management interfaces. The impact analysis also needs sites, addresses on the
+   interfaces, cables that are `connected` and circuits that are `active`. Make a read-only
+   token that can view
+   [these object types](impact-analysis.md#the-topology-from-netbox-or-nautobot), and
+   `dcim.platform`, `dcim.manufacturer` and `dcim.devicetype`.
+2. **Set the address and the token** in your shell:
 
-3. **List the routers in `devices.json`,** in the format your MCP server reads. For
-   multivendor-netconf-mcp, a device that NetBox calls `edge1`:
+       export NETBOX_URL=https://netbox.example.net
+       export NETBOX_TOKEN=...
 
-       {"edge1": {"host": "192.0.2.11", "platform": "junos", "username": "holddown"}}
+   For Nautobot these are `NAUTOBOT_URL` and `NAUTOBOT_TOKEN`, and `--sot nautobot` below. The
+   proxy reads the same variables later, so start your MCP client where they are set too.
+   (`sudo` and SSH do not pass them on. On a bastion, put the two lines in a file that only the
+   `holddown` user can read, and name it as `env_file` in the policy's `inventory` section.)
+3. **Have the files written:**
 
-   The other servers are on their [platform's page](platforms/README.md). `init` prints
-   where the file goes.
-4. **Put the token in `inventory.env`,** and run `chmod 600` on it:
+       holddown init --network ams --sot netbox --only site=ams
 
-       NETBOX_URL=https://netbox.example.net
-       NETBOX_TOKEN=...
+   It shows each router with its platform and what says so, the devices it leaves out and
+   why, and the files, and writes them after a `yes`. `--only` takes a `site`, a `tag` or a
+   `tenant` by its slug; without it every device is read. The MCP servers follow from the
+   platforms, and one proxy guards them all.
+4. **Check the logins** in `devices.json`. `init` leaves `username` and `password_env`
+   empty, and then **the login is by your SSH key**. For a router that takes a password, fill in
+   both, `password_env` with the name of an environment variable and not the password:
 
-5. **Edit `policy.yaml`.** Add the `inventory` section, and change the `topology` section
-   that is there:
+       "ios1": {"host": "192.0.2.6", "platform": "ios", "username": "holddown", "password_env": "IOS_PASSWORD"}
 
-       inventory:
-         source: netbox
-         env_file: ~/.config/holddown/inventory.env
-
-       topology:
-         source: inventory
-         file: topology.yaml     # optional: what NetBox does not hold
-
-   Routers [of more than one kind](platforms/README.md#routers-of-more-than-one-kind-behind-one-server)
-   also need a `devices` list with the `platform` of each.
+   SR Linux always needs both. [Logins](platforms/README.md#logins) has every case.
+5. **Look through `policy.yaml`:** which changes need no approval, and who is told.
 6. **Add an approver:**
 
        ssh-keygen -t ed25519 -f ~/.ssh/holddown_approver -C "holddown approvals"
@@ -64,32 +68,80 @@ The files below are in `~/.config/holddown/`; on a bastion they are in `/etc/hol
 7. **Register the proxy and check what it read.** Run the first command, start an agent
    session, then run the second:
 
-       claude mcp add <name> -- holddown proxy
+       claude mcp add ams -- holddown proxy --network ams
        holddown log
 
    `inventory-loaded` says how many routers were read, and `topology-loaded` how many
    routers and links. `inventory-unavailable` and `topology-unavailable` say why a read
-   failed.
+   failed, and `upstream-unavailable` which MCP server did not start.
 
-**To start with some of the devices,** give those a tag of their own in NetBox and name its
-slug in the `inventory` section:
+**How the platform is found.** Holddown does not guess, because the platform decides how a
+router's diff is read. It goes by the device's platform (on Nautobot by the network driver
+first), in its usual spellings: `cisco_xe`, `ios-xe`, `juniper_junos`, `nx-os` and the like
+([the list](platforms/README.md#platforms-from-an-inventory)). For a name of your own, say
+what it is: `--platform cat9k=iosxe`. Without a platform the vendor is enough for Juniper and
+Arista only, since Cisco and Nokia have several. A device that is not `active`, has no
+primary address, or shares its name with another is left out too.
+
+**When NetBox changes,** run `holddown init --network ams` again; the policy says
+which source to read. It shows new routers and
+changed addresses and platforms, and writes them after a `yes`; logins, comments and the rest
+of the policy stay. Until then a new router has no platform, and its changes are refused
+(`unknown-platform`). A router that is gone from NetBox is listed and not removed.
+
+**To start with some of the devices,** give those a tag of their own in NetBox:
+`--only tag=holddown`. It is kept in the policy:
 
     only: {tag: holddown}
 
-`only` limits what is read from NetBox, and not which routers the agent can reach. A router
-that is in `devices.json` and left out here can still be changed, under the same rules. To
-keep the agent away from a router, leave it out of `devices.json`. More is under
+An agent reaches the routers under `devices` in the policy and no others. `only` decides which
+ones `init` puts there; taking a router away later is an edit of the policy. More is under
 [Reading a part of a large source](#reading-a-part-of-a-large-source).
 
 **What goes wrong most easily:**
 
-- **A name that differs** between the two lists. The router's management
-  interfaces are then the adapter's assumption; no message says that NetBox does not know it.
+- **A router renamed** in NetBox, so that the names differ. Its management interfaces are then
+  the adapter's assumption; no message says that NetBox does not know it. Running `init` again
+  shows it as one that is gone and one that is new.
 - **NetBox cannot be read.** What was read last stays in use; before a first read, the
   management interfaces are the adapter's assumption.
 
 The `writes` and `journal` sections further down are optional. They write to NetBox with
 tokens of their own, and can wait until this works.
+
+## Without a source of truth
+
+Holddown does not need one. You list the routers yourself, and `init` works out the rest from
+their platforms.
+
+1. **List the routers** in `~/.config/holddown/networks/lab/devices.json`, whatever their
+   vendors:
+
+       {
+         "xe1":  {"host": "192.0.2.2", "platform": "iosxe", "username": "", "password_env": ""},
+         "ios1": {"host": "192.0.2.6", "platform": "ios", "username": "holddown",
+                  "password_env": "IOS_PASSWORD"}
+       }
+
+   `platform` is `iosxe`, `iosxr`, `junos`, `eos`, `ios`, `nxos` or `srlinux`. With an empty
+   login your SSH key is used ([Logins](platforms/README.md#logins)).
+2. **Have the policy written:**
+
+       holddown init --network lab
+
+   It shows what it found and writes after a `yes`: one policy, with the MCP servers that these
+   routers need, and the command that registers the proxy.
+3. **Describe the network** in `topology.yaml`, where `init` has put the routers: their sites
+   and addresses, and the links. Until then Holddown says "impact not determined" for a
+   change instead of what it cuts off.
+
+**To add a router,** put it in `devices.json` and run `init` again. Everything you wrote stays.
+
+The approvals, dry runs and timed commits are the same as with an inventory. What you miss is
+that nothing updates these files when the network changes, and that the management
+interfaces are each adapter's assumption (`fxp0`, `mgmt0` and the like). `reserve`, `writes` and
+`journal` need NetBox or Nautobot. To move to one of those later, start a new network with
+`--sot`; a copy of `devices.json` in its folder keeps the logins.
 
 ## Example policies
 
@@ -102,11 +154,10 @@ with the tag `holddown`:
 upstream:
   adapter: junos_netconf
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
 
 inventory:
   source: netbox
-  env_file: ~/.config/holddown/inventory.env   # NETBOX_URL=... and NETBOX_TOKEN=...
   only: {tag: holddown}                        # leave out to read every device
 
 topology:
@@ -136,7 +187,7 @@ approvals:
 upstream:
   server: netconf_mcp
   command: uvx
-  args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
+  args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/devices.json]
 
 devices:
   edge1: {platform: junos}
@@ -144,7 +195,6 @@ devices:
 
 inventory:
   source: nautobot
-  env_file: ~/.config/holddown/inventory.env   # NAUTOBOT_URL=... and NAUTOBOT_TOKEN=...
   only: {site: [Amsterdam, London]}            # `site` is the location on Nautobot
 
 topology:
@@ -174,7 +224,6 @@ NetBox is read directly, through its REST API:
 
     inventory:
       source: netbox
-      env_file: ~/.config/holddown/inventory.env    # NETBOX_URL=... and NETBOX_TOKEN=...
       refresh_minutes: 5
 
 A token that starts with `nbt_` (a v2 token) is sent as `Bearer`, any other as `Token`;
@@ -186,7 +235,6 @@ upstream, and the same `env_file` serves it.
       source: netbox
       command: uvx
       args: [netbox-mcp-server]
-      env_file: ~/.config/holddown/inventory.env
 
 | Source | Read through | Management interfaces |
 |---|---|---|
@@ -198,7 +246,6 @@ that source needs no `command`; its `env_file` holds `NAUTOBOT_URL` and `NAUTOBO
 
     inventory:
       source: nautobot
-      env_file: ~/.config/holddown/inventory.env
 
 - **It is read again at every dry run and commit**, and otherwise when `refresh_minutes` have
   passed. A change is judged on a read that began after the call came in, and the call
@@ -224,7 +271,6 @@ Holddown reads every device, interface, address and circuit, unless the policy s
 
     inventory:
       source: netbox
-      env_file: ~/.config/holddown/inventory.env
       only: {site: [ams, lon], tag: holddown}
       max_objects: 50000
 

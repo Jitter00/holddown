@@ -8,7 +8,8 @@ It exists so that Holddown has an NX-OS server to sit in front of: one with a dr
 a commit that the switch undoes by itself. It applies no rules of its own. Connected to an
 agent directly, it commits whatever it is given.
 
-devices.json:  {"nx1": {"host": "192.168.15.51", "username": "holddown", "password": "..."}}
+devices.json:  {"nx1": {"host": "192.168.15.51", "username": "", "password_env": ""}}
+With both empty the login is by SSH key; see login.py.
 Optional per switch: "port" (22 by default).
 
 The switches need `feature scheduler` in their configuration. NX-OS has a commit with a
@@ -28,6 +29,7 @@ from mcp.server.fastmcp import FastMCP
 from .. import filters
 from ..adapters import vlan
 from ..adapters.nxos import config_problem
+from .login import ssh
 
 try:
     from netmiko import ConnectHandler
@@ -72,7 +74,7 @@ class Switch:
         try:
             self.ssh = ConnectHandler(
                 device_type="cisco_nxos", host=device["host"], port=device.get("port", 22),
-                username=device["username"], password=device["password"], conn_timeout=20)
+                conn_timeout=20, **ssh(name, device))
         except (NetmikoBaseException, OSError) as error:
             raise RuntimeError(f"Connection error to {name}: {error}") from error
         # The prompt in any mode. A bare '#' will not do: the progress bar of a copy is

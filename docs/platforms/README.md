@@ -131,7 +131,7 @@ each router its platform:
     upstream:
       server: netconf_mcp
       command: uvx
-      args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, devices.json]
+      args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, devices.json]
     devices:
       edge1: {platform: iosxe}
       edge2: {platform: junos}
@@ -171,7 +171,7 @@ router its platform. One proxy then guards the network, and the agent has one se
     upstreams:
       netconf_mcp:
         command: uvx
-        args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/networks/lab/devices.json]
+        args: [--from, "multivendor-netconf-mcp==0.7.0", multivendor-netconf-mcp, -f, ~/.config/holddown/networks/lab/devices.json]
       holddown_ios_mcp:
         command: holddown-ios-mcp
         args: [-f, ~/.config/holddown/networks/lab/devices.json]
@@ -192,8 +192,11 @@ router its platform. One proxy then guards the network, and the agent has one se
 - **A change set can span the servers**: it is approved, committed and confirmed as one.
 - **A server that does not start, or stops,** takes only its own routers out
   (`upstream-unavailable`). It is started again with the next agent session.
+- **`holddown init --network NAME` writes this policy**
+  ([Start with NetBox](../inventory.md#start-with-netbox), or
+  [without a source of truth](../inventory.md#without-a-source-of-truth)).
 - **The servers can share one `devices.json`** when they are multivendor-netconf-mcp and
-  Holddown's own: each leaves out the entries of another platform. junos-mcp-server needs a
+  Holddown's own: each is asked about its own routers only. junos-mcp-server needs a
   file of its own.
 - `pyats_mcp` is read-only and cannot be one of several. junos-mcp-server's template tool is
   there with `upstream` only.
@@ -203,3 +206,65 @@ A policy with `upstream` (one server) works as before, with that server's own to
 [`lab/mixed/`](../../lab/mixed/README.md)
 has a policy for two platforms behind one server, and what it did on a Junos and an IOS XE
 router.
+
+## Platforms from an inventory
+
+`holddown init --network NAME --sot netbox` (or `nautobot`) reads the routers from NetBox or Nautobot and writes one policy,
+with the MCP servers they need, and one device list ([Start with
+NetBox](../inventory.md#start-with-netbox)). Capitals, spaces and punctuation in a name make no
+difference:
+
+| Platform in the inventory | Platform | MCP server |
+|---|---|---|
+| `junos`, `juniper_junos`; or no platform, and the vendor Juniper | `junos` | `netconf_mcp`; `junos_mcp_server` with `--adapter junos` |
+| `iosxe`, `cisco_xe`, `cisco_iosxe` | `iosxe` | `netconf_mcp` |
+| `iosxr`, `cisco_xr`, `cisco_iosxr` | `iosxr` | `netconf_mcp` |
+| `eos`, `arista_eos`; or no platform, and the vendor Arista | `eos` | `netconf_mcp` |
+| `ios`, `cisco_ios` | `ios` | `holddown_ios_mcp` |
+| `nxos`, `cisco_nxos` | `nxos` | `holddown_nxos_mcp` |
+| `srlinux`, `nokia_srlinux`, `nokia_srl`, `srl` | `srlinux` | `holddown_srlinux_mcp` |
+
+Any other name needs `--platform NAME=PLATFORM`. IOS XE routers are often recorded as
+`cisco_ios`, and are then taken for `ios`: correct the record, or use `--platform
+cisco_ios=iosxe` where every one of them is IOS XE. IOS XE without NETCONF is the reverse:
+`--platform cisco_xe=ios`.
+
+Without an inventory `init` reads the same names from the `platform` of each router in the
+network's `devices.json`
+([Without a source of truth](../inventory.md#without-a-source-of-truth)). To write a starter
+policy for one server with no routers in it, name an adapter: `--adapter iosxe`.
+
+## Logins
+
+`holddown init --network NAME --sot netbox` writes each router into `devices.json` with an
+empty login:
+
+    "ios1": {"host": "192.0.2.6", "platform": "ios", "username": "", "password_env": ""}
+
+| `username` | `password_env` | Login |
+|---|---|---|
+| empty | empty | **your SSH key,** as the user Holddown runs as |
+| set | empty | your SSH key, as `username` |
+| set | set | the password in the environment variable that `password_env` names |
+| empty | set | refused: a password needs a username |
+
+A field that is left out counts as empty. "Your SSH key" is one in your SSH agent, or one in
+its usual place in your `.ssh` folder without a passphrase. The router has to know the key:
+on Cisco IOS that is `ip ssh pubkey-chain`.
+
+`password_env` is the *name* of a variable and not the password:
+
+    "ios1": {"host": "192.0.2.6", "platform": "ios", "username": "holddown", "password_env": "IOS_PASSWORD"}
+
+    export IOS_PASSWORD='...'     # in the shell that you start the MCP client from
+
+Two servers differ:
+
+- **SR Linux** has no login by SSH key on JSON-RPC, so it needs both fields.
+- **junos-mcp-server** has a format, and so a file, of its own, `devices.junos.json`, with
+  `username` and `auth` (its own README).
+
+An agent that runs as the same user can read these variables, and the inventory's token with
+them. Where it must not, run Holddown on a [bastion](../deployment.md). A variable of your shell
+is also not there for `holddown sweep` under cron or a systemd timer, nor for a proxy that is
+started over SSH: use an SSH key there. A `password` in the file itself is still read.

@@ -315,7 +315,7 @@ Holddown needs two kinds of fact that are not in a change itself: which interfac
 | --- | --- | --- | --- |
 | Management interfaces | Each adapter's assumption (`fxp0`, `mgmt0`, and so on) | Interfaces with `mgmt_only` set | The `lockout.mgmt` finding |
 | Topology: sites, links, addresses, VRFs | `topology.yaml`, which every policy has to name | Device sites, cables in service followed through active circuits, interface addresses from IPAM, each interface's VRF | The impact analysis |
-| Platform of each router | The policy file | The policy file: it is not read from the inventory yet | Which classifier reads the diff |
+| Platform of each router | The policy file | The policy file, where `holddown init --network` writes what the inventory says after a person has seen it; the proxy does not read it from there | Which classifier reads the diff |
 
 NetBox is read through its REST API, or through NetBox Labs' MCP server; Nautobot through its GraphQL API. With a `journal` section, how each change ended is written to the device's journal (NetBox) or notes (Nautobot) through the REST API, with a token of its own that may only add entries. Holddown never reads them back.
 
@@ -553,7 +553,7 @@ The plan's four phases were overtaken: the proxy came first, and the hooks and t
 | The upstream's word | A witness for IOS XE, IOS XR, EOS and SR Linux; a check of the dry run before the approval; a commit that differs rolled back at once |
 | Approvals | A way to approve without a shell on the bastion; every check a change is held to shown to the approver; the timer signed; a limit on open requests |
 | Change requests | Read from ServiceNow or Jira in place of a file; `changes: required` for a commit of one change; the change request in the commit comment |
-| Vendors and servers | Each upstream pinned, with a refusal to start when its tools differ; an adapter for a third-party SR Linux or gNMI server; a router's platform from the inventory; read-only servers behind a plain tool allowlist |
+| Vendors and servers | Each upstream pinned, with a refusal to start when its tools differ; an adapter for a third-party SR Linux or gNMI server; a router's platform checked against the router; read-only servers behind a plain tool allowlist |
 | Inventory | Writes to the source of truth are Holddown's own tools, on approval (docs/inventory.md). A guarded source-of-truth server for the agent's reads is open |
 | Impact analysis | Another path judged by the far routers' sessions, not by links alone; route reflectors judged from their clients; BGP attributes that only move traffic; a session that carries a full table |
 | Redaction | Show commands that print a secret outside the configuration; secrets withheld on the router itself where the platform can |

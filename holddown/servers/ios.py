@@ -8,7 +8,8 @@ It exists so that Holddown has a Cisco server to sit in front of: one with a dry
 commit that the router undoes by itself. It applies no rules of its own. Connected to an
 agent directly, it commits whatever it is given.
 
-devices.json:  {"ios1": {"host": "192.168.15.11", "username": "holddown", "password": "..."}}
+devices.json:  {"ios1": {"host": "192.168.15.11", "username": "", "password_env": ""}}
+With both empty the login is by SSH key; see login.py.
 Optional per router: "port" (22 by default) and "device_type" (netmiko's, "cisco_ios" by
 default).
 
@@ -24,6 +25,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from .. import filters, redact
+from .login import ssh
 
 try:
     from netmiko import ConnectHandler
@@ -66,8 +68,7 @@ class Router:
         try:
             self.ssh = ConnectHandler(
                 device_type=device.get("device_type", "cisco_ios"), host=device["host"],
-                port=device.get("port", 22), username=device["username"],
-                password=device["password"], conn_timeout=20)
+                port=device.get("port", 22), conn_timeout=20, **ssh(name, device))
         except (NetmikoBaseException, OSError) as error:
             raise RuntimeError(f"Connection error to {name}: {error}") from error
 
