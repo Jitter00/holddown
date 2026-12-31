@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.64.2](https://github.com/Jitter00/holddown/compare/v0.64.1...v0.64.2) (2026-12-31)
+
+
+### Bug fixes
+
+* a confirm on Junos 20.4 needs no setting in the device list ([#167](https://github.com/Jitter00/holddown/issues/167)) ([d8c07af](https://github.com/Jitter00/holddown/commit/d8c07af3a1fceaea2443cc04a52d61532b4069fc))
+
 ## [0.64.1](https://github.com/Jitter00/holddown/compare/v0.64.0...v0.64.1) (2026-12-31)
 
 
