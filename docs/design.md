@@ -58,7 +58,7 @@ Agents never talk to routers: they send MCP tool calls to a Holddown proxy, whic
 
 *Holddown architecture · agent machine, bastion, routers and what the proxy reads*
 
-Dashed arrows are optional parts. A proxy guards one upstream server, so a network with two servers has two proxies that share signers, approvals and the audit log.
+Dashed arrows are optional parts. A proxy guards one upstream server, or the several of one network (`upstreams`).
 
 The plan had a separate decision engine with harness hooks asking it for advisory verdicts. That was not built: one proxy process per agent connection holds the rules, and there is no daemon and no hook. Run on the agent's own machine, the same proxy works but is advisory, because the agent's shell can reach the credentials and the policy.
 
@@ -70,6 +70,7 @@ Holddown is one Python package, `holddown`. The proxy is its only long-lived par
 | --- | --- | --- |
 | MCP proxy | The enforcing front door: starts the upstream server, lists only the tools the policy names, judges every call, and adds four tools of its own (`holddown_change_set`, `holddown_commit_change_set`, `holddown_confirm_change_set`, `holddown_wait_for_approval`) | `proxy.py`, `holddown proxy` |
 | Policy | The fixed rules, and the reader of the policy file and change files | `policy.py` |
+| Upstreams | Several servers behind one proxy, as if they were one: sends each call to the server of its router, and translates tool names and timers there | `upstreams.py` |
 | Adapters | What Holddown knows of an upstream server (argument names, how replies read) and of a platform (diff classifier, refused commands, how state reads). Eight adapters, six platforms | `adapters/` |
 | Checks | The proxy's own reads of a router before a commit and before a confirm: BGP sessions, the baseline, standing checks, a change file's checks; the check window and the early rollback | `proxy.py`, `policy.py` |
 | Impact analysis | Reads the diff for its effects, places them on a topology, and gives a verdict that is shown to the approver and signed | `effects.py`, `topology.py`, `impact.py`, `policy_use.py` |
@@ -172,6 +173,7 @@ changes:                          # optional
 | Section | What it sets |
 | --- | --- |
 | `upstream` | The command that starts the upstream server, and its adapter; or a `server` with a platform per router under `devices` |
+| `upstreams` | In its place: the command of each server of a network that needs more than one. The router's platform decides its server |
 | `devices` | The platform of each router, where one server has routers of several kinds |
 | `tools`, `commands` | Which upstream tools are read, command, commit, confirm and rollback tools, which are hidden, and which command prefixes may run |
 | `commits` | Findings that are refused and findings that need no approval; the longest timer; whether a reason, a summary or evidence is required; a reason validator; actions on the impact analysis |
@@ -388,7 +390,7 @@ The same program and the same policy file run in two shapes. What changes is who
 | Approvers, in the group `holddown-approvers` | Their own bastion account; their signing key stays with them | Approvals and the audit log |
 | An agent's key | Nothing on the bastion | Nothing: it starts `holddown-<name> proxy --user <engineer>` |
 
-A proxy guards one upstream server. A second server gets its own policy file and command (`holddown-<name>`) and a second agent key; signers and state are shared, so approvers use the same `holddown pending` and `holddown approve` for every server. `deploy/setup-agent.sh` prepares the agent machine and prints the commands for the bastion's administrator: the agent machine cannot give itself access.
+A proxy guards the servers of one policy. A second policy gets its own file and command (`holddown-<name>`) and a second agent key; signers and state are shared, so approvers use the same `holddown pending` and `holddown approve` for every policy. `deploy/setup-agent.sh` prepares the agent machine and prints the commands for the bastion's administrator: the agent machine cannot give itself access.
 
 The plan's third mode, a shared team service over streamable-HTTP with authenticated clients, was not built. Several engineers are served by one bastion instead, each with their own agent key and name. State is files on that one machine, so two bastions in front of the same routers do not see each other's records.
 
@@ -551,7 +553,7 @@ The plan's four phases were overtaken: the proxy came first, and the hooks and t
 | The upstream's word | A witness for IOS XE, IOS XR, EOS and SR Linux; a check of the dry run before the approval; a commit that differs rolled back at once |
 | Approvals | A way to approve without a shell on the bastion; every check a change is held to shown to the approver; the timer signed; a limit on open requests |
 | Change requests | Read from ServiceNow or Jira in place of a file; `changes: required` for a commit of one change; the change request in the commit comment |
-| Vendors and servers | Several upstreams behind one proxy; each upstream pinned, with a refusal to start when its tools differ; an adapter for a third-party SR Linux or gNMI server; a router's platform from the inventory; read-only servers behind a plain tool allowlist |
+| Vendors and servers | Each upstream pinned, with a refusal to start when its tools differ; an adapter for a third-party SR Linux or gNMI server; a router's platform from the inventory; read-only servers behind a plain tool allowlist |
 | Inventory | Writes to the source of truth are Holddown's own tools, on approval (docs/inventory.md). A guarded source-of-truth server for the agent's reads is open |
 | Impact analysis | Another path judged by the far routers' sessions, not by links alone; route reflectors judged from their clients; BGP attributes that only move traffic; a session that carries a full table |
 | Redaction | Show commands that print a secret outside the configuration; secrets withheld on the router itself where the platform can |

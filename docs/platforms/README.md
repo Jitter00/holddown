@@ -162,6 +162,44 @@ each router its platform:
 - A policy with `upstream.adapter` can also give single routers another of the server's
   platforms, with the same `{platform: ...}` entry; every other router has the adapter's.
 
-Routers behind two different servers still need two proxies; in one network they share a
-folder and a topology ([More than one network](../deployment.md#more-than-one-network)). [`lab/mixed/`](../../lab/mixed/README.md)
-has a policy of this kind and what it did on a Junos and an IOS XE router.
+## Routers behind more than one server
+
+A network can need more than one MCP server: IOS XE over NETCONF, and classic IOS over its
+command line. Name them all under `upstreams`, by the names in the table above, and give each
+router its platform. One proxy then guards the network, and the agent has one set of tools:
+
+    upstreams:
+      netconf_mcp:
+        command: uvx
+        args: [--from, "multivendor-netconf-mcp==0.6.0", multivendor-netconf-mcp, -f, ~/.config/holddown/networks/lab/devices.json]
+      holddown_ios_mcp:
+        command: holddown-ios-mcp
+        args: [-f, ~/.config/holddown/networks/lab/devices.json]
+    devices:
+      xe1: iosxe
+      ios1: ios
+
+- **The platform decides the server.** Where two of the servers have a platform (Junos, behind
+  both `netconf_mcp` and `junos_mcp_server`), say which one the router is behind:
+  `r1: {platform: junos, server: junos_mcp_server}`.
+- **The tools are Holddown's own**, so the policy has no `tools` section, or one with `hidden`
+  only. `get_router_list` names the policy's routers with their platforms. `get_config`,
+  `execute_command`, `execute_command_batch`, `load_and_commit_config` and `confirm_commit`
+  work for every router. A tool that one server alone has (`get_facts`) works for its routers
+  and is refused for the others (`not-on-this-router`), and so is an argument.
+- **The rollback timer is `confirm_timeout_mins`**, in whole minutes, for every router. Holddown
+  gives each server the unit it counts in.
+- **A change set can span the servers**: it is approved, committed and confirmed as one.
+- **A server that does not start, or stops,** takes only its own routers out
+  (`upstream-unavailable`). It is started again with the next agent session.
+- **The servers can share one `devices.json`** when they are multivendor-netconf-mcp and
+  Holddown's own: each leaves out the entries of another platform. junos-mcp-server needs a
+  file of its own.
+- `pyats_mcp` is read-only and cannot be one of several. junos-mcp-server's template tool is
+  there with `upstream` only.
+
+A policy with `upstream` (one server) works as before, with that server's own tool names.
+
+[`lab/mixed/`](../../lab/mixed/README.md)
+has a policy for two platforms behind one server, and what it did on a Junos and an IOS XE
+router.

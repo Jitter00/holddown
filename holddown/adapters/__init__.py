@@ -15,7 +15,7 @@ platform for all its routers.
 """
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import import_module
 
 from ..topology import VRF_NAME
@@ -267,6 +267,8 @@ class Server:
     # where the server has them. The proxy does not pass them on: it asks for the whole
     # output, redacts it and filters it itself, so that no pattern is tried on a secret.
     filters: tuple = ()
+    # Its own names for the common tools (COMMON), where they are others.
+    common: dict = field(default_factory=dict)
     # The server's template tool, named under `template` in `tools`. None: it has none.
     template: Template | None = None
 
@@ -595,6 +597,45 @@ def expectations(touches):
         else:
             expect[peer] = "up" if any(kind != "any" for _, kind in lines) else "any"
     return expect
+
+
+# The tools an agent has for the routers of any server, and the rollback timer it gives, where
+# one proxy has several servers behind it (holddown/upstreams.py).
+COMMON = ("get_router_list", "get_config", "execute_command", "execute_command_batch",
+          "load_and_commit_config")
+TIMER = "confirm_timeout_mins"
+
+
+def _in_minutes(server):
+    return replace(server, timer=TIMER, timer_seconds=60,
+                   timer_example=max(2, server.timer_example * server.timer_seconds // 60))
+
+
+def behind(servers):
+    """{server name: {platform name: adapter}} for servers behind one proxy: each platform
+    with its own server's replies, and the arguments that are the same for all of them."""
+    return {one.name: {name: Adapter(name, _in_minutes(one), one.platform(name))
+                       for name in one.platforms} for one in servers}
+
+
+def together(servers):
+    """What the rules take for the one server when there are several: the names of the
+    common tools and arguments. What a router's own server says is with its adapter."""
+    netconf = server("netconf_mcp")
+    common = {*COMMON, *(theirs for one in servers for theirs in one.common.values())}
+    return replace(
+        _in_minutes(netconf), name="network",
+        format=next((one.format for one in servers if one.format), None),
+        failure_prefixes=tuple(dict.fromkeys(
+            prefix for one in servers for prefix in one.failure_prefixes)),
+        platforms={name: module for one in servers for name, module in one.platforms.items()},
+        upstream=(), upstream_hint="", rollback_ok="", tools={
+            "hidden": sorted({tool for one in servers for tool in one.tools["hidden"]}),
+            "read": ["get_router_list", "get_config", *dict.fromkeys(
+                tool for one in servers for tool in one.tools["read"] if tool not in common)],
+            "command": ["execute_command", "execute_command_batch"],
+            "commit": "load_and_commit_config", "confirm": "confirm_commit",
+            "rollback": "rollback_commit"})
 
 
 def server(name):

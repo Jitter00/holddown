@@ -18,7 +18,8 @@ or Arista.
   leave an unconfirmed BGP change in place when the timer runs out; 26.02.01 undoes it.
   Holddown alerts when a change is still there after its timer, and does not repair it. Check
   your release first: `docs/platforms/iosxe.md` says how.
-- **One upstream per proxy.** A proxy guards one server; run one proxy per vendor.
+- **A server that stops stays stopped** until the agent's session is started again. With
+  `upstreams`, only its own routers are out until then.
 - **The rules are simple.** Changes are classified by a short list of patterns; the list of
   changes treated as a lockout is long (management interfaces, logins, management servers,
   every packet filter, VRFs) but is not every way to lose management access: a route towards
