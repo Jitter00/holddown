@@ -308,4 +308,4 @@ for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
         'from holddown import policy; policy.load()' 2>&1) \
         || echo "Does not load, so its proxy and the sweep fail: $policy: $(printf '%s\n' "$why" | tail -n 1)"
 done
-echo "Next steps are in docs/deployment.md, under 'Bastion install'."
+echo "Next steps are in docs/bastion-quickstart.md, and the details in docs/deployment.md."

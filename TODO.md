@@ -296,8 +296,6 @@ A first network on a bastion, with an agent on another machine, was set up by ha
       the `add-agent.sh` line last and by itself, and keeps it in a file.
 - [ ] The installer says "Slack: not started" as a failure on every run where the token
       files are empty and nobody asked for Slack. Say it once, as a note.
-- [ ] One page that walks through a first network on a bastion in order, from `init` to an
-      agent's first read.
 
 ## Approvals
 

@@ -9,6 +9,9 @@ deploy puts the AI agent and Holddown on different machines:
   <img src="img/deployment-light.svg" alt="The agent machine reaches the Holddown proxy on the bastion over SSH; the proxy sits in front of the MCP server, which holds the device logins and talks to the routers. An approver signs an answer on the bastion with their own SSH key, or presses Approve or Deny in a Slack channel, where a service on the bastion posts each request and signs the answers. The bastion reads an optional source of truth, NetBox or Nautobot, read-only." width="760">
 </picture>
 
+To set up a first network in order, follow the [quick start](bastion-quickstart.md). This page
+is the reference.
+
 - **Only the bastion reaches the routers.** Laptops can SSH to the bastion and nothing else.
 - **Only the `holddown` user holds device credentials.** They never leave the bastion.
 - **The agent starts the proxy over SSH.** Each engineer has an agent key that the bastion
@@ -134,11 +137,15 @@ names, and exits with an error when a change was not rolled back, so that
 `systemctl --failed` shows it. Without systemd the installer says so: run
 `/usr/local/bin/holddown-sweep-all` from cron instead. Then:
 
-1. **Upstream server.** Install junos-mcp-server under the `holddown` user (commit
-   `4114ac3` or later if the routers run Junos 20.4), with its device list and a router login key
-   readable only by that user. Point `upstream` in `/etc/holddown/policy.yaml` at it.
-2. **Router login.** Give the routers a login for that key. Holddown denies `system login`
-   changes, so this is done by hand.
+1. **The network.** `sudo holddown init --network NAME` writes its policy and device list
+   ([More than one network](#more-than-one-network)), and the installer, run again, adds its
+   command. The MCP servers it names are installed already. Only junos-mcp-server
+   (`--adapter junos`) is installed by hand, under the `holddown` user: commit `4114ac3` or
+   later if the routers run Junos 20.4.
+2. **Router login.** Give the routers a login for an SSH key of the `holddown` user, and record
+   their host keys in that user's `known_hosts`: a NETCONF router whose key is not there is
+   refused. Holddown denies `system login` changes, so this is done by hand
+   ([quick start](bastion-quickstart.md#3-make-the-key-for-the-routers), steps 3 to 5).
 3. **Agents.** Each agent machine has one key per proxy, and the bastion ties that key to the
    proxy command. See [Agent machine](#agent-machine) below; on the bastion it comes down to
 
