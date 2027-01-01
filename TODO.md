@@ -372,8 +372,9 @@ A first network on a bastion, with an agent on another machine, was set up by ha
 ## Inventory
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
-- [ ] Run `holddown init --network` against Nautobot; its replies there are made-up ones so
-      far. With NetBox and the bastion installer it was run on 2027-01-01, on a new bastion.
+- [ ] `holddown init` with a Nautobot token that may not view platforms and device types says
+      "it has no platform" for every router (seen on 2027-01-01). A device there always has a
+      device type, so an empty one means that the token may not view it: say that instead.
 - [ ] `platform-mismatch` (a router that the source gives another platform than the policy
       is not changed) was written on 2026-12-31. The platforms were read from NetBox that
       day, for the 18 routers of a network, and all agreed with the policy. Not run: a

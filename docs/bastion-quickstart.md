@@ -1,22 +1,22 @@
 # Quick start: a first network on a bastion
 
 From two empty machines to an agent that reads a router and makes an approved change. The
-routers come from NetBox. Why the machines are separate, and what each file and user on the
+routers come from NetBox or Nautobot. Why the machines are separate, and what each file and user on the
 bastion is for, is in [Reference deployment](deployment.md).
 
 The steps come from a run on 2027-01-01 on two new Ubuntu 24.04 machines, with Holddown 0.65.0,
-NetBox 4.7.6 and two vSRX routers (Junos 20.4R3.8). No router of another platform was part of
-that run.
+NetBox 4.7.6 and two vSRX routers (Junos 20.4R3.8). Steps 6 to 9 were run with Nautobot 2.4.47
+as well, as far as reading both routers through the proxy. No router of another platform was
+part of these runs.
 
 | Machine | What it needs |
 |---|---|
-| the **bastion**, here `bastion.example.net` | Ubuntu or Debian, a route to the routers, to NetBox and, for the install, to the internet; your own login with `sudo` |
+| the **bastion**, here `bastion.example.net` | Ubuntu or Debian, a route to the routers, to NetBox or Nautobot and, for the install, to the internet; your own login with `sudo` |
 | the **agent's machine** | an SSH client, a route to the bastion, and the agent (here Claude Code). No route to the routers |
-| **NetBox** | each router active, with a platform and a primary address ([what it has to hold](inventory.md#start-with-netbox)), and a read-only token |
+| **NetBox or Nautobot** | each router active, with a platform and a primary address ([what it has to hold](inventory.md#start-with-netbox)), and a read-only token |
 
 The network is called `ams` here, the person `alice`, and the routers `r1` (192.0.2.1) and
-`r2` (192.0.2.2). Nautobot should go the same way, with `NAUTOBOT_URL`, `NAUTOBOT_TOKEN` and
-`--sot nautobot`; that has not been run.
+`r2` (192.0.2.2).
 
 ## On the bastion
 
@@ -73,16 +73,29 @@ NETCONF `<hello`:
 
     sudo -u holddown ssh -p 830 -s holddown@192.0.2.1 netconf </dev/null
 
-### 6. Make the network from NetBox
+### 6. Make the network from NetBox or Nautobot
 
-`read -s` keeps the token out of the shell's history:
+`read -s` keeps the token out of the shell's history. From NetBox:
 
     export NETBOX_URL=https://netbox.example.net
     read -rs NETBOX_TOKEN && export NETBOX_TOKEN
     sudo --preserve-env=NETBOX_URL,NETBOX_TOKEN holddown init --network ams --sot netbox
 
+From Nautobot:
+
+    export NAUTOBOT_URL=https://nautobot.example.net
+    read -rs NAUTOBOT_TOKEN && export NAUTOBOT_TOKEN
+    sudo --preserve-env=NAUTOBOT_URL,NAUTOBOT_TOKEN holddown init --network ams --sot nautobot
+
+Nautobot's token has to be allowed to view `dcim.platform`, `dcim.devicetype` and
+`dcim.manufacturer`, besides
+[what the topology needs](impact-analysis.md#the-topology-from-netbox-or-nautobot). Without
+them Nautobot gives these back empty, with no error, and `init` leaves every router out with
+"it has no platform".
+
 It shows the routers and what it leaves out, and writes `/etc/holddown/networks/ams/` after a
-`yes`. To start with some of the devices, add `--only tag=holddown` or `--only site=ams`.
+`yes`. To start with some of the devices, add `--only tag=holddown` or `--only site=ams` (on
+Nautobot, `site` is the location).
 
 Routers with the key of step 3 need no edit in `devices.json`. For a router that takes a
 password, and for SR Linux, which has no login by key here, fill in `username` and add
@@ -95,15 +108,20 @@ over SSH does not have those.
 
 ### 7. Give the proxy the token
 
-For the same reason the proxy needs NetBox's address and token in a file:
+For the same reason the proxy needs the address and the token in a file. For NetBox:
 
     printf 'NETBOX_URL=%s\nNETBOX_TOKEN=%s\n' "$NETBOX_URL" "$NETBOX_TOKEN" |
+      sudo sh -c 'umask 077; cat > /etc/holddown/networks/ams/inventory.env'
+
+For Nautobot:
+
+    printf 'NAUTOBOT_URL=%s\nNAUTOBOT_TOKEN=%s\n' "$NAUTOBOT_URL" "$NAUTOBOT_TOKEN" |
       sudo sh -c 'umask 077; cat > /etc/holddown/networks/ams/inventory.env'
 
 Name the file in the policy, with `sudoedit /etc/holddown/networks/ams/policy.yaml`:
 
     inventory:
-      source: netbox
+      source: netbox          # or nautobot, as init wrote it
       env_file: /etc/holddown/networks/ams/inventory.env
 
 ### 8. Run the installer again
@@ -183,10 +201,11 @@ you approved. `holddown log` should then show `approval`, `committed` and `confi
 | What you see | Why, and what to do |
 |---|---|
 | `Connection closed` in `/mcp` | usually the bastion does not know the agent's key: step 12. `sudo deploy/add-agent.sh -l` lists the keys it knows |
+| `init` leaves every router out, "it has no platform" | on Nautobot, usually the token may not view platforms: step 6 |
 | `inventory-unavailable` in the log | the line says why. Without a token: step 7, and then step 8, which gives the file to the `holddown` user |
 | `upstream-unavailable` in the log | an MCP server did not start, and the line says why. If you started the proxy by hand, start it from `/` |
 | a router's host key is not in `known_hosts` | step 5, for the address and port that the message names |
-| a router does not answer | it may be at another address than NetBox says. Correct NetBox and run the `init` of step 6 again |
+| a router does not answer | it may be at another address than NetBox or Nautobot says. Correct it there and run the `init` of step 6 again |
 | an edit of the policy or the device list has no effect | the proxy reads them when it starts: reconnect the server in `/mcp` |
 
 ## After this
