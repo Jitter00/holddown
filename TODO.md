@@ -296,11 +296,6 @@ A first network on a bastion, with an agent on another machine, was set up by ha
       the `add-agent.sh` line last and by itself, and keeps it in a file.
 - [ ] The installer says "Slack: not started" as a failure on every run where the token
       files are empty and nobody asked for Slack. Say it once, as a note.
-- [ ] One page that walks through a first network on a bastion in order, from `init` to an
-      agent's first read.
-- [ ] Not run on a bastion: `init` there naming the NETCONF server without `uvx`. The
-      installer with the servers it installs and the search path of its commands was run
-      on one on 2026-12-31, with a policy that names the three servers without a folder.
 
 ## Approvals
 
@@ -377,8 +372,9 @@ A first network on a bastion, with an agent on another machine, was set up by ha
 ## Inventory
 
 - [ ] Write a read-only inventory token setup into the bastion installer, or its README.
-- [ ] `holddown init --network` with an inventory was tested on made-up replies only. Run it
-      against NetBox and Nautobot, and with the bastion installer.
+- [ ] `holddown init` with a Nautobot token that may not view platforms and device types says
+      "it has no platform" for every router (seen on 2027-01-01). A device there always has a
+      device type, so an empty one means that the token may not view it: say that instead.
 - [ ] `platform-mismatch` (a router that the source gives another platform than the policy
       is not changed) was written on 2026-12-31. The platforms were read from NetBox that
       day, for the 18 routers of a network, and all agreed with the policy. Not run: a

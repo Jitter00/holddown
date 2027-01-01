@@ -217,7 +217,8 @@ to deploy puts the agent and Holddown on different machines:
 
 Only the bastion reaches the routers and holds their credentials. The agent's key starts
 the proxy there and nothing else, and approvals stay with a person. The installer and the
-steps for both machines are in [Reference deployment](docs/deployment.md).
+steps for both machines are in the [bastion quick start](docs/bastion-quickstart.md), and the
+details in [Reference deployment](docs/deployment.md).
 
 An agent does not have to be given every kind of change at once: start read-only, then
 allow low-impact changes, then bigger ones under approval
@@ -235,6 +236,7 @@ allow low-impact changes, then bigger ones under approval
 | [Platforms](docs/platforms/README.md) | the adapters and upstream servers, one page per platform, routers of more than one kind |
 | [Inventory](docs/inventory.md) | a quick start with NetBox, and device facts from NetBox or Nautobot |
 | [Impact analysis](docs/impact-analysis.md) | what a change does to the network, the topology file, policy rules on the analysis |
+| [Bastion quick start](docs/bastion-quickstart.md) | a first network on a bastion, from two empty machines to an approved change |
 | [Reference deployment](docs/deployment.md) | the bastion install and the agent machine |
 | [NetClaw and OpenClaw](docs/netclaw.md) | Holddown behind an OpenClaw agent |
 | [Limits](docs/limits.md) and [threat model](THREAT_MODEL.md) | what it does not do, and the reasoning |
