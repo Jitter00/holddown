@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.65.0](https://github.com/Jitter00/holddown/compare/v0.64.2...v0.65.0) (2027-01-01)
+
+
+### Features
+
+* the junos adapter reads the router's XML comparison ([#169](https://github.com/Jitter00/holddown/issues/169)) ([6f99941](https://github.com/Jitter00/holddown/commit/6f99941f4722d22fb42db5c1ebb00913295ddd23))
+
 ## [0.64.2](https://github.com/Jitter00/holddown/compare/v0.64.1...v0.64.2) (2026-12-31)
 
 
