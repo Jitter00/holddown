@@ -170,7 +170,9 @@ CASES = [
     ("junos_netconf", f"- {IF}[ge-0/0/4] unit[10] name = 10\n- {IF}[ge-0/0/4] unit[10] vlan-id = 10", CHANGE),
     ("junos_netconf", "+ bridge-domains domain[V10] inactive", CHANGE),
     # in the same form
-    ("junos_netconf", "- bridge-domains domain[V10] inactive", CHANGE),
+    # Switched on, and what is in it was not read: a filter could be.
+    ("junos_netconf", "- bridge-domains domain[V10] inactive",
+     (*CHANGE, "lockout.filter")),
     ("junos_netconf", "+ groups[G] vlans vlan[USERS] name = USERS\n"
                       "+ groups[G] vlans vlan[USERS] vlan-id = 110", CHANGE),
     ("junos_netconf", f"+ {IF}[ge-0/0/1] unit[0] name = 0", ("other",)),

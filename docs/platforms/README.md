@@ -34,7 +34,7 @@ that names a family takes in all of its kinds: `deny_findings: [lockout]` denies
 
 | Family | Kinds | What it covers |
 |---|---|---|
-| `lockout` | `mgmt`, `aaa`, `access`, `filter`, `automation` | the management interface and VRF; users and AAA; SSH, NETCONF, HTTP, SNMP that can write or answer anyone, and other ways in; every access list, firewall filter, zone and control-plane policy; what runs commands later (event policies, scripts, kron, aliases) |
+| `lockout` | `mgmt`, `aaa`, `access`, `filter`, `automation`, `protect` | the management interface and VRF; users and AAA; SSH, NETCONF, HTTP, SNMP that can write or answer anyone, and other ways in; every access list, firewall filter, zone and control-plane policy; what runs commands later (event policies, scripts, kron, aliases); on Junos, a protection put on a statement or taken off it |
 | `description` | | an interface description |
 | `interface` | `admin`, `address`, `l2`, `physical` | shut or enabled; IP addresses; switchports, LAGs and VLANs (`l2.vlan.add`, `l2.vlan.change`, below); MTU, speed and duplex |
 | `bgp` | | BGP |
@@ -97,8 +97,11 @@ None applies any rules. Connected to an agent directly, it commits whatever it i
 There are two adapters for Junos. With `junos_netconf`, the default, the change list is the
 configuration compared as XML, one line per leaf with its path, as for IOS XE and IOS XR; a
 change may be XML or set commands. See [docs/junos-netconf.md](junos-netconf.md). `junos`
-is for those who run Juniper's own junos-mcp-server: there the change list is the text of
-`show | compare`, and the findings are read from that text.
+is for those who run Juniper's own junos-mcp-server. From a server at commit `40b3c3a` or
+later Holddown asks for the router's XML comparison and reads it as the same kind of
+change list, judged by the same path rules; from an older one the change list is the text
+of `show | compare`, and the findings are read from that text. See "The Junos diff as
+XML" in [docs/enforcement.md](../enforcement.md).
 
 The Cisco adapters differ in how a change is written and checked:
 

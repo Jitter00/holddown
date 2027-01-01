@@ -62,6 +62,14 @@ or Arista.
 - **Junos 20.4 needs a recent junos-mcp-server.** Before commit `4114ac3` (2026-12-30, after
   release v1.2.0) it cannot detect a pending commit confirmed there, so `confirm_commit`
   fails and the change rolls back.
+- **The `junos` adapter reads one of two forms.** From junos-mcp-server at commit `40b3c3a`
+  or later it reads the router's XML comparison, with the path rules of `junos_netconf`;
+  from an older one, release v1.2.0 included, the text of `show | compare`, with a parser
+  of its own that rebuilds each statement's place from indentation and braces. In the XML
+  a removed block comes without its content, which Holddown reads from the
+  configuration at the dry run; where it cannot, the block is judged as all it could
+  hold. What a group brings into a statement that is switched on is not read
+  (docs/enforcement.md, "The Junos diff as XML").
 
 What Holddown is meant to stop, what it relies on and where it falls short is set out in
 [THREAT_MODEL.md](../THREAT_MODEL.md). Reports of ways around the rules are welcome: see

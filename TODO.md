@@ -10,9 +10,19 @@ already listed further down, this names its section and the item stays there.
    - [ ] Try by hand to get round the rules. This does not stand in for validation by
          whoever puts Holddown in front of a production network: running their own tests
          first is their responsibility.
-   - [ ] The `junos` adapter still classifies the text of `show | compare`, which is all
-         junos-mcp-server returns. `junos_netconf` classifies paths, through
-         multivendor-netconf-mcp.
+   - [x] The `junos` adapter classifies paths, as `junos_netconf` does, where
+         junos-mcp-server gives the router's XML comparison (commit `40b3c3a` or later);
+         with an older server it still classifies the text of `show | compare`.
+   - [ ] In that XML a removed block comes without its content, which is read from the
+         configuration as it is written. What a group brings into a statement that is
+         switched on (a filter on an interface) is not among it: read the configuration
+         with `display inheritance` as well.
+   - [ ] That read is the whole configuration, once for each dry run that removes a
+         statement or switches one off or on. Read only the statement, where a large
+         configuration makes it slow.
+   - [x] `junos_netconf` judges a block that is switched off or on (`+ interfaces
+         inactive`) by what is in it, read from the configuration as `junos` does for
+         the XML, and a new or removed entry by what is in it.
    - Listed under "Gaps in the proxy": make each classifier misread a diff; an allowlist of
      show commands on Cisco; the command syntax of plain IOS and Junos.
 2. **Real upstream servers, pinned.**
