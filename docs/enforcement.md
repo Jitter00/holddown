@@ -78,9 +78,11 @@ A witness is a second way to the router that the upstream has no part in:
   its timer runs out. The audit log has a `witness-read` entry per commit.
 - **Junos only, so far**, with both adapters. The command is
   `show system rollback compare 1 0`, the router's own diff of its last commit. With
-  `junos` (junos-mcp-server) the two diffs have one form and are compared line by line.
-  With `junos_netconf` the server's change list has another form, so they are compared by
-  findings: the router's diff may not hold a kind of change the approved one did not.
+  With `junos` (junos-mcp-server) and a server that returns the text of `show | compare`,
+  the two diffs have one form and are compared line by line. Where that server returns
+  XML (see "The Junos diff as XML" below), and with `junos_netconf`, the change list has
+  another form, so they are compared by findings: the router's diff may not hold a kind
+  of change the approved one did not.
   Other platforms are committed as without a witness; the proxy writes
   `witness-unavailable` to the audit log when it starts.
 - **The login is for reading and is not the upstream's.** With `ssh`, the configuration
@@ -108,6 +110,109 @@ a `uid` line at the commit, which no dry run shows. Such a change is a lockout a
 refused anyway; any other statement the router completes at the
 commit would be taken for a difference with the `junos` adapter, and the change rolled
 back.
+
+## The Junos diff as XML
+
+junos-mcp-server returns a change as the text of `show | compare`, or, since
+[PR #38](https://github.com/Juniper/junos-mcp-server/pull/38) (commit `40b3c3a`,
+2026-12-31, after release v1.2.0), as the router's XML comparison when it is asked with
+`diff_format: xml`.
+
+- **Holddown asks for XML where the server declares the argument**, on every call of the
+  commit tool: the agent's dry run and commit, the dry run before a commit and the one
+  after a timer. The agent is not shown `diff_format` and a call that gives it is refused
+  (`unknown-argument`).
+- **The XML is written as a change list**, one line per changed element with its full
+  path, in the form `junos_netconf` reads
+  (`+ interfaces interface[ge-0/0/0] description = to vsrx2`). That list is what the
+  agent gets, what the rules classify (the path rules of `junos_netconf`), what an
+  approver reads and signs, and what the commit's own list is held against line by line.
+  No XML is shown or stored, so there is one form to agree on.
+- **A server without the argument is read as before**: the text, with the `junos`
+  adapter's own parser. Nothing has to be set for either.
+- **A reply whose XML cannot be read** is a failed dry run, or a commit that does not say
+  what changed, which is not confirmed.
+- **What the XML leaves out is read from the configuration.** A deleted statement comes
+  as an empty element, whether it was one leaf or all of `protocols`; a block that is
+  switched off or on comes without its content too. At the dry run Holddown reads the
+  router's configuration (`show configuration | display set`) and writes under such a
+  line, indented, each statement it holds as the router writes it: with `-` for what
+  goes out of force, with `+` for what comes into it when a statement is switched on.
+
+  ```
+  - groups[G] name = G
+      - groups G interfaces ge-0/0/3 description spare
+  ```
+
+  Those statements are judged by the `junos` adapter's rules for the text of
+  `show | compare`, which lists the same statements for a removal. So a group with a
+  description in it is a `description`, a removed interface is what it held, and an
+  interface that is switched on is a `lockout.filter` only if a filter is applied on
+  it. junos-mcp-server's command tool cannot return the configuration as XML, which is
+  why the statements are in the other form. What is switched off inside
+  the statement is left out: it is in force neither before nor after. The approver reads
+  and signs the lines. A leaf that the change gives a new value is not looked up.
+- **The commit's list is filled with what the dry runs read.** By the commit the
+  statement is gone, so the lines under it come from what this session's dry runs of
+  that router read, the one made just before the commit included (`recheck_diff`).
+  Without one, the commit's list has the line alone and is not the dry run's: the
+  commit is not confirmed.
+- **Where the configuration cannot be read**, or the statement is not found in it (the
+  CLI names some statements otherwise than the XML does), the line is
+  judged as everything the rules know beneath its path: a removed interface is every
+  kind of interface change, and a configuration group that goes is every finding, the
+  lockouts among them. One thing is left out: a filter applied in what is removed or
+  switched off. It goes with the interface, VLAN or forwarding table it was applied on
+  and filters nothing new, so it is no `lockout.filter`; in a statement that is switched
+  on it is, because it comes into force unseen.
+- **What a group brings into a statement is not read.** The configuration is read as it
+  is written, as the text of `show | compare` is: a filter that a group puts on an
+  interface is not among the lines of that interface when it is switched on.
+- **A new entry is judged by what is put in it.** The XML names a new group, interface
+  or other list entry in a line of its own (`+ groups[G] name = G`). Where no rule reads
+  that line and other lines put something in the entry, it adds no finding, as a block
+  in the text adds none.
+- **Junos behind multivendor-netconf-mcp (`junos_netconf`) is judged the same way.** Its
+  change list names every leaf of what is removed, so only a statement that is switched
+  off or on is looked up (`get_config` with `format: set`), and an entry's `name` line
+  adds no finding beside the lines for what is in it.
+- Anything in the XML that Holddown does not know (another `operation`, another
+  attribute) is a line no rule reads, and so `other`.
+- Run on a vSRX with Junos 20.4R3.8 on 2027-01-01: a description changed and restored,
+  from dry run to confirm; a description removed, whose commit was filled and held to
+  its dry run; and dry runs of BGP removed, a BGP group switched off, the security
+  zones removed and SSH switched off. Over NETCONF, dry runs of a BGP group switched
+  off and removed and of a group made.
+  A statement switched back on (`active="active"`) and one unprotected
+  (`unprotect="unprotect"`) were seen there too, on a test group committed switched off
+  and protected.
+
+## Protected statements on Junos
+
+Junos lets a person protect a statement (`protect interfaces fxp0`): the router then
+refuses every change to it and to what is in it until the protection is taken off
+(`unprotect`). It is a guard against accidents, not a permission: whoever may configure
+the statement may unprotect it.
+
+An agent may do neither through Holddown, with either Junos adapter:
+
+- **A change that protects or unprotects is not sent to the router**, not even as a dry
+  run. Holddown reads the change for `protect` and `unprotect` in each form a change can
+  have (set commands, braces, XML) and refuses the call.
+- **A protection that shows in a diff all the same** is the finding `lockout.protect`,
+  which a policy that denies `lockout` refuses with or without an approval.
+
+So an agent cannot change a protected statement: the router refuses the change while the
+protection is on, and Holddown refuses to take it off. Two things seen on a vSRX with
+Junos 20.4R3.8 on 2027-01-01 are why putting one on is refused as well:
+
+- **The rollback of a confirmed commit does not undo it.** A commit with a one-minute
+  timer that made a protected group was not confirmed; the router rolled back, and the
+  group was still in the configuration, protected. A change that protects what it
+  makes would outlast the timer that Holddown relies on.
+- **A dry run leaves the mark behind.** junos-mcp-server's dry run loads the change into
+  the candidate configuration and rolls it back; a `protect` stayed in the candidate
+  and went out with the next commit on that router, whoever made it.
 
 ## Secrets in what a router shows
 

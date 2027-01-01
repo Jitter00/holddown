@@ -10,6 +10,7 @@ committed configuration as XML and prints one line per leaf, as its path:
 The last is a statement that was switched off (`deactivate`).
 """
 import dataclasses
+import re
 
 from .. import effects as fx
 from . import carries, expectations, iosxe, junos
@@ -156,6 +157,10 @@ def _judge(diff, mgmt):
         if parsed is None:
             yield line, None, "other"   # a line this parser does not know is never ignored
             continue
+        if PROTECTED.search(parsed[2] or "") or (
+                parsed[2] is None and parsed[1][-1][0] == "protect"):
+            yield line, parsed, "lockout.protect"
+            continue
         if management(parsed[1]):
             yield line, parsed, "lockout.mgmt"
             continue
@@ -181,6 +186,14 @@ def findings(diff, mgmt=None):
 
 # The list entries a Junos statement does not name: `vlans USERS`, not `vlans vlan USERS`.
 _ENTRIES = (("interfaces", "interface"), ("vlans", "vlan"), ("bridge-domains", "domain"))
+
+
+# A statement that a person protected (`protect`) takes no change until the protection is
+# taken off, which is therefore not for an agent to do. Nor is putting one on: the
+# rollback of a confirmed commit does not undo a statement that the commit protected
+# (vSRX, Junos 20.4R3.8). The mark is an element of its own, or on a leaf the end of its
+# value, before or after the one for switched off.
+PROTECTED = re.compile(r" \(protect\)(?: \(inactive\))?$")
 
 
 def _statement(sign, steps):
@@ -265,8 +278,11 @@ PLATFORM = dataclasses.replace(
     iosxe.PLATFORM,
     name="junos",
     comment="comment",
-    findings=findings,
-    effects=effects,
+    # A statement that is switched off or on comes without what is in it: the proxy
+    # reads that from the configuration, and junos_xml judges it with the list.
+    findings=lambda diff, mgmt=None: junos._xml().findings(diff, mgmt, True),
+    effects=lambda diff, mgmt=None: junos._xml().effects(diff, mgmt, True),
+    diff_fill=lambda: junos._xml().FILL_NETCONF,
     # A 1-minute confirmed commit rolled back 64 seconds after the commit on a lab vSRX;
     # the junos adapter saw up to 109.
     rollback_grace=75,
@@ -274,7 +290,7 @@ PLATFORM = dataclasses.replace(
     bgp_vrf_command=lambda vrf: f"show bgp summary instance {vrf}",
     bgp_states=junos.bgp_states,
     bgp_counts=junos.PLATFORM.bgp_counts,
-    bgp_expect=bgp_expect,
+    bgp_expect=lambda diff: junos._xml().bgp_expect(diff, True),
     baseline=junos.BASELINE,
     igp=junos.IGP,
     lldp=junos.PLATFORM.lldp,
@@ -283,7 +299,8 @@ PLATFORM = dataclasses.replace(
     bgp_sent=junos.BGP_SENT,
     policy_graph=junos.PLATFORM.policy_graph,
     running="show configuration | display set",
-    filter_lists=(changed_lists, junos.guarding_lists, junos.INHERITED),
+    filter_lists=(lambda diff: junos._xml().changed_lists(diff), junos.guarding_lists,
+                  junos.INHERITED),
     bgp_group=junos.BGP_GROUP,
     ping=junos.ping,
     route=junos.ROUTE,
@@ -301,7 +318,7 @@ PLATFORM = dataclasses.replace(
     example_check="show bgp summary",
     # The change list is worked out from the configuration itself, so a change reads the
     # same whether it was written as XML or as set commands.
-    config_problem=lambda text: "",
+    config_problem=junos.config_problem,
     # get_state is for the Cisco platforms: on Junos every show command has XML output.
     tools={**iosxe.SERVER.tools, "read": ["get_router_list", "get_config", "get_facts"]},
     # The router's text diff is another form than the server's change list, so the two

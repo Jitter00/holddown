@@ -183,7 +183,7 @@ changes:                          # optional
 | `topology`, `inventory` | The topology file or source, and the source of truth for management interfaces |
 | `witness`, `redact`, `notify`, `events`, `impact_summary` | The second login, extra secret patterns, where notices go, the monitoring systems evidence may cite, and the optional model summary |
 
-Findings have the same names on every platform, so the `commits` section reads the same for any vendor. A finding is a family or a kind of one: `lockout` (`mgmt`, `aaa`, `access`, `filter`, `automation`), `description`, `interface`, `bgp`, `routing`, `system` and `other`. A name Holddown does not know is refused when the policy is loaded.
+Findings have the same names on every platform, so the `commits` section reads the same for any vendor. A finding is a family or a kind of one: `lockout` (`mgmt`, `aaa`, `access`, `filter`, `automation`, `protect`), `description`, `interface`, `bgp`, `routing`, `system` and `other`. A name Holddown does not know is refused when the policy is loaded.
 
 A rule language for site-specific conditions, in the policy file or through OPA, was considered on 2026-12-06 and not pursued: it looked like more work than it was worth, and judgement of that kind stays with the human approver.
 
@@ -523,7 +523,7 @@ These are the projects Holddown works with, as the repository's own pages record
 
 | Project | Relation to Holddown | As of |
 | --- | --- | --- |
-| [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) (Juniper) | Upstream of the `junos` adapter. It has the dry run, the confirm timer and the confirm tool; it has no rollback tool. It works on Junos 20.4 since PR #40 | commit `4114ac3`, 2026-12-30 |
+| [junos-mcp-server](https://github.com/Juniper/junos-mcp-server) (Juniper) | Upstream of the `junos` adapter. It has the dry run, the confirm timer and the confirm tool; it has no rollback tool. It works on Junos 20.4 since PR #40, and gives the diff as XML since PR #38 | commit `40b3c3a`, 2026-12-31 |
 | [multivendor-netconf-mcp](https://github.com/Jitter00/multivendor-netconf-mcp) | Upstream of `junos_netconf`, `iosxe`, `iosxr` and `eos`: one server for four platforms, with a rollback tool since 0.5.0 | 0.5.1, 2026-12-14 |
 | [pyATS\_MCP](https://github.com/automateyournetwork/pyATS_MCP) | Read-only through Holddown: it has no dry run, no rollback the router holds and no confirm | revision `727ff7d`, 2026-12-14 |
 | [NetClaw](https://github.com/automateyournetwork/netclaw) on [OpenClaw](https://github.com/openclaw/openclaw) | An agent run behind Holddown | NetClaw 2.0.7, OpenClaw 2026.7.1-2, 2026-12-14 |

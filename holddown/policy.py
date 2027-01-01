@@ -1443,6 +1443,15 @@ def undeclared(schema, args):
 IMPACT_UNDECLARED_NEXT = (
     "Dry-run it again with an `affected` that names what the impact analysis found (it is "
     "in the dry run's answer), if you agree it could be affected.")
+def danger(denied, router=""):
+    """What the findings a policy denies say of a change, in a few words."""
+    if denied and all(finding == "lockout.protect" for finding in denied):
+        # Not a way to lose the router: a guard that a person put on a statement.
+        return "puts a protection against changes on a statement or takes one off" + (
+            f" on {router}" if router else "")
+    return "could cut management access" + (f" to {router}" if router else "")
+
+
 NEXT_DENIED = ("a person has to make it, on the router. Do not retry it, reword it or split "
                "it into smaller changes; tell the human what you wanted to change and why.")
 
@@ -1484,8 +1493,8 @@ def forecast_rules(policy, router, findings, expected, record, affected):
     what = ", ".join(findings) or "no change found"
     denied = sorted([f for f in findings if covers(policy.deny_findings, f)])
     if denied:
-        return (f"Holddown: a commit of this change will be refused. It could cut management "
-                f"access to {router} ({', '.join(denied)}): {NEXT_DENIED}")
+        return (f"Holddown: a commit of this change will be refused. It "
+                f"{danger(denied, router)} ({', '.join(denied)}): {NEXT_DENIED}")
     refused, escalated, _, _ = impact_verdict(policy, record, affected)
     if refused:
         return (f"Holddown: a commit of this change will be refused."
@@ -1706,7 +1715,7 @@ def _commit(policy, state, args):
     denied = sorted([f for f in found if covers(policy.deny_findings, f)])
     if denied:
         return Verdict("deny", "deny-finding",
-                       f"This change could cut management access to {router} "
+                       f"This change {danger(denied, router)} "
                        f"({', '.join(denied)}). It is not allowed through the agent, with or "
                        f"without approval: {NEXT_DENIED}",
                        digest, found)
@@ -1944,7 +1953,8 @@ def set_forecast(policy, change_set):
     if denied:
         where = "; ".join(f"{router}: {', '.join(found)}" for router, found in denied.items())
         return (f"Holddown: the commit of change set {name} will be refused, all of it. "
-                f"It could cut management access ({where}): {NEXT_DENIED}")
+                f"It {danger([f for found in denied.values() for f in found])} "
+                f"({where}): {NEXT_DENIED}")
     clash = set_clashes(policy, change_set)
     if clash:
         where = "; ".join(f"{peer} on {r}" for r, peers in clash.items() for peer in peers)
@@ -2037,7 +2047,9 @@ def _commit_set(policy, state, args):
     if denied:
         where = "; ".join(f"{r}: {', '.join(f)}" for r, f in denied.items())
         return deny("deny-finding",
-                    f"Change set {name} could cut management access ({where}). It is not "
+                    f"Change set {name} "
+                    f"{danger([f for found in denied.values() for f in found])} "
+                    f"({where}). It is not "
                     f"allowed through the agent, with or without approval, and no member "
                     f"of it is committed: {NEXT_DENIED}")
     refused, _, four, impacted = set_impact_verdict(policy, change_set)

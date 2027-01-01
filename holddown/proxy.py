@@ -497,6 +497,7 @@ async def _refresh_inventory(policy, source, since):
 def build(upstream, policy, session, source=None):
     """`source` is the MCP session to the inventory's server, when the policy has one."""
     server = Server("holddown")
+    upstream = ups.single(upstream, policy)
     s = policy.server       # what is the same for every router; a router's adapter has the rest
     st.scrubber = policy.redact
     keep_journal(policy, session)
@@ -2986,7 +2987,7 @@ async def start_upstream(policy, stack, errlog, routers=None):
         stdio_client(upstream_command(policy.upstream), errlog=errlog))
     upstream = await stack.enter_async_context(ClientSession(*streams))
     await upstream.initialize()
-    return upstream
+    return ups.single(upstream, policy)
 
 
 def in_context(policy):

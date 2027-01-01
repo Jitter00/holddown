@@ -37,7 +37,10 @@ TELNET_DIFF = "+ system services telnet"
     ("+ interfaces interface[fxp00] description = x", ("description",)),
     ("+ interfaces interface-range[R] member[ge-0/0/*] name = ge-0/0/*",
      ("lockout.mgmt",)),
-    ("+ interfaces interface[ge-0/0/0] inactive", ("other",)),
+    # Switched off, and what is in it was not read: all an interface can hold.
+    ("+ interfaces interface[ge-0/0/0] inactive",
+     ("description", "interface.address", "interface.admin", "interface.l2",
+      "interface.physical", "other")),
     ("+ interfaces interface[ge-0/0/0] unit[0] family inet address[10.0.9.1/30] name = 10.0.9.1/30",
      ("interface.address",)),
     ("+ firewall family inet filter[F] term[a] then accept", ("lockout.filter",)),

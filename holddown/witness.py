@@ -68,7 +68,8 @@ def differs(adapter, plan, seen, redactor, mgmt=()):
         return UNREAD
     if plan.diff.strip() and not seen.strip():
         return "the router's own record of the commit shows no change"
-    if adapter.witness_exact:
+    exact = adapter.witness_exact
+    if exact(plan.diff) if callable(exact) else exact:
         if _lines(redactor.text(seen)) != _lines(redactor.text(plan.diff)):
             return "the router's own record of the commit is not the diff of the dry run"
         return ""

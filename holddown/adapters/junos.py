@@ -1,4 +1,7 @@
-"""Junos, through Juniper's junos-mcp-server."""
+"""Junos, through Juniper's junos-mcp-server.
+
+The server returns a change as the text of `show | compare`, which is read here, or, where
+it has `diff_format` and Holddown asks for it, as XML, which junos_xml reads."""
 import re
 
 from .. import effects as fx
@@ -26,6 +29,9 @@ from . import (
 # and what runs commands later (event policies, scripts). An interface name in angle
 # brackets is a wildcard in a group, which can take in the management port.
 FINDING_PATTERNS = [
+    # A protection put on a statement or taken off it: _statements() says so in a
+    # statement of its own.
+    ("lockout.protect", re.compile(r"^protect ")),
     ("lockout.mgmt", re.compile(
         r"^(interfaces (fxp0|lo0|em0|me0|vme|interface-range)\b|interfaces <"
         r"|routing-instances mgmt_junos\b"
@@ -145,6 +151,9 @@ def _statements(diff):
         # A statement inside a group is judged as the statement it becomes where the group
         # is applied.
         yield sign, GROUP.sub("", " ".join([path, *stack, name]).strip()), block
+        if "protect:" in raw[:len(raw) - len(body)]:
+            # `protect:` or `unprotect:` before it, on a line that changes.
+            yield sign, f"protect {' '.join([path, *stack, name]).strip()}", False
         if block:
             stack.append(name)
 
@@ -599,6 +608,26 @@ BASELINE = {"interfaces": ("show interfaces terse", interfaces),
             "ospf": ("show ospf neighbor", ospf_neighbors),
             "routes": ("show route summary", routes)}
 
+PROTECTS = re.compile(r"^\s*(?:un)?protect\s|(?:^|[\s{;])(?:un)?protect:\s", re.M)
+PROTECTS_XML = re.compile(r"\s(?:un)?protect\s*=")
+
+
+def config_problem(text):
+    """A change may not protect a statement or take a protection off. That is a guard a
+    person puts on, and on Junos it outlasts what Holddown relies on: the rollback of a
+    confirmed commit leaves a statement that the commit protected, and a dry run leaves
+    the mark in the candidate configuration (vSRX, Junos 20.4R3.8)."""
+    found = (PROTECTS_XML.search(text) if text.lstrip().startswith("<")
+             else PROTECTS.search(QUOTED.sub('""', text)))
+    if not found:
+        return ""
+    return ("A change through Holddown may not protect a statement or take its protection "
+            "off (`protect`, `unprotect`). A protected statement is a person's guard "
+            "against changes, and the router's rollback of a timed commit does not undo "
+            "one. A person has to do this on the router: tell the human what you wanted "
+            "to change and why.")
+
+
 def rendered(text):
     """The configuration in junos-mcp-server's reply to a render without apply_config."""
     found = re.search(r"\*\*Rendered Configuration:\*\*\n```\n(.*)\n```\n\nTo apply", text,
@@ -616,6 +645,24 @@ def format_of(config):
            for line in lines if line and not line.startswith("#")):
         return "set"
     return "text"
+
+
+def _xml():
+    """The change list made from the router's XML comparison (junos_xml), which reads a
+    statement with this module: imported when it is needed."""
+    from . import junos_xml
+    return junos_xml
+
+
+def _either(text_form):
+    """A reader of the dry run's diff in either of its forms: the text of `show |
+    compare`, read here, or the change list junos_xml makes where the server can give
+    the comparison as XML."""
+    def read(diff, *more):
+        if _xml().is_one(diff):
+            return getattr(_xml(), text_form.__name__)(diff, *more)
+        return text_form(diff, *more)
+    return read
 
 
 SERVER = Server(
@@ -660,6 +707,9 @@ SERVER = Server(
         content="template_content", variables="vars_content", apply="apply_config",
         rendered=rendered, format_of=format_of,
         ignored=("dry_run", "commit_comment", "confirm_timeout_mins", "timeout")),
+    # Since PR #38 (commit 40b3c3a) the server gives the comparison as XML when asked.
+    diff_args={"diff_format": "xml"},
+    diff_reply=lambda text: _xml().reply(text),
     upstream=("junos-mcp-server", "-f", "~/.config/holddown/devices.json", "-t", "stdio"),
     upstream_hint="  # cwd: /path/to/junos-mcp-server\n",
     platforms={"junos": "junos"},
@@ -693,7 +743,8 @@ BGP_SENT = (lambda address, vrf="": f"show bgp neighbor {address}"
             + (f" instance {vrf}" if vrf else ""), sent_count)
 
 PLATFORM = Platform(
-    effects=effects,
+    effects=_either(effects),
+    diff_fill=lambda: _xml().FILL,
     name="junos",
     comment="commit_comment",
     dry_run_ok="Dry run: commit check passed",
@@ -705,7 +756,7 @@ PLATFORM = Platform(
     bgp_states=bgp_states,
     bgp_counts=(lambda vrf: "show bgp summary" + (f" instance {vrf}" if vrf else ""),
                 bgp_counts),
-    bgp_expect=bgp_expect,
+    bgp_expect=_either(bgp_expect),
     baseline=BASELINE,
     igp=IGP,
     lldp=(("LLDP", "show lldp neighbors detail", facts.junos_lldp),),
@@ -714,13 +765,13 @@ PLATFORM = Platform(
     bgp_sent=BGP_SENT,
     policy_graph=policy_use.junos_graph,
     running="show configuration | display set",
-    filter_lists=(changed_lists, guarding_lists, INHERITED),
+    filter_lists=(_either(changed_lists), guarding_lists, INHERITED),
     bgp_group=BGP_GROUP,
     ping=ping,
     route=ROUTE,
     ospf_full=OSPF_FULL,
     counters=COUNTERS,
-    findings=findings,
+    findings=_either(findings),
     command_banned=(),
     command_refusal=("Only 'show' commands may be run. Operational commands that change "
                      "state (clear, request, restart, ...) are not allowed. After a | only "
@@ -728,11 +779,13 @@ PLATFORM = Platform(
                      "backslash: the router ignores any other pipe (match, except, count, "
                      "...) on this path, so filter the output yourself."),
     example_check="show bgp summary",
-    config_problem=lambda text: "",
+    config_problem=config_problem,
     allow_prefixes=("show",),
-    # The router's own diff of its last commit, in the form of `show | compare`, which is
-    # what junos-mcp-server returns.
+    # The router's own diff of its last commit, in the form of `show | compare`. Where
+    # junos-mcp-server returned that text, the two are held against each other line by
+    # line; where it returned XML, which Holddown reads as a change list, by their
+    # findings.
     witness_command=WITNESS,
     witness_findings=findings,
-    witness_exact=True,
+    witness_exact=lambda diff: not _xml().is_one(diff),
 )

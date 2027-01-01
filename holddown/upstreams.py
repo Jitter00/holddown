@@ -41,6 +41,109 @@ def _reply(text, failed=False):
                                 isError=failed)
 
 
+def without_diff_args(server, tool):
+    """(a server's tool as an agent is shown it, whether it declares the server's
+    diff_args). The proxy gives those arguments itself: an agent that could give them
+    would choose the form of the change list the rules read."""
+    schema = tool.inputSchema or {}
+    properties = schema.get("properties") or {}
+    if not server.diff_args or not all(key in properties for key in server.diff_args):
+        return tool, False
+    kept = {key: value for key, value in properties.items() if key not in server.diff_args}
+    return tool.model_copy(update={"inputSchema": {**schema, "properties": kept}}), True
+
+
+def diff_read(server, result):
+    """A reply to a commit tool that was given the server's diff_args, as the adapter
+    reads one."""
+    if result.isError or not server.diff_reply:
+        return result
+    return types.CallToolResult(
+        content=[block.model_copy(update={"text": server.diff_reply(block.text)})
+                 if isinstance(block, types.TextContent) else block
+                 for block in result.content], isError=result.isError)
+
+
+async def diff_filled(adapter, server, result, args, memory, call):
+    """A reply of the commit tool in the adapter's form, with what each statement holds
+    that its change list names as a whole (Platform.diff_fill). `call` calls a tool of
+    the server; `memory` is {router: {line: lines}}, what the dry runs of this session
+    read."""
+    if result.isError or not (adapter and adapter.diff_fill):
+        return result
+    tool, more, whole, held, filled = adapter.diff_fill()
+    text = _text(result)
+    lines = whole(text)
+    if not lines:
+        return result
+    router = args.get(server.router, "")
+    known = memory.setdefault(router, {})
+    if args.get(server.dry_run):
+        try:
+            reply = await call(tool, {server.router: router, **more})
+            found = held(lines, None if reply.isError else _text(reply))
+        except Exception:               # noqa: BLE001  the server is gone or answers badly
+            found = {}
+        for line in lines:
+            known.pop(line, None)
+        known.update(found)
+        st.audit("diff-held", router=router, lines=len(lines), read=len(found))
+    found = {line: known[line] for line in lines if line in known}
+    # A server that declares what its replies hold gives the text a second time.
+    structured = result.structuredContent
+    if isinstance(structured, dict) and isinstance(structured.get("result"), str):
+        structured = {**structured, "result": filled(structured["result"], found)}
+    return result.model_copy(update={
+        "structuredContent": structured,
+        "content": [block.model_copy(update={"text": filled(block.text, found)})
+                    if isinstance(block, types.TextContent) else block
+                    for block in result.content]})
+
+
+class Single:
+    """One server behind the proxy, with the two methods of its MCP session. Its commit
+    tool is asked for the change list in the form the adapter reads (Server.diff_args),
+    where it declares those arguments, and its replies are then turned into that form."""
+
+    def __init__(self, session, policy):
+        self.session, self.policy = session, policy
+        self.server, self.commit = policy.server, policy.commit
+        self.asks = None            # whether the commit tool declares the arguments
+        self.held = {}              # router -> what its dry runs read (diff_filled)
+
+    async def list_tools(self):
+        listed = await self.session.list_tools()
+        tools, self.asks = [], False
+        for tool in listed.tools:
+            if tool.name == self.commit:
+                tool, self.asks = without_diff_args(self.server, tool)
+            tools.append(tool)
+        return types.ListToolsResult(tools=tools)
+
+    async def call_tool(self, name, args=None):
+        if name != self.commit:
+            return await self.session.call_tool(name, args)
+        if self.asks is None and self.server.diff_args:
+            await self.list_tools()
+        if self.asks:
+            result = diff_read(self.server, await self.session.call_tool(
+                name, {**(args or {}), **self.server.diff_args}))
+        else:
+            result = await self.session.call_tool(name, args)
+        adapter = self.policy.adapter_for((args or {}).get(self.server.router))
+        return await diff_filled(adapter, self.server, result, args or {}, self.held,
+                                 self.session.call_tool)
+
+
+def single(session, policy):
+    """The policy's one server as the proxy asks it; a session that is wrapped already,
+    or several servers as one, as it is."""
+    if isinstance(session, (Single, Upstreams)) or not (
+            policy.server.diff_args or any(a.diff_fill for a in policy.adapters().values())):
+        return session
+    return Single(session, policy)
+
+
 # What a call to a server that has stopped ends in.
 GONE = (anyio.ClosedResourceError, anyio.BrokenResourceError, anyio.EndOfStream)
 
@@ -57,6 +160,8 @@ class Upstreams:
         self.policy, self.sessions, self.down = policy, dict(sessions), dict(down or {})
         self.servers = {name: adapters.server(name) for name in policy.upstreams}
         self.offers = {}        # server name -> {its own tool name: the tool}
+        self.asks = set()       # the servers whose commit tool declares their diff_args
+        self.held = {}          # router -> what its dry runs read (diff_filled)
 
     def server_of(self, router):
         """The server a router is behind; None for one the policy does not list."""
@@ -80,7 +185,17 @@ class Upstreams:
                 return name, None
         found = await asyncio.gather(*(one(name) for name in list(self.sessions)
                                        if name not in self.down))
-        self.offers.update({name: tools for name, tools in found if tools is not None})
+        for name, tools in found:
+            if tools is None:
+                continue
+            server = self.servers[name]
+            commit = self.own_name(server, COMMIT)
+            self.asks.discard(name)
+            if commit in tools:
+                tools[commit], asks = without_diff_args(server, tools[commit])
+                if asks:
+                    self.asks.add(name)
+            self.offers[name] = tools
 
     def lose(self, name, why):
         if name not in self.down:
@@ -254,6 +369,13 @@ class Upstreams:
         if adapters.TIMER in args and server.timer != adapters.TIMER:
             args = dict(args)
             args[server.timer] = args.pop(adapters.TIMER) * 60 // server.timer_seconds
+        asks = False
+        if name == COMMIT and server.diff_args:
+            if server.name not in self.offers:      # a sweep calls without listing first
+                await self._look()
+            asks = server.name in self.asks
+            if asks:
+                args = {**args, **server.diff_args}
         try:
             result = await self.sessions[server.name].call_tool(self.own_name(server, name),
                                                                 args)
@@ -265,7 +387,15 @@ class Upstreams:
                               f"until this session is started again: tell the human.") from error
         # A schema of the server's own for its replies is not passed on (see _merged), so
         # neither is what goes with it.
-        return types.CallToolResult(content=list(result.content), isError=result.isError)
+        result = types.CallToolResult(content=list(result.content), isError=result.isError)
+        if asks:
+            result = diff_read(server, result)
+        if name != COMMIT:
+            return result
+        adapter = getattr(self.policy, "adapter_for", lambda router: None)(
+            args.get(server.router))
+        return await diff_filled(adapter, server, result, args, self.held,
+                                 self.sessions[server.name].call_tool)
 
     async def _list(self):
         """The policy's routers, each with its platform, and what is wrong with one that

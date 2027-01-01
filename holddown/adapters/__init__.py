@@ -38,7 +38,7 @@ NAMES = tuple(ADAPTERS)
 # a line no rule knows.
 FINDINGS = (
     "lockout", "lockout.mgmt", "lockout.aaa", "lockout.access", "lockout.filter",
-    "lockout.automation",
+    "lockout.automation", "lockout.protect",
     "description",
     "interface", "interface.admin", "interface.address", "interface.l2", "interface.l2.vlan",
     "interface.l2.vlan.add", "interface.l2.vlan.change", "interface.physical",
@@ -181,10 +181,20 @@ class Platform:
     # The witness (holddown/witness.py): the show command that gives the router's own
     # account of its last commit, and the classifier of what it prints. witness_exact
     # says that this is the form the upstream's diff has, so that the two can be held
-    # against each other line by line. No command: no witness for this platform yet.
+    # against each other line by line; where the upstream's diff has one of two forms,
+    # it is a function of the dry run's diff. No command: no witness for this platform
+    # yet.
     witness_command: str = ""
     witness_findings: Callable[..., tuple] | None = None
-    witness_exact: bool = False
+    witness_exact: bool | Callable[[str], bool] = False
+    # For a change list that names a statement without what it holds (one removed, or
+    # switched off or on): a function that gives (the server's tool that shows the
+    # configuration, its arguments besides the router, the lines of a reply that name
+    # such a statement, {line: the lines for what it holds} from those lines and the
+    # tool's output, the reply with those under each line). The proxy reads the
+    # configuration at a dry run; a commit is filled with what its router's dry runs
+    # read, the statement being gone by then.
+    diff_fill: Callable[[], tuple] | None = None
     # What a diff does to the network, for the impact analysis: effects(diff, mgmt) gives
     # holddown.effects.Effect values. None: every change of this platform is of unknown
     # impact.
@@ -271,6 +281,13 @@ class Server:
     common: dict = field(default_factory=dict)
     # The server's template tool, named under `template` in `tools`. None: it has none.
     template: Template | None = None
+    # Arguments the proxy adds to every call of the commit tool, where the server's tool
+    # declares them, to have the change list in another form than the server's default;
+    # and what then turns a reply into the text the rest of the adapter reads. An agent
+    # is not shown these arguments. A server that does not declare them is asked as
+    # before, and its replies are read as they come.
+    diff_args: dict = field(default_factory=dict)
+    diff_reply: Callable[[str], str] | None = None
 
     def platform(self, name):
         """One of this server's platforms, or None when it has none of that name."""
