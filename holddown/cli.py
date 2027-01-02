@@ -797,19 +797,23 @@ def cmd_state(args):
               f"and add to the audit log, and nothing else")
         return
     commits = len(store.pending_all())      # which makes the tables, as their owner
-    skew = store.run("select extract(epoch from now())", again=True)[0][0]
     print(f"the state is in {pgstate._where(store.url)}: {commits} unconfirmed commit(s), "
           f"{len(store.list_approvals())} approval record(s)")
-    if abs(float(skew) - time.time()) > 5:
-        print(f"this machine's clock and the database's differ by "
-              f"{abs(float(skew) - time.time()):.0f} seconds: the timers of unconfirmed "
-              f"commits are times of the bastion that made them, so the clocks have to agree")
+    off = st.clock_off(fresh=True)
+    if off:
+        print(st.clock_differs(off))
         raise SystemExit(1)
 
 
 def cmd_sweep(args):
     from . import proxy
     _choose(args)
+    off = st.clock_off(fresh=True)
+    if off:
+        # Said at every run, and the run fails: ahead, no router is looked at (see
+        # Session.due); behind, they are looked at late.
+        print(f"holddown: {st.clock_differs(off)}"
+              + ("; no router is looked at until they do" if off > 0 else ""), file=sys.stderr)
     states, waiting = asyncio.run(proxy.sweep())
     for router, state in sorted(states.items()):
         print(f"{router}: {state}")
@@ -817,7 +821,7 @@ def cmd_sweep(args):
         print(f"nothing to look at ({waiting} unconfirmed commit(s) with time left)")
     # A change that is still there, or that could not be seen, fails the run, so that cron
     # or systemd shows it. The audit log and the notifications have it either way.
-    if any(state not in ("rolled-back", "unseen") for state in states.values()):
+    if off or any(state not in ("rolled-back", "unseen") for state in states.values()):
         raise SystemExit(1)
 
 

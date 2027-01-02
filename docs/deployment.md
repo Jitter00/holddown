@@ -253,8 +253,11 @@ Setting it up, on PostgreSQL 11 or later:
 4. The same policy, topology, device list and `allowed_signers` on every bastion: nothing
    copies them, and two bastions with two policies judge the same change differently.
 5. The bastions' clocks have to agree (NTP): the timer of an unconfirmed commit is a time
-   of the bastion that made it. `holddown state` fails when this machine's clock and the
-   database's are more than five seconds apart.
+   of the bastion that made it. Where a bastion's clock and the database's differ by more
+   than 5 seconds, its proxies refuse every commit (`clock-differs`; dry runs, show
+   commands and confirms go on), `holddown sweep` and `holddown state` fail and say by
+   how much, and a bastion that is ahead looks at no router until the clocks agree: by
+   the database's clock the timer may still run.
 6. On the agent's machine, a second entry for the second bastion, or one name that
    resolves to both.
 
