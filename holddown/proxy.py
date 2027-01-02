@@ -2901,7 +2901,8 @@ def build(upstream, policy, session, source=None):
                          approver=verdict.approver,
                          **{a.timer: timer}, **_in_set(verdict),
                          **({} if timer else {"permanent": True}),
-                         **({"reason": said} if said else {}))
+                         **({"reason": said} if said else {}),
+                         **logged_diff(a.committed_diff(text), plan.diff if plan else None))
                 if differs:
                     # The rules and the approver judged the dry run's diff. This is not it.
                     session.notices.append(st.audit(
@@ -2995,6 +2996,23 @@ def in_context(policy):
     for key in ("network", "policy"):
         st.context.pop(key, None)
     st.context.update(policy.origin)
+
+
+LOG_DIFF_LINES = 400    # of a change, in its record in the audit log
+
+
+def logged_diff(committed, planned):
+    """What a commit changed, for its record in the audit log: the change list the router
+    gave for the commit, or the diff of its dry run where the server gives none. The log is
+    where a person reads afterwards what an agent changed, and nothing else keeps the diff
+    of a change that needed no approval. Redacted with the rest of the record (st.audit)."""
+    diff, of = (committed, "commit") if committed else (planned, "dry-run")
+    if not diff:
+        return {}
+    lines = diff.splitlines()
+    cut = max(0, len(lines) - LOG_DIFF_LINES)
+    return {"diff": "\n".join(lines[:LOG_DIFF_LINES]), "diff_of": of,
+            **({"diff_cut": cut} if cut else {})}
 
 
 async def sweep():

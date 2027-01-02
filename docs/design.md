@@ -82,7 +82,7 @@ Holddown is one Python package, `holddown`. The proxy is its only long-lived par
 | Evidence sources | Runs the queries an agent cites for its reason, on Prometheus or Loki, with Holddown's own access | `events.py` |
 | Model summary | Optional: a language model rewords the impact analysis for the approver | `reword.py` |
 | Notifications | Tells a person, by webhook or command, when a rule was set aside or a router did something else than agreed | `notify.py` |
-| State and audit log | Dry runs, approval requests, unconfirmed commits and change sets as files; one JSON line per decision | `state.py` |
+| State and audit log | Dry runs, approval requests, unconfirmed commits and change sets as files; one JSON line per decision, and with a commit what the router said it changed (redacted, the first 400 lines) | `state.py` |
 | Sweep | Looks at routers whose unconfirmed commits outlived their timer when no agent is connected | `holddown sweep`, a systemd timer |
 | Built-in MCP servers | `holddown-srlinux-mcp` and `holddown-ios-mcp`, for platforms where no published server offered a device-side dry run and a commit the device undoes. They apply no rules themselves | `servers/` |
 | Deployment scripts | Bastion install, agent keys tied to the proxy command, agent machine setup | `deploy/` |

@@ -189,6 +189,8 @@ do next. As the human approver, in your own terminal:
     holddown approve <id>     # shows the router's diff, asks you to type yes, signs it
     holddown deny <id>
     holddown log              # decision trail
+    holddown log --diff       # with what each commit changed on its router
+    holddown log --change ID  # everything on record about one change
 
 Approvals are signed with an SSH key, so writing an approval file by hand is not enough to
 approve a change. Use a key that exists only for this, with a passphrase, and do not add it

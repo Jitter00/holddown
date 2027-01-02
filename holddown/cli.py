@@ -748,17 +748,35 @@ def cmd_deny(args):
 
 
 def cmd_log(args):
-    for r in st.audit_lines(args.n):
-        when = r["ts"][11:19]
+    change, every = (getattr(args, "change", "") or "").lower(), getattr(args, "diff", False)
+    records = st.audit_lines(None if change else args.n)
+    if change:
+        # Everything on record about one change: its hash as the log shows it, or longer.
+        records = [r for r in records if r.get("hash") and change.startswith(r["hash"])
+                   or len(change) >= 4 and str(r.get("hash", "")).startswith(change)]
+        if not records:
+            raise SystemExit(f"holddown: the log has nothing about a change {args.change}")
+    for r in records:
+        when = r["ts"][11:19] if not change else r["ts"][:19].replace("T", " ")
         if r["event"] == "decision":
             what = r.get("command") or ("dry run" if r.get("dry_run") else "")
             where = f"{r['network']}/" if r.get("network") else ""
             routers = ",".join(where + router for router in r["routers"])
             print(f"{when}  {r['verdict'].upper():5}  {r['tool']:28} {routers:12} "
                   f"{r['rule']:26} {r.get('hash', ''):8}  {what}")
-        else:
-            rest = {k: v for k, v in r.items() if k not in ("ts", "event")}
-            print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
+            continue
+        rest = {k: v for k, v in r.items() if k not in ("ts", "event", "diff")}
+        diff = r.get("diff")
+        if diff and not (every or change):
+            rest["diff"] = f"{len(diff.splitlines())} lines: holddown log --change {r['hash']}"
+        print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
+        if diff and (every or change):
+            # What the router changed, as it said at the commit.
+            for line in diff.splitlines():
+                print(f"              {line}")
+            if r.get("diff_cut"):
+                print(f"              ({r['diff_cut']} more lines are not in the log: on "
+                      f"the router the commit is tagged change={r['hash']})")
 
 
 def cmd_state(args):
@@ -899,6 +917,10 @@ def main():
     p.set_defaults(fn=cmd_state)
     p = sub.add_parser("log", help="decision trail")
     p.add_argument("-n", type=int, default=40)
+    p.add_argument("--diff", action="store_true",
+                   help="under each commit, what the router changed")
+    p.add_argument("--change", metavar="HASH",
+                   help="everything on record about one change, with what it changed")
     p.set_defaults(fn=cmd_log)
     args = parser.parse_args()
     try:

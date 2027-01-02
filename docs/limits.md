@@ -54,6 +54,11 @@ or Arista.
   `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
   change again, and reports a change that is still on the router to the agent and in the
   audit log. SR Linux refuses other commits while one is unconfirmed.
+- **The audit log holds what a commit changed, and is not a copy of the configuration.**
+  The record of a commit has the change list the router gave for it (`holddown log --diff`),
+  or the diff of the dry run where the server gives none, after redaction and up to 400
+  lines. A change that rolled back is in the log as committed and then as rolled back. The
+  log is readable by the approvers' group, and nothing prunes it.
 - **State is per person, on one machine unless a database is named.** Unconfirmed commits
   are kept on disk and hold across agent connections and engineers (`holddown pending`
   lists them). Dry-run plans and approval requests are kept on disk per person: after a
