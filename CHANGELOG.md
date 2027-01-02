@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.66.0](https://github.com/Jitter00/holddown/compare/v0.65.0...v0.66.0) (2027-01-02)
+
+
+### Features
+
+* two bastions keep their state in one PostgreSQL database ([#172](https://github.com/Jitter00/holddown/issues/172)) ([d1c8c97](https://github.com/Jitter00/holddown/commit/d1c8c9785aa4f1a759d47d5e4990be89567a2629))
+
 ## [0.65.0](https://github.com/Jitter00/holddown/compare/v0.64.2...v0.65.0) (2027-01-01)
 
 
