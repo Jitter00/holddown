@@ -113,6 +113,12 @@ class Store:
                                       f"committed: {str(error).strip()}") from None
         return []
 
+    def clock(self):
+        """Seconds this machine's clock is ahead of the database's; below zero, behind."""
+        before = time.time()
+        there = self.run("select extract(epoch from clock_timestamp())", again=True)[0][0]
+        return (before + time.time()) / 2 - float(there)
+
     def _tables(self):
         """Make the tables where the first of them is missing, as their owner. A role
         that only approves finds them made."""

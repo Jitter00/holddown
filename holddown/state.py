@@ -68,6 +68,35 @@ def shared():
     return _shared
 
 
+CLOCK = 5               # seconds this machine's clock and the database's may differ by
+CLOCK_KEPT = 30         # seconds one reading of the two is used for
+_clock = None           # (when it was read, the difference)
+
+
+def clock_off(fresh=False):
+    """How many seconds this machine's clock is ahead of the state database's (below zero:
+    behind), where that is more than CLOCK; else 0, as with the state in files. The timer
+    of an unconfirmed commit is kept as a time of the bastion that made it, and every
+    bastion holds it against its own clock: one that is ahead looks at a router, and lets
+    go of its commit, while the timer still runs. `fresh`: read the two now, not the
+    reading of up to CLOCK_KEPT seconds ago."""
+    global _clock
+    store = shared()
+    if store is None:
+        return 0
+    if fresh or _clock is None or not 0 <= time.monotonic() - _clock[0] < CLOCK_KEPT:
+        _clock = (time.monotonic(), store.clock())
+    return _clock[1] if abs(_clock[1]) > CLOCK else 0
+
+
+def clock_differs(off):
+    """clock_off() in words."""
+    return (f"this machine's clock is {abs(off):.0f} seconds "
+            f"{'ahead of' if off > 0 else 'behind'} the state database's. The timers of "
+            f"unconfirmed commits are times of the bastion that made them, so the clocks "
+            f"have to agree (NTP)")
+
+
 def pending(scope):
     """The unconfirmed commits of one scope, where the state is kept."""
     store = shared()
@@ -534,6 +563,8 @@ class Session:
         """The routers whose confirm timer ran out `grace` seconds ago or longer. `grace`
         can be a function of the router; a router it gives None for is left alone, as one
         that is another policy's to look at."""
+        if not now and clock_off() > 0:
+            return []       # by the database's clock these timers may still run
         now = now or time.time()
         after = grace if callable(grace) else lambda router: grace
         return [r for r, p in list(self.pending.items())

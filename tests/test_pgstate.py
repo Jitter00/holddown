@@ -302,3 +302,10 @@ def test_an_approval_asked_for_on_one_bastion_is_used_on_another(database, monke
     other_bastion(monkeypatch, tmp_path / "fourth")
     assert ask(policy, connect()).rule == "approval-required"
     assert rid(connect()) != request
+
+
+def test_the_database_tells_how_far_the_clocks_are_apart(database, monkeypatch):
+    monkeypatch.setattr(st, "_clock", None)
+    assert abs(database.clock()) < st.CLOCK and st.clock_off(fresh=True) == 0
+    monkeypatch.setattr(time, "time", lambda now=time.time: now() + 60)
+    assert 59 < database.clock() < 61 and 59 < st.clock_off(fresh=True) < 61

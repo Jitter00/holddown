@@ -1545,6 +1545,8 @@ def build(upstream, policy, session, source=None):
     async def judged(name, args, alone=True, why="", proof=(), brief=None):
         hold_to_inventory(name, args)
         verdict = pol.decide(policy, session, name, args)
+        if verdict.decision != "deny" and name == policy.commit and verdict.rule != "dry-run":
+            verdict = clock_checked(verdict)
         if not schemas:
             await upstream_tools()
         extra = pol.undeclared(schemas.get(name), args)
@@ -2405,6 +2407,8 @@ def build(upstream, policy, session, source=None):
                              dry_run=False, change_set=change_set.id)
                     raise inventory_refusal(moved, f"make the set again with {pol.SET_TOOL}")
             verdict = pol.decide(policy, session, name, args)
+            if verdict.decision != "deny":
+                verdict = clock_checked(verdict)
             if verdict.decision != "deny" and not set(args) <= {"change_set", "timer_seconds"}:
                 verdict = pol.Verdict("deny", "bad-argument",
                                       f"{name} takes `change_set` and `timer_seconds`.",
@@ -3013,6 +3017,19 @@ def logged_diff(committed, planned):
     cut = max(0, len(lines) - LOG_DIFF_LINES)
     return {"diff": "\n".join(lines[:LOG_DIFF_LINES]), "diff_of": of,
             **({"diff_cut": cut} if cut else {})}
+
+
+def clock_checked(verdict):
+    """The verdict on a commit, or its refusal where this bastion's clock and the state
+    database's differ: the timer would go on record as a time no other bastion shares."""
+    off = st.clock_off(fresh=True)
+    if not off:
+        return verdict
+    return pol.Verdict(
+        "deny", "clock-differs",
+        f"Nothing is committed through this bastion: {st.clock_differs(off)}. Do not retry "
+        f"it; a person has to set the clock of this bastion, or of the database's machine.",
+        verdict.change_hash, verdict.findings, change_set=verdict.change_set)
 
 
 async def sweep():

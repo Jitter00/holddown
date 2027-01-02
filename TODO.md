@@ -76,8 +76,12 @@ already listed further down, this names its section and the item stays there.
         agents' keys, a login on the routers and a place in their management filters were
         copied and made by hand. Write it down in docs/deployment.md, or have a command
         pack it.
-  - [ ] A bastion whose clock is behind (15 seconds, after its VM was suspended) is only
-        found by `holddown state`. Have the proxy and the sweep check it too.
+  - [x] A bastion whose clock is behind (15 seconds, after its VM was suspended) was only
+        found by `holddown state`. The proxy now refuses commits there (`clock-differs`)
+        and the sweep fails; a bastion that is ahead looks at no router.
+  - [ ] The clock is held against the database's, so a database machine with a wrong clock
+        stops the commits of every bastion. And nobody is told but the agent and whoever
+        reads the sweep's unit: no notice goes out.
   - [x] `holddown slack` twice on one database, against Slack (2027-01-02, two services on
         one machine with a state folder each, as the approvers' role): one posted and the
         other stood by; with the first stopped the second was connected 14 seconds later,
