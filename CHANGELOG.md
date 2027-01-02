@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.67.1](https://github.com/Jitter00/holddown/compare/v0.67.0...v0.67.1) (2027-01-02)
+
+
+### Bug fixes
+
+* a bastion whose clock differs from the database's commits nothing ([#176](https://github.com/Jitter00/holddown/issues/176)) ([38789de](https://github.com/Jitter00/holddown/commit/38789deabd788ec808306c4c18a39e31c4b3edd0))
+
 ## [0.67.0](https://github.com/Jitter00/holddown/compare/v0.66.0...v0.67.0) (2027-01-02)
 
 
