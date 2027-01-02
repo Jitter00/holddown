@@ -54,11 +54,16 @@ or Arista.
   `commit confirmed`. Holddown cannot prevent it; when the timer has run out it dry-runs the
   change again, and reports a change that is still on the router to the agent and in the
   audit log. SR Linux refuses other commits while one is unconfirmed.
-- **State is per person, on one machine.** Unconfirmed commits are kept on disk and hold
-  across agent connections and engineers (`holddown pending` lists them). Dry-run plans and
-  approval requests are kept on disk per person: after a dropped connection the agent
-  retries the commit with the dry run and the approval it had. Nothing is shared between
-  two bastions.
+- **State is per person, on one machine unless a database is named.** Unconfirmed commits
+  are kept on disk and hold across agent connections and engineers (`holddown pending`
+  lists them). Dry-run plans and approval requests are kept on disk per person: after a
+  dropped connection the agent retries the commit with the dry run and the approval it
+  had. Two bastions share none of this, unless both keep it in one PostgreSQL database
+  ([deployment.md](deployment.md#two-bastions)). That database is then what both depend
+  on: Holddown brings no failover for it, and refuses every commit while it cannot be
+  reached. Policies, signers and device lists are not shared either way. Run on two
+  bastions with one vSRX and a single PostgreSQL 16 (2027-01-02); not with a database that
+  fails over, and not with Slack.
 - **Junos 20.4 needs a recent junos-mcp-server.** Before commit `4114ac3` (2026-12-30, after
   release v1.2.0) it cannot detect a pending commit confirmed there, so `confirm_commit`
   fails and the change rolls back.

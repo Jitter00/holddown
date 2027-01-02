@@ -748,12 +748,7 @@ def cmd_deny(args):
 
 
 def cmd_log(args):
-    try:
-        lines = (st.state_dir() / "audit.jsonl").read_text().splitlines()
-    except FileNotFoundError:
-        lines = []
-    for line in lines[-args.n:]:
-        r = json.loads(line)
+    for r in st.audit_lines(args.n):
         when = r["ts"][11:19]
         if r["event"] == "decision":
             what = r.get("command") or ("dry run" if r.get("dry_run") else "")
@@ -764,6 +759,34 @@ def cmd_log(args):
         else:
             rest = {k: v for k, v in r.items() if k not in ("ts", "event")}
             print(f"{when}  ..     {r['event']:28} {json.dumps(rest)}")
+
+
+def cmd_state(args):
+    """Where the state is kept, and whether it can be used from here."""
+    store = st.shared()
+    if store is None:
+        if args.grant:
+            raise SystemExit("holddown: the state is in this machine's files "
+                             "(HOLDDOWN_STATE_URL is not set): there is no role to grant")
+        print(f"the state is in this machine's files: {st.state_dir()}\n"
+              f"Other bastions do not see it. For two or more, set HOLDDOWN_STATE_URL "
+              f"(see docs/deployment.md).")
+        return
+    from . import pgstate
+    if args.grant:
+        store.grant(args.grant)
+        print(f"{args.grant} may now read and write approvals, see the unconfirmed commits "
+              f"and add to the audit log, and nothing else")
+        return
+    commits = len(store.pending_all())      # which makes the tables, as their owner
+    skew = store.run("select extract(epoch from now())", again=True)[0][0]
+    print(f"the state is in {pgstate._where(store.url)}: {commits} unconfirmed commit(s), "
+          f"{len(store.list_approvals())} approval record(s)")
+    if abs(float(skew) - time.time()) > 5:
+        print(f"this machine's clock and the database's differ by "
+              f"{abs(float(skew) - time.time()):.0f} seconds: the timers of unconfirmed "
+              f"commits are times of the bastion that made them, so the clocks have to agree")
+        raise SystemExit(1)
 
 
 def cmd_sweep(args):
@@ -868,6 +891,12 @@ def main():
                                      "with --network, every policy of that network")
     of_network(p)
     p.set_defaults(fn=cmd_sweep)
+    p = sub.add_parser("state", help="where the state is kept (this machine's files, or "
+                                     "a database that several bastions share) and "
+                                     "whether it can be used")
+    p.add_argument("--grant", metavar="ROLE",
+                   help="let this database role do what an approver does, and nothing else")
+    p.set_defaults(fn=cmd_state)
     p = sub.add_parser("log", help="decision trail")
     p.add_argument("-n", type=int, default=40)
     p.set_defaults(fn=cmd_log)
@@ -879,6 +908,10 @@ def main():
         sys.exit(f"holddown: this account may not use {error.filename}.\n"
                  f"On a bastion, `{args.cmd}` is for the members of the holddown-approvers "
                  f"group; a new member has to log in again first.")
+    except Exception as error:
+        if type(error).__name__ != "Unreachable":       # holddown.pgstate, where it is used
+            raise
+        sys.exit(f"holddown: {error}")
 
 
 if __name__ == "__main__":

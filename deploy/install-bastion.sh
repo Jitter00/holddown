@@ -17,6 +17,11 @@
 #   /etc/holddown/topology.yaml   routers and links (root-owned, world-readable)
 #   /etc/holddown/allowed_signers approvers' keys   (root-owned, world-readable)
 #   /var/lib/holddown             approvals, audit log, upstream log
+#   /etc/holddown/state_url       only with two or more bastions, and made by hand: the
+#                                 address of the database they keep their state in, for the
+#                                 proxy (owned by holddown, mode 600), and
+#                                 state_url_approvers for the approvers (root:holddown-approvers,
+#                                 mode 640). See docs/deployment.md, "Two bastions"
 #   /etc/holddown/slack_*         the Slack service's signing key and tokens (owned by
 #                                 holddown-slack, mode 600)
 #   user  holddown                runs the proxy; owns the device credentials
@@ -43,7 +48,7 @@ install -d -m 755 /opt/holddown
 # a network's policy starts: Holddown's own for IOS and NX-OS need their extras, and the
 # NETCONF server is installed here in the version Holddown names, since a bastion has no
 # `uvx` to fetch it with. The proxy commands below find them in this folder.
-/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO[slack,ios,nxos]"
+/opt/holddown/venv/bin/pip install --quiet --upgrade "$REPO[slack,ios,nxos,postgres]"
 /opt/holddown/venv/bin/pip install --quiet --upgrade "$(/opt/holddown/venv/bin/python -c \
     'from holddown.adapters import iosxe; print(iosxe.NETCONF_MCP)')"
 chown -R root:root /opt/holddown
@@ -52,6 +57,7 @@ cat > /usr/local/bin/holddown <<'EOF'
 #!/bin/sh
 # Holddown on the bastion: one policy and one state directory for the proxy and for approvers.
 export HOLDDOWN_POLICY=/etc/holddown/policy.yaml HOLDDOWN_STATE=/var/lib/holddown
+export HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers
 PATH=/opt/holddown/venv/bin:$PATH
 export PATH
 umask 007
@@ -131,6 +137,7 @@ while read -r name extra; do
 #!/bin/sh
 # Holddown on the bastion, for the upstream server in $extra.
 export HOLDDOWN_POLICY=$extra HOLDDOWN_STATE=/var/lib/holddown
+export HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers
 PATH=/opt/holddown/venv/bin:\$PATH
 export PATH
 umask 007
@@ -179,6 +186,7 @@ status=0
 for policy in /etc/holddown/*.yaml /etc/holddown/networks/*/policy.yaml; do
     grep -qs '^upstreams\{0,1\}:' "$policy" || continue     # topology.yaml and the like
     HOLDDOWN_POLICY=$policy HOLDDOWN_STATE=/var/lib/holddown \
+        HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers \
         /opt/holddown/venv/bin/holddown sweep || status=1
 done
 exit $status
@@ -254,6 +262,7 @@ User=holddown-slack
 Group=holddown-slack
 SupplementaryGroups=holddown-approvers
 Environment=HOLDDOWN_POLICY=/etc/holddown/policy.yaml HOLDDOWN_STATE=/var/lib/holddown
+Environment=HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers
 UMask=0007
 ExecStart=/opt/holddown/venv/bin/holddown slack
 Restart=on-failure
@@ -282,7 +291,8 @@ EOF
     else
         # Enabled only once the setup passes; the check posts one test message.
         SLACK_CHECK=$(runuser -u holddown-slack -- env HOLDDOWN_POLICY=/etc/holddown/policy.yaml \
-            HOLDDOWN_STATE=/var/lib/holddown /opt/holddown/venv/bin/holddown slack --check 2>&1) \
+            HOLDDOWN_STATE=/var/lib/holddown HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers \
+            /opt/holddown/venv/bin/holddown slack --check 2>&1) \
             && systemctl enable --quiet --now holddown-slack.service \
             && SLACK="holddown-slack.service, started (journalctl -u holddown-slack)" \
             || SLACK="not started, the check failed:

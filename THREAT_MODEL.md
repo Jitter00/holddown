@@ -323,8 +323,13 @@ These are ways the rules above fall short today. Each is in [TODO.md](TODO.md).
    taken one at a time per router, across proxies, so a second commit is judged after the
    first is on record. With no agent connected, `holddown sweep`
    looks at a router after a timer, where it is scheduled (the bastion installer does
-   that). Left: all of this holds on one machine, between proxies that share a state
-   directory; and a look that cannot be made (the upstream does not start, the router does not
+   that). All of this holds on one machine, between proxies that share a state
+   directory, and between bastions that keep their state in one PostgreSQL database
+   (docs/deployment.md, "Two bastions"). That database is then inside the trust boundary:
+   whoever can write to it as the proxy's role can remove the record of an unconfirmed
+   commit or write a request for an approval to match, as whoever becomes the proxy's user
+   can with the files. The approvers' role can write answers and not requests. Left: two
+   bastions without such a database do not see each other's commits; and a look that cannot be made (the upstream does not start, the router does not
    answer) is tried five times, a minute apart, with the router held meanwhile, and then
    reported as unclear.
 2. **A commit that differs from its dry run is undone late, not at once.** Since 2026-12-01

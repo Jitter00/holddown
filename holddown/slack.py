@@ -28,7 +28,6 @@ any listed approver.
 
 It connects out to Slack (Socket Mode); nothing listens for connections.
 """
-import json
 import os
 import re
 import sys
@@ -173,19 +172,11 @@ class Desk:
         self.failed = set()                 # request ids whose message could not be posted
 
     # What is in the channel is kept on disk: a restart does not post everything again.
-    def _path(self):
-        return st.state_dir() / "slack.json"
-
     def _read(self):
-        try:
-            return json.loads(self._path().read_text())
-        except (FileNotFoundError, ValueError):
-            return {}
+        return st.kept("slack") or {}
 
     def _keep(self):
-        tmp = self._path().with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.shown))
-        tmp.replace(self._path())
+        st.keep("slack", self.shown)
 
     def _lapsed(self, record):
         return self.now() - record.get("requested_at", 0) > self.policy.approval_ttl
@@ -564,6 +555,19 @@ def run(policy, once=False):
     except Exception as error:      # noqa: BLE001
         raise SystemExit(f"holddown: Slack does not take the bot token: {_plain(error)}") \
             from None
+    # With the state shared by several bastions, each may run this service and one of
+    # them works: two would post every request twice.
+    store, mine = st.shared(), None
+    while store and mine is None:
+        mine = store.hold("slack")
+        if mine is None:
+            if once:
+                return
+            print("holddown slack: the service of another bastion is at work; standing by",
+                  file=sys.stderr)
+            while mine is None:
+                time.sleep(5)
+                mine = store.hold("slack")
     desk, lock = Desk(policy, web, cli.fields, pol.same_person), threading.Lock()
 
     def heard(client, request):
@@ -595,6 +599,9 @@ def run(policy, once=False):
                 desk.scan()
             if once:
                 return
+            if mine is not None and not store.still(mine):
+                # Its lock went with the connection, and another bastion may be at work.
+                raise SystemExit("holddown slack: the state database is gone; stopping")
             time.sleep(2)
     finally:
         client.close()

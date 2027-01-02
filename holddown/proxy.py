@@ -3006,7 +3006,7 @@ async def sweep():
     in_context(policy)
     st.context["by"] = "sweep"
     st.scrubber = policy.redact
-    session = st.Session(pending=st.DiskPending(policy.scope))
+    session = st.Session(pending=st.pending(policy.scope))
     keep_journal(policy, session)
     due = session.due(policy.grace)
     if not due:
@@ -3066,10 +3066,10 @@ async def run(user=""):
         # the connection dropped.
         mine = (policy.scope, user)
         session = st.Session(
-            user=user, pending=st.DiskPending(policy.scope),
-            plans=st.DiskRecords("plans", mine, st.Plan, policy.plan_ttl),
-            requests=st.DiskRecords("requests", mine, st.Request, policy.approval_ttl),
-            sets=st.DiskRecords("sets", mine, st.ChangeSet, policy.plan_ttl))
+            user=user, pending=st.pending(policy.scope),
+            plans=st.records("plans", mine, st.Plan, policy.plan_ttl),
+            requests=st.records("requests", mine, st.Request, policy.approval_ttl),
+            sets=st.records("sets", mine, st.ChangeSet, policy.plan_ttl))
         server = build(upstream, policy, session, source)
         st.audit("proxy-started", upstream=", ".join(policy.upstreams)
                  or expand(policy.upstream["command"]))

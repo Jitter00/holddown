@@ -22,6 +22,66 @@ def state_dir():
     return path
 
 
+def url():
+    """Where the state that several bastions share is kept, or "" where it is this
+    machine's files: HOLDDOWN_STATE_URL, or the one line of a file that
+    HOLDDOWN_STATE_URL_FILE names (a password does not belong in a wrapper everybody can
+    read). Several files, with colons between them: the first this account can read, so
+    that the proxy's user and the approvers each have a database role of their own."""
+    direct = os.environ.get("HOLDDOWN_STATE_URL", "").strip()
+    if direct:
+        return direct
+    refused = None
+    for name in filter(None, os.environ.get("HOLDDOWN_STATE_URL_FILE", "").split(":")):
+        try:
+            found = Path(name).expanduser().read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            refused = refused or error
+            continue
+        if not found:
+            raise SystemExit(f"holddown: {name} is to hold the state database's address, "
+                             f"and is empty")
+        return found
+    if refused is not None:
+        # There is a database, and this account may not know where: not the files of this
+        # machine instead, which the other bastions do not see.
+        raise SystemExit(f"holddown: the state is kept in a database, and this account may "
+                         f"not read its address: {refused}")
+    return ""
+
+
+_shared = None
+
+
+def shared():
+    """The database the state is kept in (holddown.pgstate.Store), or None: it is in the
+    files of this machine."""
+    global _shared
+    where = url()
+    if not where:
+        return None
+    if _shared is None or _shared.url != where:
+        from . import pgstate
+        _shared = pgstate.Store(where)
+    return _shared
+
+
+def pending(scope):
+    """The unconfirmed commits of one scope, where the state is kept."""
+    store = shared()
+    return store.pending(scope) if store else DiskPending(scope)
+
+
+def records(folder, scope, kind, keep):
+    """The dry runs, approval requests or change sets of one person's agent in one scope,
+    where the state is kept."""
+    store = shared()
+    return store.records(folder, scope, kind, keep) if store else \
+        DiskRecords(folder, scope, kind, keep)
+
+
 @dataclass
 class Plan:
     router: str
@@ -427,6 +487,10 @@ def list_pending():
 def pending_by_network():
     """Every unconfirmed commit on record as (network, router, Pending). A file is named
     after its scope, which starts with the network's name and a dot where there is one."""
+    store = shared()
+    if store:
+        return [(scope.partition(".")[0] if "." in scope else "", router, commit)
+                for scope, router, commit in store.pending_all()]
     found = []
     try:
         for path in sorted((state_dir() / "pending").glob("*.json")):
@@ -500,6 +564,9 @@ def audit(event, **fields):
         record = scrubber.value(record)[0]
     with open(state_dir() / "audit.jsonl", "a", encoding="utf-8") as stream:
         stream.write(json.dumps(record) + "\n")
+    store = shared()
+    if store:       # every bastion's lines in one place; the file is this one's copy
+        store.audit(record)
     if listener is not None:
         listener(record)
     return record
@@ -523,6 +590,10 @@ async def reserved(pending, router):
     let go after the record is written. It goes when its process does. With the commits in
     memory there is one connection and nothing to hold.
     """
+    if hasattr(pending, "reserve"):     # in a database: holddown.pgstate.Pending
+        async with pending.reserve(router):
+            yield
+        return
     if fcntl is None or not isinstance(pending, DiskPending):
         yield
         return
@@ -549,6 +620,9 @@ def _approval_path(request_id):
 def read_approval(request_id):
     """The approval record, or None if there is none. An unreadable file is an error, not
     a missing approval: hiding it makes a signed approval look as if it was never given."""
+    store = shared()
+    if store:
+        return store.read_approval(request_id)
     try:
         return json.loads(_approval_path(request_id).read_text())
     except (FileNotFoundError, ValueError):
@@ -556,6 +630,9 @@ def read_approval(request_id):
 
 
 def write_approval(request_id, record):
+    store = shared()
+    if store:
+        return store.write_approval(request_id, record)
     path = _approval_path(request_id)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(record, indent=2))
@@ -563,6 +640,9 @@ def write_approval(request_id, record):
 
 
 def list_approvals():
+    store = shared()
+    if store:
+        return store.list_approvals()
     out = []
     for path in sorted((state_dir() / "approvals").glob("*.json")):
         try:
@@ -570,3 +650,36 @@ def list_approvals():
         except ValueError:
             continue
     return out
+
+
+def audit_lines(last):
+    """The last records of the audit log: every bastion's where the state is shared."""
+    store = shared()
+    if store:
+        return store.audit_lines(last)
+    try:
+        lines = (state_dir() / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line) for line in lines[-last:]]
+
+
+def kept(name):
+    """What a service kept between its runs under `name`, or None."""
+    store = shared()
+    if store:
+        return store.kept(name)
+    try:
+        return json.loads((state_dir() / f"{name}.json").read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def keep(name, value):
+    store = shared()
+    if store:
+        return store.keep(name, value)
+    path = state_dir() / f"{name}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(value))
+    tmp.replace(path)
