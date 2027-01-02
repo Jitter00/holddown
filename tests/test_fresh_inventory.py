@@ -89,6 +89,8 @@ def test_only_a_change_has_the_source_read_again(policy, source):  # noqa: F811
 
     assert play(policy, Routers(), script)[1] == [1, 1, 2, 3]
     assert events("confirmed") == [] and events("committed")
+    # What the commit changed is in its record.
+    assert events("committed")[0]["diff"] and events("committed")[0]["diff_of"]
 
 
 def test_calls_that_wait_together_share_one_read(policy, source):  # noqa: F811

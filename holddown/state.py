@@ -652,8 +652,9 @@ def list_approvals():
     return out
 
 
-def audit_lines(last):
-    """The last records of the audit log: every bastion's where the state is shared."""
+def audit_lines(last=None):
+    """The last records of the audit log, or all of them: every bastion's where the state
+    is shared."""
     store = shared()
     if store:
         return store.audit_lines(last)
@@ -661,7 +662,7 @@ def audit_lines(last):
         lines = (state_dir() / "audit.jsonl").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         return []
-    return [json.loads(line) for line in lines[-last:]]
+    return [json.loads(line) for line in (lines[-last:] if last else lines)]
 
 
 def kept(name):
