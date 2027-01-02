@@ -17,7 +17,7 @@ def test_a_proxy_finds_the_servers_this_installs():
     in the program's own, with the NETCONF server in the version Holddown names, and every
     command it writes looks there first."""
     from holddown.adapters import iosxe
-    assert '"$REPO[slack,ios,nxos]"' in SCRIPT
+    assert '"$REPO[slack,ios,nxos,postgres]"' in SCRIPT
     assert "print(iosxe.NETCONF_MCP)" in SCRIPT and iosxe.NETCONF_MCP.count("==") == 1
     programs = re.findall(r"cat > \S+ <<'?EOF'?\n#!/bin/sh\n(.*?)^EOF$", SCRIPT, re.S | re.M)
     assert len(programs) == 3
@@ -45,3 +45,10 @@ def test_the_sweep_it_writes_takes_every_policy_and_nothing_else(tmp_path):
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.splitlines() == [f"sweep {tmp_path}/policy.yaml",
                                         f"sweep {tmp_path}/networks/ams/policy.yaml"]
+
+
+def test_every_program_it_writes_looks_for_the_state_database():
+    """One that did not would keep its records in this machine's files, where another
+    bastion does not see them."""
+    files = "HOLDDOWN_STATE_URL_FILE=/etc/holddown/state_url:/etc/holddown/state_url_approvers"
+    assert SCRIPT.count("HOLDDOWN_STATE=/var/lib/holddown") == SCRIPT.count(files) == 5

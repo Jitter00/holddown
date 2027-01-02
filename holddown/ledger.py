@@ -61,6 +61,11 @@ def _folder():
 @contextlib.contextmanager
 def _locked(name, wait=True):
     """Hold a lock file; gives whether it is held. It goes when its process does."""
+    store = st.shared()
+    if store:
+        with store.locked(f"ledger/{name}", wait) as held:
+            yield held
+        return
     if st.fcntl is None:
         yield True
         return
@@ -80,18 +85,32 @@ def read(key):
     """The entry with this id, or None."""
     if not NAME.fullmatch(str(key)):
         return None                 # it comes from an agent, and names a file
+    store = st.shared()
     try:
+        if store:
+            found = store.ledger_read(str(key))
+            return Entry(**found) if found is not None else None
         return Entry(**json.loads((_folder() / f"{key}.json").read_text(encoding="utf-8")))
     except (OSError, ValueError, TypeError):
         return None
 
 
 def entries(scope):
+    store = st.shared()
+    if store:
+        found = []
+        for entry in store.ledger_all(scope):
+            with contextlib.suppress(TypeError):
+                found.append(Entry(**entry))
+        return found
     found = [read(path.stem) for path in sorted(_folder().glob("*.json"))]
     return [entry for entry in found if entry is not None and entry.scope == scope]
 
 
 def _save(entry):
+    store = st.shared()
+    if store:
+        return store.ledger_save(entry.id, entry.scope, asdict(entry))
     path = _folder() / f"{entry.id}.json"
     temp = path.with_suffix(f".{os.getpid()}.tmp")
     with open(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w",
@@ -117,6 +136,9 @@ def change(key, do):
 
 
 def drop(key):
+    store = st.shared()
+    if store:
+        return store.ledger_drop(str(key))
     with _locked("all"):
         for end in ("json", "lock"):
             (_folder() / f"{key}.{end}").unlink(missing_ok=True)

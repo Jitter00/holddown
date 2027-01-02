@@ -61,8 +61,40 @@ already listed further down, this names its section and the item stays there.
 
 ## Multi-user
 
-- [ ] The lock and the records are files on one machine. Two bastions in front of the
-      same routers do not see each other's.
+- [x] The lock and the records are files on one machine. Two bastions in front of the
+      same routers do not see each other's. With `HOLDDOWN_STATE_URL` they are kept in one
+      PostgreSQL database (`holddown/pgstate.py`, docs/deployment.md "Two bastions").
+      Run on 2027-01-02 as two proxies on one machine, each with a state folder of its
+      own, against vsrx1 and a PostgreSQL 16 on a VM.
+  - [x] Run it on two bastion VMs, from the installer (2027-01-02, an agent key on a third
+        VM, vsrx1): the two address files and who can read them, `holddown state --grant`,
+        the sweep timers of both. A commit through one was refused through the other, and
+        confirmed through the other while the first VM was suspended; a change asked for
+        through one was approved by a person on the other and committed there with the
+        first suspended.
+  - [ ] Nothing gives a second bastion what the first has: the policies, the signers, the
+        agents' keys, a login on the routers and a place in their management filters were
+        copied and made by hand. Write it down in docs/deployment.md, or have a command
+        pack it.
+  - [ ] A bastion whose clock is behind (15 seconds, after its VM was suspended) is only
+        found by `holddown state`. Have the proxy and the sweep check it too.
+  - [x] `holddown slack` twice on one database, against Slack (2027-01-02, two services on
+        one machine with a state folder each, as the approvers' role): one posted and the
+        other stood by; with the first stopped the second was connected 14 seconds later,
+        did not post the request again, and took an Approve and a Deny.
+  - [ ] Not run with one service on each of two bastions: each needs the Slack tokens and
+        the same signing key, or a key of its own in `allowed_signers`.
+  - [ ] `holddown check` (see "Bastion") compares the policy, the topology and the signers
+        of this bastion with what the others have: keep a hash of each in the database.
+  - [ ] A write is not tried again when the connection to the database drops in the middle
+        of it, and the call fails. After a failover of the database the first call of each
+        proxy fails once.
+  - [ ] While the database cannot be reached, a show command is refused too: every call
+        writes to the audit log there. Let reads through, with their lines in the bastion's
+        own file, and say so in the log once the database is back.
+  - [ ] A database that goes away between a commit and its record leaves an unconfirmed
+        commit that no bastion knows of, until the router takes it back: another bastion's
+        dry run in that time confirms it on Junos.
 - [ ] Send the audit log somewhere the bastion's users cannot edit (for example remote syslog).
 
 ## Gaps in the proxy

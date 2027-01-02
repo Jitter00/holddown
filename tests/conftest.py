@@ -19,3 +19,6 @@ def own_state(tmp_path_factory, monkeypatch):
     """No test writes to the state folder of the person who runs it: a request for approval
     there is sent on by their `holddown slack`."""
     monkeypatch.setenv("HOLDDOWN_STATE", str(tmp_path_factory.mktemp("state")))
+    # Nor to a database the person's own bastions share.
+    monkeypatch.delenv("HOLDDOWN_STATE_URL", raising=False)
+    monkeypatch.delenv("HOLDDOWN_STATE_URL_FILE", raising=False)

@@ -35,6 +35,20 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+    # The state in PostgreSQL (tests/test_pgstate.py): a database that lasts for the job.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: holddown
+          POSTGRES_PASSWORD: holddown
+          POSTGRES_DB: holddown_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U holddown -d holddown_test" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      HOLDDOWN_TEST_STATE_URL: postgresql://holddown:holddown@127.0.0.1:5432/holddown_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

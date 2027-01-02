@@ -16,6 +16,8 @@ nxos = ["netmiko>=4.3,<5"]
 slack = ["slack_sdk>=3.27,<4"]
 # The impact analysis reworded by a model for the approver: `impact_summary` in the policy.
 summary = ["anthropic>=1,<2"]
+# The state in PostgreSQL, for two or more bastions: HOLDDOWN_STATE_URL.
+postgres = ["psycopg[binary]>=3.1,<4"]
 
 [project.scripts]
 holddown = "holddown.cli:main"
@@ -34,6 +36,7 @@ dev = [
     "ruff>=0.17",
     "netmiko>=4.3,<5",      # the built-in IOS server, for its tests
     "anthropic>=1,<2",      # the impact summary (holddown/reword.py), for its tests
+    "psycopg[binary]>=3.1,<4",      # the state in PostgreSQL (holddown/pgstate.py)
     # the upstream of the NETCONF adapters, for the tests of what the two agree on
     "multivendor-netconf-mcp==0.8.0",
 ]

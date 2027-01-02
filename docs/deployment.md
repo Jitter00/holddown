@@ -194,6 +194,77 @@ names, and exits with an error when a change was not rolled back, so that
    `journalctl -u holddown-slack` shows what the service does. The unit restarts it on
    failure and gives it no write access outside `/var/lib/holddown`.
 
+## Two bastions
+
+One bastion is a single point of failure: while it is down, no agent changes anything. A
+second one in front of the same routers needs the state of the first. Each keeps its
+unconfirmed commits, its lock on a router, its dry runs and its approvals in files of its
+own, so the second would commit on top of an unconfirmed commit of the first, which on
+Junos confirms it. (On Junos a dry run is enough for that.)
+
+With the address of a PostgreSQL database in `/etc/holddown/state_url`, a bastion keeps
+all of that in the database, and so does every other bastion that has the same file:
+
+- a commit or a dry run on a router that has an unconfirmed commit is refused, whichever
+  bastion made the first;
+- a change that was dry-run and approved through one bastion can be committed through
+  another, and a commit made through one can be confirmed through another, by the same
+  person's agent;
+- `holddown pending` and `holddown log` show every bastion's records, and each line of
+  the log says which bastion it is from (each bastion also keeps its own lines in
+  `/var/lib/holddown/audit.jsonl`);
+- `holddown sweep` runs on each bastion, and one of them looks at a router whose timer ran
+  out; `holddown slack` runs on each, and one posts and the others stand by.
+
+Two machines cannot agree by themselves on which of them may commit, so the database is a
+third party that both depend on. **A single database server is then the single point of
+failure.** Holddown takes an address and brings no failover of its own: use a PostgreSQL
+that has it (the cluster under NetBox or Nautobot, a managed one, or a primary on one
+bastion with a replica on the other that a person promotes). When a bastion does not reach
+the database, every call through it is refused before a router is touched, a show command
+included, and the timers that are running end in the routers' own rollback.
+
+Setting it up, on PostgreSQL 11 or later:
+
+1. A database and two roles: one for the proxy, which owns the tables, and one for the
+   people who approve.
+
+       create role holddown login password '...';
+       create role holddown_approver login password '...';
+       create database holddown owner holddown;
+
+2. On every bastion, as root, the two addresses. The proxy's file is for the `holddown`
+   user alone; the approvers' for their group, which the Slack service is in.
+
+       install -o holddown -g holddown -m 600 /dev/null /etc/holddown/state_url
+       install -o root -g holddown-approvers -m 640 /dev/null /etc/holddown/state_url_approvers
+
+   with one line each, `postgresql://holddown:...@db.example/holddown` and
+   `postgresql://holddown_approver:...@db.example/holddown`. Every command the installer
+   writes uses the first of the two that its account can read. An account that can read
+   neither is stopped: it is not given the files of its own machine instead.
+3. Once, on one bastion: `sudo -u holddown holddown state` makes the tables and says what
+   it finds, and `sudo -u holddown holddown state --grant holddown_approver` lets the
+   approvers' role read and write the answers to approval requests, see the unconfirmed
+   commits and add to the audit log. The dry runs, the requests as the proxy recorded them
+   and the ledger stay the proxy's alone, as the folders in `/var/lib/holddown` are. An
+   approval is still checked against the proxy's own record of the request, and its
+   signature against `allowed_signers`.
+4. The same policy, topology, device list and `allowed_signers` on every bastion: nothing
+   copies them, and two bastions with two policies judge the same change differently.
+5. The bastions' clocks have to agree (NTP): the timer of an unconfirmed commit is a time
+   of the bastion that made it. `holddown state` fails when this machine's clock and the
+   database's are more than five seconds apart.
+6. On the agent's machine, a second entry for the second bastion, or one name that
+   resolves to both.
+
+Outside a bastion the same is set with `HOLDDOWN_STATE_URL`, or with
+`HOLDDOWN_STATE_URL_FILE` and the name of a file that holds the address. It needs the
+`postgres` extra (`pip install 'holddown[postgres]'`), which the bastion installer brings.
+
+What is already on record in a bastion's files when the address is added stays there and
+is not copied: add it while nothing is unconfirmed (`holddown pending`).
+
 ## Management from the bastion only
 
 The agent's machine should have no route to the routers' management ports. Where the network
