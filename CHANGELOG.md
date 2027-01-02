@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.67.0](https://github.com/Jitter00/holddown/compare/v0.66.0...v0.67.0) (2027-01-02)
+
+
+### Features
+
+* the audit log holds what each commit changed ([#174](https://github.com/Jitter00/holddown/issues/174)) ([cb2d265](https://github.com/Jitter00/holddown/commit/cb2d265ec69a32cecb9692045f6974d8815dcc96))
+
 ## [0.66.0](https://github.com/Jitter00/holddown/compare/v0.65.0...v0.66.0) (2027-01-02)
 
 
